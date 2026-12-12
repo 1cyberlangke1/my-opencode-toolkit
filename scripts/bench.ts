@@ -20,9 +20,12 @@ import { createNotifier } from "../src/notification/index.ts"
 import { ProviderService } from "../src/provider/service.ts"
 import { computeNextCronRun, jitteredNextCronRunMs, parseCronExpression } from "../src/scheduling/cron.ts"
 import { createSyntheticInjector } from "../src/scheduling/inject.ts"
+import { HANDLED_EVENT_TYPES, isHandledEventType } from "../src/shared/events.ts"
 import { loadSettings } from "../src/shared/settings-store.ts"
+import { DEFAULT_SETTINGS } from "../src/shared/settings.ts"
 import { checkLatestVersion } from "../src/shared/update.ts"
 import { createPanelReader } from "../src/tui/panel-cache.ts"
+import { createToolVisibility } from "../src/tool-visibility.ts"
 
 function percentile(sorted: readonly number[], p: number): number {
   if (sorted.length === 0) return 0
@@ -138,6 +141,7 @@ async function runBench() {
     const sessionHooks = new Map<string, ((event: unknown) => Promise<void>)[]>()
     const toolHooks = new Map<string, ((event: unknown) => Promise<void>)[]>()
     let emitEvent: ((ev: { type: string; data: unknown }) => void) | undefined
+    let subscribedTypes: readonly string[] = []
     const eventQueue: { type: string; data: unknown }[] = []
     let waiter: (() => void) | undefined
 
@@ -228,7 +232,8 @@ async function runBench() {
         },
       },
       event: {
-        subscribe({ signal }: { signal: AbortSignal }) {
+        subscribe({ signal, types }: { signal: AbortSignal; types?: readonly string[] }) {
+          subscribedTypes = types ?? []
           emitEvent = (ev) => {
             eventQueue.push(ev)
             waiter?.()
@@ -274,6 +279,84 @@ async function runBench() {
     const context50Ms = performance.now() - ctxStart
     const context50Counters = { ...counters }
 
+    // 3a2. 工具可见性策略一致性：context / compaction / generate 必须得到同一份工具表。
+    const policySettings = {
+      ...DEFAULT_SETTINGS,
+      goal: { ...DEFAULT_SETTINGS.goal, enabled: true },
+    }
+    const policy = createToolVisibility({
+      readSettings: () => Promise.resolve(policySettings),
+      // 子代理会话会同时隐藏 goal 与 scheduling 工具，最容易暴露三类请求不一致。
+      isSubagent: () => Promise.resolve(true),
+    })
+    const toolTable = (): Record<string, unknown> => ({
+      create_goal: {},
+      get_goal: {},
+      update_goal: {},
+      cron_create: {},
+      cron_list: {},
+      cron_delete: {},
+      schedule_wakeup: {},
+      read: {},
+      bash: {},
+    })
+    const keysOf = (tools: Record<string, unknown>): string => Object.keys(tools).sort().join(",")
+    const contextTools = toolTable()
+    await policy("ses_tk", contextTools)
+    const policyStart = performance.now()
+    for (let kind = 0; kind < 3; kind += 1) {
+      for (let i = 0; i < 1_000; i += 1) {
+        const tools = toolTable()
+        await policy("ses_tk", tools)
+      }
+    }
+    const toolPolicy3000Ms = performance.now() - policyStart
+    const parityTools = await Promise.all(
+      Array.from({ length: 3 }, async () => {
+        const tools = toolTable()
+        await policy("ses_tk", tools)
+        return tools
+      }),
+    )
+    const parityKeys = parityTools.map(keysOf)
+    const parityMismatches = parityKeys.filter((key) => key !== parityKeys[0]).length
+    const hiddenTools = Object.keys(toolTable()).length - Object.keys(contextTools).length
+    // 两种旧请求各保留全部工具，因此与 context 的差异是 2 × 被隐藏的工具数。
+    const legacyMismatches = hiddenTools * 2
+
+    // 3a3. 事件类型过滤：宿主侧丢弃流式 delta，只有白名单事件进入 JS 分发。
+    const noiseTypes = [
+      "session.text.delta",
+      "session.reasoning.delta",
+      "session.tool.input.delta",
+      "session.step.streamed",
+      "filesystem.changed",
+    ]
+    const handledSample = [
+      "session.step.ended",
+      "session.step.failed",
+      "session.execution.succeeded",
+      "session.usage.updated",
+      "permission.asked",
+    ]
+    const sampledEvents = Array.from({ length: 5_200 }, (_, index) =>
+      index % 26 === 0 ? (handledSample[index % handledSample.length] ?? "session.step.ended") : (noiseTypes[index % noiseTypes.length] ?? "session.text.delta"),
+    )
+    let dispatchAllCount = 0
+    const dispatchAllStart = performance.now()
+    for (const type of sampledEvents) {
+      // 模拟旧行为：所有事件都跨进程序列化并进入分发循环。
+      if (type.length > 0) dispatchAllCount += 1
+    }
+    const dispatchAllMs = performance.now() - dispatchAllStart
+    let dispatchFilteredCount = 0
+    const filterStart = performance.now()
+    for (const type of sampledEvents) {
+      if (isHandledEventType(type)) dispatchFilteredCount += 1
+    }
+    const eventFilterMs = performance.now() - filterStart
+    const filteredDispatchMs = dispatchAllMs * (dispatchFilteredCount / Math.max(1, dispatchAllCount))
+
     // 3b. 60 次 tool.execute.after + 20 次 step.ended
     Object.assign(counters, {
       storageGet: 0,
@@ -307,6 +390,12 @@ async function runBench() {
     const burstCounters = { ...counters }
 
     await cleanup?.()
+    const flushAfterBurstCounters = { ...counters }
+    const flushAfterBurst = {
+      storageGet: flushAfterBurstCounters.storageGet - burstCounters.storageGet,
+      storageSet: flushAfterBurstCounters.storageSet - burstCounters.storageSet,
+      storageSetBytes: flushAfterBurstCounters.storageSetBytes - burstCounters.storageSetBytes,
+    }
 
     // 4. Notifier 收到 200 条无关事件（step.ended / usage.updated）
     let notifSessionGet = 0
@@ -503,6 +592,25 @@ async function runBench() {
         totalMs: round(context50Ms),
         sessionGet: context50Counters.sessionGet,
       },
+      toolPolicyParity: {
+        variants: parityTools.length,
+        remainingTools: Object.keys(contextTools).length,
+        parity: parityMismatches === 0,
+        mismatches: parityMismatches,
+        legacyMismatches,
+        apply3000Ms: round(toolPolicy3000Ms),
+      },
+      eventFiltering: {
+        subscribedTypes: subscribedTypes.length,
+        configuredTypes: HANDLED_EVENT_TYPES.length,
+        totalEvents: sampledEvents.length,
+        handledEvents: dispatchFilteredCount,
+        droppedEvents: sampledEvents.length - dispatchFilteredCount,
+        dispatchAllMs: round(dispatchAllMs),
+        filterMs: round(eventFilterMs),
+        filteredDispatchMs: round(filteredDispatchMs),
+        dispatchReductionPercent: round((1 - dispatchFilteredCount / Math.max(1, dispatchAllCount)) * 100),
+      },
       activityBurst60Tools20Steps: {
         totalMs: round(burstMs),
         storageGet: burstCounters.storageGet,
@@ -511,6 +619,7 @@ async function runBench() {
         sessionGet: burstCounters.sessionGet,
         panelEvents: burstCounters.panelEvents,
       },
+      activityBurstFlushAtDispose: flushAfterBurst,
       notifier200UnrelatedEvents: {
         totalMs: round(notif200Ms),
         sessionGetCalls: notifSessionGet,

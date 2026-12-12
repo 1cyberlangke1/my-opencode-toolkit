@@ -1,21 +1,49 @@
 import type { Plugin } from "@opencode/plugin"
 
 import type { SessionRoles } from "../goal/session-role.ts"
+import { addBounded, setBounded } from "../shared/bounded.ts"
 import { readEventSessionID, type PluginEvent } from "../shared/events.ts"
 import { globalRegistry } from "../shared/serial.ts"
 import { ownsSession } from "../shared/session.ts"
 import type { TimeSettings } from "../shared/settings.ts"
 
+/** 时区格式化器缓存上限。时区是有限枚举，几十个足够覆盖所有真实配置。 */
+const FORMATTER_CACHE_MAX = 32
+
+/** 每个会话状态集合的上限；超限时按插入顺序淘汰最旧会话。 */
+const SESSION_STATE_MAX = 1024
+
+const formatterCache = new Map<string, Intl.DateTimeFormat>()
+
 /**
- * 输入：时间点 + 格式模板 + IANA 时区。
- * 输出：按模板渲染的时间串；时区非法时回落宿主时区。
- * 预期：token 映射 YYYY→年 MM→月 DD→日 HH→时 mm→分 ss→秒，其余字符原样保留；
- *       无效时区直接抛 RangeError，由调用方决定是否回落（本函数不吞）。
+ * 输入：无。
+ * 输出：无。
+ * 预期：清空时区格式化器缓存；测试与外部显式刷新时使用。
  */
-export function formatTime(at: Date, format: string, timezone: string): string {
-  const options: Intl.DateTimeFormatOptions =
-    timezone.length > 0 ? { timeZone: timezone } : {}
-  const parts = new Intl.DateTimeFormat("en-US", {
+export function clearTimeFormatterCache(): void {
+  formatterCache.clear()
+}
+
+/**
+ * 输入：IANA 时区（空串 = 宿主时区）。
+ * 输出：缓存键。
+ * 预期：宿主时区的键包含 `TZ` 环境变量，运行期改 `TZ` 时不会误用旧格式化器。
+ */
+function formatterKey(timezone: string): string {
+  return timezone.length > 0 ? timezone : `\u0000host:${process.env["TZ"] ?? ""}`
+}
+
+/**
+ * 输入：IANA 时区。
+ * 输出：该时区对应的 `Intl.DateTimeFormat`。
+ * 预期：同一步骤只构造一次并被缓存；非法时区仍抛 RangeError，且不缓存失败结果。
+ */
+function formatterFor(timezone: string): Intl.DateTimeFormat {
+  const key = formatterKey(timezone)
+  const cached = formatterCache.get(key)
+  if (cached !== undefined) return cached
+  const options: Intl.DateTimeFormatOptions = timezone.length > 0 ? { timeZone: timezone } : {}
+  const formatter = new Intl.DateTimeFormat("en-US", {
     ...options,
     year: "numeric",
     month: "2-digit",
@@ -24,7 +52,19 @@ export function formatTime(at: Date, format: string, timezone: string): string {
     minute: "2-digit",
     second: "2-digit",
     hourCycle: "h23",
-  }).formatToParts(at)
+  })
+  setBounded(formatterCache, key, formatter, FORMATTER_CACHE_MAX)
+  return formatter
+}
+
+/**
+ * 输入：时间点 + 格式模板 + IANA 时区。
+ * 输出：按模板渲染的时间串；时区非法时回落宿主时区。
+ * 预期：token 映射 YYYY→年 MM→月 DD→日 HH→时 mm→分 ss→秒，其余字符原样保留；
+ *       无效时区直接抛 RangeError，由调用方决定是否回落（本函数不吞）。
+ */
+export function formatTime(at: Date, format: string, timezone: string): string {
+  const parts = formatterFor(timezone).formatToParts(at)
   const lookup = new Map<string, string>()
   for (const part of parts) lookup.set(part.type, part.value)
   // 12 小时制下 hour 可能是 "24"（某些 ICU 的午夜），统一映射成 "00"。
@@ -56,7 +96,7 @@ export function formatTimeSafe(at: Date, format: string, timezone: string): stri
 export function isValidTimezone(timezone: string): boolean {
   if (timezone.length === 0) return true
   try {
-    new Intl.DateTimeFormat("en-US", { timeZone: timezone })
+    formatterFor(timezone)
     return true
   } catch {
     return false
@@ -131,7 +171,7 @@ export function createTimePulse(
       return
     }
 
-    counts.set(sessionID, (counts.get(sessionID) ?? 0) + 1)
+    setBounded(counts, sessionID, (counts.get(sessionID) ?? 0) + 1, SESSION_STATE_MAX)
   }
 
   const trigger = async (sessionID: string): Promise<void> => {
@@ -149,11 +189,11 @@ export function createTimePulse(
       const last = lastInjectedAt.get(sessionID)
       // 若已有记录且流逝时间不足设定秒数，则静默跳过；首次记录或达标时注入
       if (last !== undefined && now - last < settings.intervalSeconds * 1000) return
-      lastInjectedAt.set(sessionID, now)
+      setBounded(lastInjectedAt, sessionID, now, SESSION_STATE_MAX)
     }
 
     // 标记：本次注入所触发的那一轮执行本身不算下次步数
-    skipNextStep.add(sessionID)
+    addBounded(skipNextStep, sessionID, SESSION_STATE_MAX)
     const timeStr = formatTimeSafe(new Date(now), settings.format, settings.timezone)
     // 用方括号包裹时间串，形成不可误读的元数据锚点（与 [context-reminder] 同风格）。
     // 注入给模型的文本末尾带换行符，避免与随后进入的用户提问粘连成无间隔字符串；

@@ -8,7 +8,7 @@ import type { Settings } from "../shared/settings.ts"
 import { ownsSession } from "../shared/session.ts"
 import { globalRegistry } from "../shared/serial.ts"
 import { tokenParts } from "../stats.ts"
-import type { GoalController, GoalUsage } from "./controller.ts"
+import type { GoalController, GoalUsage, GoalUsageTransition } from "./controller.ts"
 import { classifyGoalFailure } from "./error.ts"
 import { buildBudgetLimitPrompt, buildContinuationPrompt } from "./prompts.ts"
 import type { SessionRoles } from "./session-role.ts"
@@ -92,18 +92,20 @@ export function createGoalContinuation(args: {
 
   /**
    * 输入：会话 ID + token 增量。
-   * 输出：本次记账是否刚刚把 goal 从 active 推到 budget_limited。
-   * 预期：只对 active 目标记账；只有状态发生跃迁时才返回 true，后续 step 不会重复触发收尾提示。
+   * 输出：记账后的目标与「本次是否刚跨过预算」。
+   * 预期：只对 active 目标记账；一次控制器调用同时完成读、写、状态跃迁判断，
+   *       不再先 getGoal 再 accountUsage 读两遍存储。
    */
-  const account = async (sessionID: string, usage: Omit<GoalUsage, "elapsedSeconds">): Promise<boolean> => {
+  const account = async (
+    sessionID: string,
+    usage: Omit<GoalUsage, "elapsedSeconds">,
+  ): Promise<GoalUsageTransition> => {
     const at = now()
     const last = lastAccountAt.get(sessionID)
     const elapsedSeconds = last === undefined ? 0 : Math.max(0, Math.floor((at - last) / 1000))
     lastAccountAt.set(sessionID, at)
-    if (usage.tokens === 0 && elapsedSeconds === 0) return false
-    const before = await controller.getGoal(sessionID)
-    const after = await controller.accountUsage(sessionID, { ...usage, elapsedSeconds })
-    return before?.status === "active" && after?.status === "budget_limited"
+    if (usage.tokens === 0 && elapsedSeconds === 0) return { goal: null, budgetLimited: false }
+    return controller.accountUsageWithTransition(sessionID, { ...usage, elapsedSeconds })
   }
 
   /**
@@ -225,10 +227,10 @@ export function createGoalContinuation(args: {
           const messageID = data["assistantMessageID"]
           if (typeof messageID === "string" && lastAccountMessage.get(sessionID) === messageID) return
           if (typeof messageID === "string") lastAccountMessage.set(sessionID, messageID)
-          if (!(await account(sessionID, readUsage(data["tokens"])))) return
+          const transition = await account(sessionID, readUsage(data["tokens"]))
+          if (!transition.budgetLimited || transition.goal === null) return
           // 预算刚用尽：发一次收尾提示，让模型总结进度并给出下一步。
-          const goal = await controller.getGoal(sessionID)
-          if (goal !== null) await inject(sessionID, buildBudgetLimitPrompt(goal))
+          await inject(sessionID, buildBudgetLimitPrompt(transition.goal))
           return
         }
         case "session.idle":

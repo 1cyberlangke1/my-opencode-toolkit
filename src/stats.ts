@@ -38,6 +38,20 @@ export type SessionStats = {
   tools: Record<string, number>
 }
 
+/** 输入：无；输出：全零统计。预期：每次返回新对象，调用方可安全修改。 */
+export function emptyStats(): SessionStats {
+  return { steps: 0, input: 0, output: 0, cached: 0, tools: {} }
+}
+
+/**
+ * 输入：累计统计。
+ * 输出：浅拷贝（含 tools 字典）。
+ * 预期：面板在多个 await 之后才读取统计，不能持有会被增量修改的引用。
+ */
+export function copyStats(stats: SessionStats): SessionStats {
+  return { ...stats, tools: { ...stats.tools } }
+}
+
 /**
  * 输入：插件上下文 + 父会话 ID + 需要的数量。
  * 输出：最新的子会话列表；预期：只取一页（默认按更新时间倒序），显式排除归档会话。
