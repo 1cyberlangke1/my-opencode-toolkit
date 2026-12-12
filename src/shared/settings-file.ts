@@ -1,6 +1,7 @@
-import { copyFile, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises"
-import { dirname } from "node:path"
+import { readFile, stat } from "node:fs/promises"
 import { applyEdits, modify, parse, printParseErrorCode, type ParseError } from "jsonc-parser"
+
+import { stripTrailingNulls, writeTextAtomic } from "./atomic-write.ts"
 
 /** 配置对象。 */
 export type ConfigValues = Record<string, unknown>
@@ -48,7 +49,9 @@ function parseConfig(text: string, path: string): { readonly value?: ConfigValue
   return { value: parsed }
 }
 
-async function readConfigFile(path: string): Promise<{ readonly value?: ConfigValues; readonly error?: ConfigError }> {
+async function readConfigFile(
+  path: string,
+): Promise<{ readonly value?: ConfigValues; readonly text?: string; readonly error?: ConfigError }> {
   let text: string
   try {
     text = await readFile(path, "utf8")
@@ -56,7 +59,9 @@ async function readConfigFile(path: string): Promise<{ readonly value?: ConfigVa
     if (isNotFound(error)) return { value: {} }
     return { error: { path, message: errorMessage(error) } }
   }
-  return parseConfig(text, path)
+  const stripped = stripTrailingNulls(text)
+  const parsed = parseConfig(stripped, path)
+  return parsed.error !== undefined ? parsed : { ...parsed, text: stripped }
 }
 
 function mergeConfig(base: ConfigValues, next: ConfigValues): ConfigValues {
@@ -132,12 +137,7 @@ export async function writeConfigValues(path: string, patch: ConfigValues): Prom
   const read = await readConfigFile(path)
   if (read.error !== undefined) return { ok: false, error: read.error.message }
 
-  let text = "{}"
-  try {
-    text = await readFile(path, "utf8")
-  } catch (error) {
-    if (!isNotFound(error)) return { ok: false, error: errorMessage(error) }
-  }
+  let text = read.text ?? "{}"
   for (const leaf of flattenPatch(patch)) {
     text = applyEdits(
       text,
@@ -147,20 +147,9 @@ export async function writeConfigValues(path: string, patch: ConfigValues): Prom
     )
   }
 
-  try {
-    await mkdir(dirname(path), { recursive: true })
-    const temp = `${path}.${process.pid.toString()}.${Date.now().toString()}.tmp`
-    await writeFile(temp, text, "utf8")
-    try {
-      await rename(temp, path)
-    } catch {
-      await copyFile(temp, path)
-      await rm(temp, { force: true })
-    }
-    return { ok: true }
-  } catch (error) {
-    return { ok: false, error: errorMessage(error) }
-  }
+  const validated = parseConfig(text, path)
+  if (validated.error !== undefined) return { ok: false, error: validated.error.message }
+  return writeTextAtomic(path, text)
 }
 
 /**

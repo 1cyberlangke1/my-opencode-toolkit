@@ -46,6 +46,17 @@ describe("loadSettings", () => {
     clearSettingsCache()
     expect((await loadSettings(ctx)).lang).toBe("en")
   })
+
+  it("末尾 NUL 能自愈读取，保存后磁盘上不再有 NUL", async () => {
+    const { ctx, path } = fixture()
+    writeFileSync(path, '{ "lang": "zh" }\u0000', "utf8")
+    expect((await loadSettings(ctx)).lang).toBe("zh")
+
+    await saveSettings(ctx, normalizeSettings({ ...DEFAULT_SETTINGS, lang: "en" }))
+    const text = readFileSync(path, "utf8")
+    expect(text).not.toContain("\u0000")
+    expect((await loadSettings(ctx)).lang).toBe("en")
+  })
 })
 
 describe("saveSettings", () => {

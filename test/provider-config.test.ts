@@ -129,6 +129,31 @@ describe("provider config safe editor", () => {
     expect(after).toBe(corruptedText)
   })
 
+  it("末尾 NUL 的文件能读取，保存后磁盘上不再有 NUL", async () => {
+    const { file } = await workspace()
+    await writeFile(
+      file,
+      '{\n  "provider": {\n    "keep-me": { "options": { "baseURL": "https://keep.com" } }\n  }\n}\u0000',
+      "utf8",
+    )
+    const loaded = await loadCustomProviders(file)
+    expect(loaded.ok).toBe(true)
+
+    const provider: CustomProviderConfig = {
+      id: "nul-test",
+      npm: "@ai-sdk/openai-compatible",
+      options: { baseURL: "https://nul.test" },
+      models: {},
+    }
+    const saved = await saveCustomProvider(file, provider)
+    expect(saved.ok).toBe(true)
+
+    const after = await readFile(file, "utf8")
+    expect(after).not.toContain("\u0000")
+    expect(after).toContain("keep-me")
+    expect(after).toContain("nul-test")
+  })
+
   it("删除提供商只移除对应 key，保留其他内容", async () => {
     const { file } = await workspace()
     const initialText = `{
