@@ -129,19 +129,25 @@ export function createNotifier(args: {
       const sessionID = readEventSessionID(event)
       if (sessionID === undefined) return
 
-      const settings = await currentSettings()
-      if (!settings.enabled || !settings.notification.enabled) return
-
       if (event.type === "session.deleted") {
         lastCompleteAt.delete(sessionID)
         return
       }
 
+      const isComplete =
+        event.type === "session.idle" || event.type === "session.execution.succeeded"
+      const isPermission = event.type === "permission.asked"
+      // step/usage 等高频事件与通知无关：先过滤，避免无谓的 settings 读取和 session.get。
+      if (!isComplete && !isPermission) return
+
+      const settings = await currentSettings()
+      if (!settings.enabled || !settings.notification.enabled) return
+
       if (!(await inLocation(sessionID))) return
       if (!(await allowed(sessionID, settings))) return
 
       // idle 与 execution.succeeded 是同一轮结束的两个信号，合并成一次通知。
-      if (event.type === "session.idle" || event.type === "session.execution.succeeded") {
+      if (isComplete) {
         if (!settings.notification.onComplete) return
         const at = clock()
         const last = lastCompleteAt.get(sessionID)
@@ -151,7 +157,7 @@ export function createNotifier(args: {
         return
       }
 
-      if (event.type === "permission.asked") {
+      if (isPermission) {
         if (!settings.notification.onPermission) return
         await notify(sessionID, settings, "permission")
       }

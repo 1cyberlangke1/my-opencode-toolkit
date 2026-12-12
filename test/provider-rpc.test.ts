@@ -85,4 +85,22 @@ describe("provider rpc service", () => {
     expect(unmatched.matched).toBe(false)
     expect(unmatched.limit.context).toBe(128000)
   })
+
+  it("并发 rematch 只拉一次已知模型列表", async () => {
+    const configFilePath = await tempConfig()
+    let calls = 0
+    const service = new ProviderService({
+      configFilePath,
+      listKnownModels: () => {
+        calls += 1
+        return Promise.resolve(MOCK_KNOWN)
+      },
+    })
+
+    await Promise.all(
+      Array.from({ length: 20 }, (_, index) => service.rematchModel(`model-${index.toString()}`)),
+    )
+
+    expect(calls).toBe(1)
+  })
 })

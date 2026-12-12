@@ -108,6 +108,23 @@ describe("包元数据与常量", () => {
 })
 
 describe("checkLatestVersion", () => {
+  it("并发与连续自动检查只发一次网络请求；fresh 可强制刷新", async () => {
+    const { fetcher, urls } = fakeFetch(() => json({ version: "0.2.28" }))
+
+    await Promise.all(
+      Array.from({ length: 5 }, () =>
+        checkLatestVersion({ currentVersion: "0.2.28", fetcher }),
+      ),
+    )
+    for (let index = 0; index < 3; index += 1) {
+      await checkLatestVersion({ currentVersion: "0.2.28", fetcher })
+    }
+    expect(urls).toHaveLength(1)
+
+    await checkLatestVersion({ currentVersion: "0.2.28", fetcher, fresh: true })
+    expect(urls).toHaveLength(2)
+  })
+
   it("registry 返回更高版本时标记为可更新", async () => {
     const { fetcher, urls } = fakeFetch(() => json({ version: "9.9.9" }))
 

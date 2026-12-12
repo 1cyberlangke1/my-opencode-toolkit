@@ -25,7 +25,8 @@ export type UpdateMenuOptions = {
 
 /** 生产依赖：真实 registry 查询 + 固定命令执行。 */
 const DEFAULT_UPDATE_DEPS: UpdateDeps = {
-  check: () => checkLatestVersion(),
+  // 用户主动打开更新菜单时绕过自动检查缓存，保证能看到刚发布的新版本。
+  check: () => checkLatestVersion({ fresh: true }),
   run: (onProgress) => startUpdate({ onProgress }),
 }
 

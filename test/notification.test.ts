@@ -69,6 +69,32 @@ describe("notifier", () => {
     expect(sent).toHaveLength(2)
   })
 
+  it("无关高频事件不触发会话查询或发送", async () => {
+    let sessionGets = 0
+    const ctx = {
+      location: { directory: "/test" },
+      session: {
+        get: () => {
+          sessionGets += 1
+          return Promise.resolve({ title: "My Session", location: { directory: "/test" } })
+        },
+        context: () => Promise.resolve([]),
+      },
+    } as unknown as Plugin.Context
+    const { sent, send } = makeSender()
+    const notifier = createNotifier({ ctx, settings: makeStore(), roles: mainRoles, send })
+
+    for (let index = 0; index < 200; index += 1) {
+      await notifier.handle({
+        type: index % 2 === 0 ? "session.step.ended" : "session.usage.updated",
+        data: { sessionID: SESSION },
+      })
+    }
+
+    expect(sessionGets).toBe(0)
+    expect(sent).toHaveLength(0)
+  })
+
   it("idle 与 execution.succeeded 合并成一次通知", async () => {
     const { sent, send } = makeSender()
     const notifier = createNotifier({ ctx: fakeCtx(), settings: makeStore(), roles: mainRoles, send })
