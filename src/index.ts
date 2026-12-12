@@ -14,7 +14,7 @@ import { asRecord } from "./shared/json.ts"
 import { ToolkitRpc, type PanelData, type PanelSubagentDetail } from "./shared/rpc.ts"
 import { globalSerialRegistry, runSerial } from "./shared/serial.ts"
 import { ownsSession } from "./shared/session.ts"
-import { loadSettings, saveSettings } from "./shared/settings-store.ts"
+import { clearSettingsCache, loadSettings, saveSettings } from "./shared/settings-store.ts"
 import { applyEditorEnvironment, normalizeSettings } from "./shared/settings.ts"
 import { resolveConfigFiles } from "./shared/config-paths.ts"
 import { watchConfigFiles } from "./shared/settings-watcher.ts"
@@ -177,7 +177,11 @@ export default Plugin.define({
     })
 
     const rpc = await ctx.rpc.register(ToolkitRpc, {
-      settingsGet: async (input) => loadSettings(ctx, readLayers(input)),
+      settingsGet: async (input) => {
+        // 设置面板/外部同步读取必须是新鲜值；清掉短缓存后再读。
+        clearSettingsCache()
+        return loadSettings(ctx, readLayers(input))
+      },
       settingsSet: async (input) => {
         // RPC 定义是 PortableDefinition，运行时才知道 input 形状；这里再归一化一次兜底。
         const layers = readLayers(input)
@@ -356,6 +360,7 @@ export default Plugin.define({
       files: configFiles,
       onChange: async () => {
         try {
+          clearSettingsCache()
           const next = await loadSettings(ctx)
           applyEditorEnvironment(next.editor)
           await Promise.all([
@@ -430,6 +435,8 @@ export default Plugin.define({
 
     // 新提问进来、即将启动新一轮时：触发时间检查（长聊天满步即在提问前注入）
     const promptHook = await ctx.session.hook("prompt", async (event) => {
+      // 新用户输入是重新读取外部配置的自然边界；短缓存不能把刚改的开关挡在门外。
+      clearSettingsCache()
       await timePulse.trigger(event.sessionID)
     })
 

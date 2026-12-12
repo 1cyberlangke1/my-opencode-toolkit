@@ -173,7 +173,24 @@ try {
 
   // 2. 在真实输入框输入 /provider，按状态等待输入上屏后按回车
   proc.terminal?.write("/provider")
-  await waitFor((text) => text.includes("/provider"), 10_000)
+  const inputVisible = await waitFor((text) => text.includes("/provider"), 10_000)
+  if (!inputVisible) {
+    console.log("=== SCREEN ON INPUT FAILURE ===")
+    console.log(plain().slice(-3000))
+  }
+  assert.ok(inputVisible, "/provider did not reach the real TUI input")
+
+  // TUI 插件 setup 是异步的；命令层注册完成前补全列表会短暂显示 No matching commands。
+  // 等到插件写入的命令描述出现，再回车执行命令，避免把 /provider 当普通文本提交。
+  const commandReady = await waitFor(
+    (text) => shows(text, (copy) => copy.provider.commandDescription),
+    15_000,
+  )
+  if (!commandReady) {
+    console.log("=== SCREEN ON COMMAND REGISTRATION FAILURE ===")
+    console.log(plain().slice(-3000))
+  }
+  assert.ok(commandReady, "/provider command did not become reachable in the real TUI")
   proc.terminal?.write("\r")
 
   // 3. 真实状态断言：等到提供商主菜单渲染在屏幕上
