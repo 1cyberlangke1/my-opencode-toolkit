@@ -1,0 +1,111 @@
+/** 配置层路径：全局在前，项目由远到近。 */
+const LayersJson = {
+  type: "array",
+  items: { type: "string" },
+} as const
+
+/** 设置读取的输入。 */
+export const SettingsGetInputJson = {
+  type: "object",
+  properties: { layers: LayersJson },
+  additionalProperties: false,
+} as const
+
+/** 设置对象的字段表；写入与读取共用同一份，避免两处漂移。 */
+const SettingsFields = {
+  lang: { type: "string", enum: ["auto", "zh", "en"] },
+  enabled: { type: "boolean" },
+  notification: {
+    type: "object",
+    properties: {
+      enabled: { type: "boolean" },
+      onComplete: { type: "boolean" },
+      onQuestion: { type: "boolean" },
+      onPermission: { type: "boolean" },
+      onlyMainSession: { type: "boolean" },
+    },
+    required: ["enabled", "onComplete", "onQuestion", "onPermission", "onlyMainSession"],
+    additionalProperties: false,
+  },
+  goal: {
+    type: "object",
+    properties: { enabled: { type: "boolean" }, showInSidebar: { type: "boolean" } },
+    required: ["enabled", "showInSidebar"],
+    additionalProperties: false,
+  },
+  scheduling: {
+    type: "object",
+    properties: { enabled: { type: "boolean" }, showInSidebar: { type: "boolean" } },
+    required: ["enabled", "showInSidebar"],
+    additionalProperties: false,
+  },
+  sidebar: {
+    type: "object",
+    properties: { showTools: { type: "boolean" }, showSubagents: { type: "boolean" } },
+    required: ["showTools", "showSubagents"],
+    additionalProperties: false,
+  },
+  contextStats: {
+    type: "object",
+    properties: {
+      enabled: { type: "boolean" },
+      showInput: { type: "boolean" },
+      showOutput: { type: "boolean" },
+      showCache: { type: "boolean" },
+      showHitRate: { type: "boolean" },
+    },
+    required: ["enabled", "showInput", "showOutput", "showCache", "showHitRate"],
+    additionalProperties: false,
+  },
+  time: {
+    type: "object",
+    properties: {
+      enabled: { type: "boolean" },
+      mode: { type: "string", enum: ["interval", "steps"] },
+      intervalSeconds: { type: "number" },
+      intervalSteps: { type: "number" },
+      format: { type: "string" },
+      timezone: { type: "string" },
+    },
+    required: ["enabled", "mode", "intervalSeconds", "intervalSteps", "format", "timezone"],
+    additionalProperties: false,
+  },
+  editor: {
+    type: "object",
+    properties: {
+      enabled: { type: "boolean" },
+      command: { type: "string" },
+      showHint: { type: "boolean" },
+    },
+    required: ["enabled", "command", "showHint"],
+    additionalProperties: false,
+  },
+} as const
+
+const SettingsRequired = [
+  "lang",
+  "enabled",
+  "notification",
+  "goal",
+  "scheduling",
+  "sidebar",
+  "contextStats",
+  "time",
+  "editor",
+] as const
+
+/** 设置写入的输入：完整设置 + 层路径。 */
+export const SettingsSetInputJson = {
+  type: "object",
+  properties: { ...SettingsFields, layers: LayersJson },
+  required: SettingsRequired,
+  additionalProperties: false,
+} as const
+
+/** 设置对象的 JSON Schema，服务端与 TUI 共用。 */
+export const SettingsJson = {
+  type: "object",
+  properties: SettingsFields,
+  required: SettingsRequired,
+  additionalProperties: false,
+} as const

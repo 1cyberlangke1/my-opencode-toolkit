@@ -1,0 +1,129 @@
+import type { Settings } from "./settings.ts"
+import type {
+  CustomModelConfig,
+  CustomProviderConfig,
+  MatchedModelResult,
+} from "../provider/types.ts"
+
+/** 面板目标摘要。 */
+export type PanelGoal = {
+  readonly objective: string
+  readonly status: string
+  readonly tokensUsed: number
+  readonly inputTokens?: number
+  readonly outputTokens?: number
+  readonly cachedTokens?: number
+  readonly tokenBudget?: number
+  readonly timeUsedSeconds: number
+  readonly updatedAt: number
+}
+
+/** 面板循环摘要。 */
+export type PanelLoop = {
+  readonly id: string
+  readonly mode: "fixed" | "dynamic"
+  readonly prompt: string
+  readonly nextFireAt?: number
+}
+
+/** 面板任务摘要。 */
+export type PanelJob = {
+  readonly id: string
+  readonly cron: string
+  readonly prompt: string
+  /** true = 循环任务；false/缺失 = 一次性任务。 */
+  readonly recurring?: boolean
+  /** 用户请求的准点时刻（不含提前量），一次性任务展示用。 */
+  readonly requestedAt?: number
+  /** 循环任务到期时刻（7 天后自动清理），用于展示剩余天数。 */
+  readonly expiresAt?: number
+  readonly nextRunAt?: number
+}
+
+/** 面板统计。 */
+export type PanelStats = {
+  readonly steps: number
+  readonly input: number
+  readonly output: number
+  readonly cached: number
+  readonly hitRate: number
+  readonly subagents: number
+  /** 最近一次被调用的工具名；没有记录时为 null。 */
+  readonly lastTool: string | null
+  readonly tools: readonly { readonly name: string; readonly count: number }[]
+}
+
+/** 面板子代理摘要。 */
+export type PanelSubagent = {
+  readonly id: string
+  readonly title: string
+  readonly agent?: string
+  readonly outcome?: "succeeded" | "failed" | "interrupted"
+  readonly updatedAt: number
+  readonly input: number
+  readonly output: number
+  readonly cached: number
+}
+
+/** 子代理展开详情。 */
+export type PanelSubagentDetail = {
+  readonly steps: number
+  readonly input: number
+  readonly output: number
+  readonly cached: number
+  readonly hitRate: number
+  readonly tools: readonly { readonly name: string; readonly count: number }[]
+}
+
+/** 面板数据。 */
+export type PanelData = {
+  readonly goal: PanelGoal | null
+  readonly loops: readonly PanelLoop[]
+  readonly jobs: readonly PanelJob[]
+  readonly stats: PanelStats
+  readonly subagents: readonly PanelSubagent[]
+}
+
+/** toast 事件的载荷。 */
+export type ToolkitToastEvent = {
+  readonly reason: "planSkipped"
+  readonly kind: "cron" | "loop"
+  readonly sessionID: string
+}
+
+/** 面板刷新事件的载荷。 */
+export type PanelUpdatedEvent = {
+  readonly sessionID: string
+}
+
+/** RPC 调用选项：`location` 决定请求路由到哪个 location 实例。 */
+export type RpcCallOptions = {
+  readonly location?: { readonly directory: string }
+}
+
+/** TUI 侧对 ToolkitRpc 的类型化视图。 */
+export type ToolkitRpcClient = {
+  settingsGet(input: { readonly layers?: readonly string[] }, options?: RpcCallOptions): Promise<Settings>
+  settingsSet(input: Settings & { readonly layers?: readonly string[] }, options?: RpcCallOptions): Promise<Settings>
+  panelGet(input: { readonly sessionID: string }, options?: RpcCallOptions): Promise<PanelData>
+  subagentGet(input: { readonly sessionID: string }, options?: RpcCallOptions): Promise<PanelSubagentDetail>
+  providersGet(input: Record<string, never>, options?: RpcCallOptions): Promise<{ readonly ok: boolean; readonly providers: CustomProviderConfig[]; readonly error?: string }>
+  providerSave(input: { readonly provider: CustomProviderConfig }, options?: RpcCallOptions): Promise<{ readonly ok: boolean; readonly error?: string }>
+  providerDelete(input: { readonly providerID: string }, options?: RpcCallOptions): Promise<{ readonly ok: boolean; readonly error?: string }>
+  providerModelsFetch(input: { readonly baseURL: string; readonly apiKey?: string | undefined }, options?: RpcCallOptions): Promise<{ readonly ok: boolean; readonly models?: CustomModelConfig[]; readonly error?: string }>
+  providerModelMatch(input: { readonly modelID: string }, options?: RpcCallOptions): Promise<{ readonly model: MatchedModelResult }>
+  events: {
+    on(
+      name: "toast",
+      handler: (event: { readonly data: ToolkitToastEvent }) => void,
+    ): () => void
+    on(
+      name: "panelUpdated",
+      handler: (event: { readonly data: PanelUpdatedEvent }) => void,
+    ): () => void
+    on(
+      name: "settingsUpdated",
+      handler: (event: { readonly data: Settings }) => void,
+    ): () => void
+  }
+}
