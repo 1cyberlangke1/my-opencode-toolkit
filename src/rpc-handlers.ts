@@ -11,7 +11,13 @@ import { clearSettingsCache, loadSettings, saveSettings } from "./shared/setting
 import { applyEditorEnvironment, normalizeSettings, type Settings } from "./shared/settings.ts"
 import { ownsSession } from "./shared/session.ts"
 import type { StatsTracker } from "./stats-tracker.ts"
-import { buildSubagentDetail, emptyStats, hitRatePercent, listSubagents, type SessionStats } from "./stats.ts"
+import {
+  buildSubagentDetail,
+  emptyStats,
+  hitRatePercent,
+  type SessionStats,
+  type SubagentListCache,
+} from "./stats.ts"
 
 /** 输入：RPC 参数；输出：配置层路径。 */
 function readLayers(input: unknown): readonly string[] | undefined {
@@ -99,6 +105,8 @@ export type ToolkitRpcArgs = {
   readonly goalController: GoalController
   readonly scheduling: SchedulingHandle
   readonly stats: StatsTracker
+  /** 子代理列表短缓存；TTL 内复用，会话事件/面板刷新时由 setup 失效。 */
+  readonly subagents: SubagentListCache
   readonly providerService: ProviderService
   /** 设置写盘成功后刷新命令/工具并标记自写；失败也要继续返回新设置。 */
   readonly onSettingsSaved: (next: Settings, target: string | undefined) => Promise<void>
@@ -111,7 +119,7 @@ export type ToolkitRpcArgs = {
  *       再按会话返回目标/循环/任务/统计/子代理。
  */
 export async function registerToolkitRpc(args: ToolkitRpcArgs) {
-  const { ctx, goalController, scheduling, stats, providerService } = args
+  const { ctx, goalController, scheduling, stats, subagents: subagentCache, providerService } = args
 
   return ctx.rpc.register(ToolkitRpc, {
     settingsGet: async (input) => {
@@ -141,8 +149,8 @@ export async function registerToolkitRpc(args: ToolkitRpcArgs) {
       const statsValue = currentStats ?? emptyStats()
 
       const current = await goalController.getGoal(sessionID)
-      // 子代理列表只翻一次页：之前算数量与返回列表各查一遍。
-      const subagents = await listSubagents(ctx, sessionID)
+      // 子代理列表只翻一次页：之前算数量与返回列表各查一遍；缓存另有 1.5s TTL。
+      const subagents = await subagentCache.list(sessionID)
 
       return {
         goal:

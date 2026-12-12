@@ -108,6 +108,62 @@ export async function listSubagents(
     .slice(0, limit)
 }
 
+/** 子代理列表缓存有效期：面板连续刷新时避免重复翻页，同时把列表陈旧窗口限制在 1.5s 内。 */
+export const SUBAGENT_LIST_CACHE_TTL_MS = 1_500
+
+/** 子代理列表缓存条目上限；超出后按插入顺序淘汰最旧会话。 */
+export const MAX_SUBAGENT_LIST_CACHE_ENTRIES = 128
+
+/** 子代理列表短缓存：按会话隔离，会话事件/面板刷新时显式失效。 */
+export type SubagentListCache = {
+  /** 输入：父会话 ID；输出：子代理摘要列表。预期：TTL 内复用上次结果。 */
+  list(sessionID: string): Promise<readonly PanelSubagent[]>
+  /** 输入：父会话 ID；输出：无。预期：丢弃该会话缓存，下次读取重新翻页。 */
+  invalidate(sessionID: string): void
+  /** 输入：父会话 ID；输出：无。预期：会话删除时同时释放缓存。 */
+  forget(sessionID: string): void
+}
+
+/**
+ * 输入：插件上下文 + 可选 TTL/容量/时钟。
+ * 输出：带 TTL 与容量上限的子代理列表缓存。
+ * 预期：缓存只存列表（不缓存 token 详情）；键必须是 sessionID，天然按会话隔离。
+ *       过期条目在读取时惰性删除；容量满时按插入顺序淘汰最旧条目。
+ */
+export function createSubagentListCache(
+  ctx: Plugin.Context,
+  options?: { readonly ttlMs?: number; readonly maxEntries?: number; readonly now?: () => number },
+): SubagentListCache {
+  const ttlMs = options?.ttlMs ?? SUBAGENT_LIST_CACHE_TTL_MS
+  const maxEntries = options?.maxEntries ?? MAX_SUBAGENT_LIST_CACHE_ENTRIES
+  const now = options?.now ?? (() => Date.now())
+  const entries = new Map<string, { readonly expiresAt: number; readonly list: readonly PanelSubagent[] }>()
+
+  return {
+    async list(sessionID) {
+      const cached = entries.get(sessionID)
+      if (cached !== undefined) {
+        if (cached.expiresAt > now()) return cached.list
+        entries.delete(sessionID)
+      }
+
+      const list = await listSubagents(ctx, sessionID)
+      if (entries.size >= maxEntries) {
+        const oldest = entries.keys().next().value
+        if (oldest !== undefined) entries.delete(oldest)
+      }
+      entries.set(sessionID, { expiresAt: now() + ttlMs, list })
+      return list
+    },
+    invalidate(sessionID) {
+      entries.delete(sessionID)
+    },
+    forget(sessionID) {
+      entries.delete(sessionID)
+    },
+  }
+}
+
 /**
  * 输入：插件上下文 + 子会话 ID。
  * 输出：子会话的 token/tool 详情。

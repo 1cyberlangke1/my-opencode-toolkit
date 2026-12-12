@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { MemoryStore } from "./helpers.ts"
+import { MemoryStore, captureTimers, flushMicrotasks } from "./helpers.ts"
 import { scheduleKey } from "../src/shared/keys.ts"
 import { createSchedulingStore, isRecurringTaskAged, type SchedulingStoreOptions } from "../src/scheduling/store.ts"
 import { MAX_JOBS, type ScheduledJob } from "../src/scheduling/types.ts"
@@ -458,5 +458,149 @@ describe("isRecurringTaskAged", () => {
     // 没有 lastAttemptAt 时旧逻辑会按旧 lastFiredAt 把同一次再排出来；这里至少不能早于尝试时刻。
     const next = restarted.getJob(added.job.id)?.nextRunAt ?? 0
     expect(next).toBeGreaterThan(fired)
+  })
+})
+
+/** 输入：内存存储 + 会话键；输出：存档里第一个任务的 retryAt。预期：未写回时为 undefined。 */
+function storedRetryAt(memory: MemoryStore, sessionID = SESSION): number | undefined {
+  const file = memory.values.get(scheduleKey(sessionID)) as { jobs?: { retryAt?: number }[] } | undefined
+  return file?.jobs?.[0]?.retryAt
+}
+
+describe("postpone 防抖与落盘边界", () => {
+  it("窗口内多次 postpone 只留一个 timer，flush 立即落盘最后一次", async () => {
+    const { memory, store } = makeStore()
+    const added = await store.addJob({
+      sessionID: SESSION,
+      cron: "*/5 * * * *",
+      prompt: "retry",
+      recurring: true,
+      durable: true,
+    })
+    expect(added.ok).toBe(true)
+    if (!added.ok) return
+
+    const timers = captureTimers()
+    try {
+      const first = Date.now() + 60_000
+      const second = first + 60_000
+      await store.postpone(added.job.id, first)
+      await store.postpone(added.job.id, second)
+      expect(timers.timers).toHaveLength(1)
+      expect(storedRetryAt(memory)).toBeUndefined()
+
+      await store.flush()
+      expect(storedRetryAt(memory)).toBe(second)
+      expect(timers.timers).toHaveLength(0)
+    } finally {
+      timers.restore()
+    }
+  })
+
+  it("dispose 会冲刷挂起的 postpone，不丢状态", async () => {
+    const { memory, store } = makeStore()
+    const added = await store.addJob({
+      sessionID: SESSION,
+      cron: "*/5 * * * *",
+      prompt: "retry",
+      recurring: true,
+      durable: true,
+    })
+    expect(added.ok).toBe(true)
+    if (!added.ok) return
+
+    const timers = captureTimers()
+    try {
+      const at = Date.now() + 120_000
+      await store.postpone(added.job.id, at)
+      await store.dispose()
+      expect(storedRetryAt(memory)).toBe(at)
+      expect(timers.timers).toHaveLength(0)
+    } finally {
+      timers.restore()
+    }
+  })
+
+  it("timer 到期自动落盘挂起的 retryAt", async () => {
+    const { memory, store } = makeStore()
+    const added = await store.addJob({
+      sessionID: SESSION,
+      cron: "*/5 * * * *",
+      prompt: "retry",
+      recurring: true,
+      durable: true,
+    })
+    expect(added.ok).toBe(true)
+    if (!added.ok) return
+
+    const timers = captureTimers()
+    try {
+      const at = Date.now() + 90_000
+      await store.postpone(added.job.id, at)
+      timers.timers[0]?.run()
+      await flushMicrotasks()
+      expect(storedRetryAt(memory)).toBe(at)
+    } finally {
+      timers.restore()
+    }
+  })
+})
+
+describe("删除与冷启动并发", () => {
+  it("删除最后一个 durable 任务只调用一次 storage.remove", async () => {
+    class RemoveCountingStore extends MemoryStore {
+      removes = 0
+      override remove(key: string): Promise<void> {
+        this.removes += 1
+        return super.remove(key)
+      }
+    }
+    const memory = new RemoveCountingStore()
+    const store = createSchedulingStore(memory)
+    const added = await store.addJob({
+      sessionID: SESSION,
+      cron: "0 * * * *",
+      prompt: "x",
+      recurring: true,
+      durable: true,
+    })
+    expect(added.ok).toBe(true)
+    if (!added.ok) return
+
+    await store.removeJobs([added.job.id])
+    expect(memory.removes).toBe(1)
+    expect(memory.values.has(scheduleKey(SESSION))).toBe(false)
+  })
+
+  it("冷启动 load 最多 8 路并发查询会话位置", async () => {
+    const memory = new MemoryStore()
+    const seed = createSchedulingStore(memory, { directory: "D:/proj" })
+    for (let index = 0; index < 20; index += 1) {
+      const added = await seed.addJob({
+        sessionID: `ses_${String(index)}`,
+        cron: "0 * * * *",
+        prompt: "x",
+        recurring: true,
+        durable: true,
+      })
+      expect(added.ok).toBe(true)
+    }
+
+    let active = 0
+    let maxActive = 0
+    const store = createSchedulingStore(memory, {
+      directory: "D:/proj",
+      async sessionLocation() {
+        active += 1
+        maxActive = Math.max(maxActive, active)
+        await new Promise((resolve) => setTimeout(resolve, 2))
+        active -= 1
+        return { directory: "D:/proj" }
+      },
+    })
+    await store.load()
+    expect(store.count()).toBe(20)
+    expect(maxActive).toBeGreaterThan(1)
+    expect(maxActive).toBeLessThanOrEqual(8)
   })
 })

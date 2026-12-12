@@ -98,6 +98,7 @@ export async function registerScheduling(
     async dispose() {
       continuation.dispose()
       scheduler.dispose()
+      await jobs.dispose()
       await tools.dispose()
       await commands.dispose()
     },
