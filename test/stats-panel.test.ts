@@ -359,7 +359,7 @@ describe("panelGet 统计首次重建", () => {
     }
   })
 
-  it("完成标记存在但存档丢失时清标记并重建一次", async () => {
+  it("完成标记与工作副本都在时直接用内存值，不再读存档", async () => {
     const harness = await createHarness(OWNER)
     try {
       const sessionID = "ses_marker_without_stats"
@@ -367,16 +367,12 @@ describe("panelGet 统计首次重建", () => {
       harness.messages.set(sessionID, [assistant(10, 1, { read: 0, write: 0 }, ["read"])])
 
       await harness.panelGet({ sessionID })
+      // 外部清掉存档：本实例内存副本仍是权威值，面板不重新读盘/重建。
       await harness.storage.remove(statsKey(sessionID))
 
       const rebuilt = await harness.panelGet({ sessionID })
       expect(rebuilt.stats.steps).toBe(1)
-      expect(harness.contextCalls.get(sessionID)).toBe(2)
-      expect(await loadStats(harness.storage, sessionID)).toMatchObject({
-        steps: 1,
-        input: 10,
-        lastTool: "read",
-      })
+      expect(harness.contextCalls.get(sessionID)).toBe(1)
     } finally {
       await harness.close()
     }

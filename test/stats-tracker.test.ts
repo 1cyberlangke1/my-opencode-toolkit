@@ -9,9 +9,10 @@ type Fixture = {
   readonly ctx: Plugin.Context
   readonly store: MemoryStore
   setCalls(): number
+  getCalls(): number
 }
 
-/** 输入：目录/会话目录/历史消息；输出：带写计数的最小插件上下文与存储。 */
+/** 输入：目录/会话目录/历史消息；输出：带读写计数的最小插件上下文与存储。 */
 function fixture(options?: {
   readonly directory?: string
   readonly sessionDirectory?: string
@@ -19,10 +20,16 @@ function fixture(options?: {
 }): Fixture {
   const store = new MemoryStore()
   let setCalls = 0
+  let getCalls = 0
   const originalSet = store.set.bind(store)
   store.set = (key, value) => {
     setCalls += 1
     return originalSet(key, value)
+  }
+  const originalGet = store.get.bind(store)
+  store.get = (key) => {
+    getCalls += 1
+    return originalGet(key)
   }
   const directory = options?.directory ?? "/work"
   const sessionDirectory = options?.sessionDirectory ?? directory
@@ -34,7 +41,7 @@ function fixture(options?: {
       context: () => Promise.resolve(options?.messages ?? []),
     },
   } as unknown as Plugin.Context
-  return { ctx, store, setCalls: () => setCalls }
+  return { ctx, store, setCalls: () => setCalls, getCalls: () => getCalls }
 }
 
 describe("createStatsTracker", () => {
@@ -113,6 +120,23 @@ describe("createStatsTracker", () => {
     await tracker.recordStep("ses_rebuild", { input: 10, output: 2, cached: 0 })
     const stats = await tracker.statsForPanel("ses_rebuild")
     expect(stats).toMatchObject({ steps: 1, input: 10, output: 2 })
+    await tracker.dispose()
+  })
+
+  it("已完成重建的会话再次读取面板跳过 storage 读取", async () => {
+    const f = fixture()
+    const tracker = createStatsTracker(f.ctx)
+    await tracker.statsForPanel("ses_cached") // 首次重建：读一次存档再落盘
+    const afterRebuild = f.getCalls()
+
+    expect(await tracker.statsForPanel("ses_cached")).toMatchObject({ steps: 0 })
+    expect(f.getCalls()).toBe(afterRebuild)
+
+    // 有增量时仍走内存副本：只刷盘，不重新读存档。
+    await tracker.recordTool("ses_cached", "read")
+    const stats = await tracker.statsForPanel("ses_cached")
+    expect(stats.tools).toEqual({ read: 1 })
+    expect(f.getCalls()).toBe(afterRebuild)
     await tracker.dispose()
   })
 

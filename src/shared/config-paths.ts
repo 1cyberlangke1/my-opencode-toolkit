@@ -36,8 +36,40 @@ export function fallbackConfigFiles(directory: string): string[] {
   return [configFile(globalConfigDirectory()), ...projectConfigFiles(directory)]
 }
 
-/** 输入：项目目录 + TUI 传来的层；输出：实际读取/写入顺序。 */
+/** resolveConfigFiles 的进程级缓存上限；实际目录数量通常只有个位数。 */
+const RESOLVE_CACHE_MAX = 128
+
+/**
+ * 输入：目录 + 全局配置目录；输出：层路径列表。
+ * 预期：从项目目录一路向上拼接的项目层路径只和这两个值有关；命中时直接复用，
+ *       避免每次 loadSettings 都同步 walk 一遍目录树。
+ */
+const resolveCache = new Map<string, readonly string[]>()
+
+/** 输入：无；输出：无。预期：测试或显式刷新时清空路径缓存。 */
+export function clearConfigPathsCache(): void {
+  resolveCache.clear()
+}
+
+/**
+ * 输入：项目目录 + TUI 传来的层。
+ * 输出：实际读取/写入顺序。
+ * 预期：显式层原样返回；否则「全局 + 远项目 → 近项目」，按目录 memoize。
+ */
 export function resolveConfigFiles(directory: string, layers: readonly string[] | undefined): string[] {
   if (layers !== undefined && layers.length > 0) return [...layers]
-  return fallbackConfigFiles(directory)
+  const root = resolve(directory)
+  // 全局目录受环境变量影响；把它放进 key 里，环境变化时自然换一条缓存。
+  const globalDirectory = globalConfigDirectory()
+  const key = `${root}\u0000${globalDirectory}`
+  const hit = resolveCache.get(key)
+  if (hit !== undefined) return [...hit]
+  const files = [configFile(globalDirectory), ...projectConfigFiles(root)]
+  resolveCache.set(key, files)
+  while (resolveCache.size > RESOLVE_CACHE_MAX) {
+    const oldest = resolveCache.keys().next().value
+    if (oldest === undefined) break
+    resolveCache.delete(oldest)
+  }
+  return [...files]
 }

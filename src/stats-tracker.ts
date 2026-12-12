@@ -154,15 +154,18 @@ export function createStatsTracker(ctx: Plugin.Context): StatsTracker {
       if (deleted.has(sessionID)) return emptyStats()
       if (!(await ownsSession(ctx, sessionID))) return emptyStats()
 
+      // 已完成首次重建且工作副本仍在：内存副本就是权威值（重建成功才落标记），
+      // 跳过 storage 读取；脏副本仍先合并刷盘，保证面板与存档一致。
+      const buffered = buffers.get(sessionID)
+      if (rebuilt.has(sessionID) && buffered !== undefined) {
+        if (buffered.dirty) await persist(sessionID, buffered)
+        return copyStats(buffered.stats)
+      }
+
       const stored = await loadStats(ctx.storage, sessionID).catch(() => null)
       if (rebuilt.has(sessionID)) {
-        const entry = buffers.get(sessionID)
         if (stored !== null) {
-          if (entry !== undefined) {
-            // 面板读取即刷盘点：先合并脏工作副本，再返回快照。
-            if (entry.dirty) await persist(sessionID, entry)
-            return copyStats(entry.stats)
-          }
+          // 工作副本被容量淘汰但存档还在：用存档恢复干净副本。
           const clean: BufferEntry = { stats: stored, dirty: false }
           buffers.set(sessionID, clean)
           return copyStats(stored)

@@ -1,4 +1,5 @@
 import type { JsonStore } from "../shared/json.ts"
+import { globalRegistry } from "../shared/serial.ts"
 import { clearGoal, createGoal, nowSeconds, readGoal, setGoalStatus, withGoalLock, writeGoal } from "./store.ts"
 import type { Goal } from "./types.ts"
 
@@ -19,6 +20,59 @@ export type GoalUsageTransition = {
   readonly goal: Goal | null
   /** 仅当记账前是 active、记账后变成 budget_limited 时为 true；后续步骤不会重复为 true。 */
   readonly budgetLimited: boolean
+}
+
+/**
+ * 无目标会话的进程级否定缓存。
+ *
+ * 输入：会话 ID。
+ * 输出：该会话在 TTL 内是否确定没有 goal。
+ * 预期：多 location 实例共享同一份（goal 存档与 storage 都是进程级共享）；
+ *       `setGoal` / `clearGoal` 同步失效；TTL 只兜底别的进程的写入。
+ */
+const NEGATIVE_CACHE_KEY = Symbol.for("my-opencode-toolkit.goal-negative-cache")
+
+/** 否定缓存有效期。 */
+export const GOAL_NEGATIVE_CACHE_TTL_MS = 60_000
+
+/** 否定缓存上限；超过后按最旧淘汰，避免长期运行无限增长。 */
+export const GOAL_NEGATIVE_CACHE_MAX = 4_096
+
+/** 输入：无；输出：进程级共享的「无目标」标记表。 */
+function negativeCache(): Map<string, number> {
+  return globalRegistry(NEGATIVE_CACHE_KEY, () => new Map<string, number>())
+}
+
+/** 输入：会话 + 当前时刻；输出：TTL 内是否确认没有目标。预期：过期条目顺手删除。 */
+function hasNoGoal(sessionID: string, at: number): boolean {
+  const cache = negativeCache()
+  const markedAt = cache.get(sessionID)
+  if (markedAt === undefined) return false
+  if (at - markedAt < GOAL_NEGATIVE_CACHE_TTL_MS) return true
+  cache.delete(sessionID)
+  return false
+}
+
+/** 输入：会话 + 当前时刻；输出：无。预期：刷新 LRU 位置并保证容量上限。 */
+function markNoGoal(sessionID: string, at: number): void {
+  const cache = negativeCache()
+  cache.delete(sessionID)
+  cache.set(sessionID, at)
+  while (cache.size > GOAL_NEGATIVE_CACHE_MAX) {
+    const oldest = cache.keys().next().value
+    if (oldest === undefined) break
+    cache.delete(oldest)
+  }
+}
+
+/** 输入：会话；输出：无。预期：目标出现后同步失效否定缓存。 */
+function forgetNoGoal(sessionID: string): void {
+  negativeCache().delete(sessionID)
+}
+
+/** 输入：无；输出：无。预期：测试或显式刷新时清空进程级否定缓存。 */
+export function clearGoalNegativeCache(): void {
+  negativeCache().clear()
 }
 
 /** 目标控制器：所有方法异步，读写都经过插件存储。 */
@@ -49,13 +103,19 @@ export function createGoalController(store: JsonStore): GoalController {
    * 输入：会话 + 增量。
    * 输出：记账后的目标 + 是否跨过预算。
    * 预期：一次 readGoal + 一次 writeGoal；调用方不需要再单独 getGoal。
+   *       没有目标的会话命中否定缓存时直接返回，跳过 storage.get。
    */
   const accountUsageWithTransition = async (
     sessionID: string,
     usage: GoalUsage,
   ): Promise<GoalUsageTransition> => {
+    if (hasNoGoal(sessionID, Date.now())) return { goal: null, budgetLimited: false }
     const goal = await readGoal(store, sessionID)
-    if (goal?.status !== "active") return { goal, budgetLimited: false }
+    if (goal === null) {
+      markNoGoal(sessionID, Date.now())
+      return { goal: null, budgetLimited: false }
+    }
+    if (goal.status !== "active") return { goal, budgetLimited: false }
 
     const delta = (value: number | undefined): number =>
       value !== undefined && Number.isFinite(value) ? Math.max(0, value) : 0
@@ -86,6 +146,8 @@ export function createGoalController(store: JsonStore): GoalController {
 
   const core = {
     async setGoal(sessionID: string, objective: string, tokenBudget?: number): Promise<Goal> {
+      // 目标即将出现：立刻失效否定缓存，后续记账必须重新读存储。
+      forgetNoGoal(sessionID)
       await clearGoal(store, sessionID)
       const goal = await createGoal(store, sessionID, objective)
       // 非法预算（0/负数/NaN）当作没设置，避免第一次记账就直接 budget_limited。
@@ -115,8 +177,11 @@ export function createGoalController(store: JsonStore): GoalController {
       return setGoalStatus(store, sessionID, "active")
     },
 
-    clearGoal(sessionID: string) {
-      return clearGoal(store, sessionID)
+    async clearGoal(sessionID: string) {
+      const existed = await clearGoal(store, sessionID)
+      // 输入：会话 ID；输出：原本是否有目标。预期：清除成功后确定无目标，标记否定缓存，下一次记账免读存储。
+      markNoGoal(sessionID, Date.now())
+      return existed
     },
 
     markComplete(sessionID: string) {

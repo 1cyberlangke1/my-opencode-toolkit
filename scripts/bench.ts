@@ -14,15 +14,18 @@ import { performance } from "node:perf_hooks"
 
 import plugin from "../src/index.ts"
 import { createGoalContinuation } from "../src/goal/continuation.ts"
-import { createGoalController } from "../src/goal/controller.ts"
+import { clearGoalNegativeCache, createGoalController } from "../src/goal/controller.ts"
 import { createSessionRoles } from "../src/goal/session-role.ts"
 import { createNotifier } from "../src/notification/index.ts"
 import { ProviderService } from "../src/provider/service.ts"
 import { computeNextCronRun, jitteredNextCronRunMs, parseCronExpression } from "../src/scheduling/cron.ts"
 import { createSyntheticInjector } from "../src/scheduling/inject.ts"
+import { createSchedulingStore } from "../src/scheduling/store.ts"
 import { HANDLED_EVENT_TYPES, isHandledEventType } from "../src/shared/events.ts"
-import { loadSettings } from "../src/shared/settings-store.ts"
+import { loadSettings, loadSettingsFresh } from "../src/shared/settings-store.ts"
 import { DEFAULT_SETTINGS } from "../src/shared/settings.ts"
+import { createStatsTracker } from "../src/stats-tracker.ts"
+import { createSubagentListCache } from "../src/stats.ts"
 import { checkLatestVersion } from "../src/shared/update.ts"
 import { createPanelReader } from "../src/tui/panel-cache.ts"
 import { createToolVisibility } from "../src/tool-visibility.ts"
@@ -126,6 +129,12 @@ async function runBench() {
     }
     const settings100Ms = performance.now() - settingsStart
     settingsTimes.sort((a, b) => a - b)
+
+    // 2b. settings mtime 指纹命中：跳过 TTL，只并行 stat，不重读/重解析文件
+    await loadSettingsFresh(settingsCtx)
+    const freshStart = performance.now()
+    for (let i = 0; i < 100; i += 1) await loadSettingsFresh(settingsCtx)
+    const settingsFresh100Ms = performance.now() - freshStart
 
     // 3. 完整插件 setup + 50 次 context 钩子 + 60 次 tool.execute.after + 20 次 step.ended + 200 次无关事件
     const storeMap = new Map<string, unknown>()
@@ -444,6 +453,16 @@ async function runBench() {
       },
     }
     const gCtrl = createGoalController(gStore as never)
+    // 否定缓存：确认无目标后 TTL 内不再查 storage（记账入口 accountUsageWithTransition）
+    clearGoalNegativeCache()
+    await gCtrl.accountUsageWithTransition("ses_negative", { tokens: 0, elapsedSeconds: 0 })
+    gCounters.get = 0
+    const negStart = performance.now()
+    for (let i = 0; i < 500; i += 1) {
+      await gCtrl.accountUsageWithTransition("ses_negative", { tokens: 0, elapsedSeconds: 0 })
+    }
+    const goalNegative500Ms = performance.now() - negStart
+    const goalNegativeGets = gCounters.get
     await gCtrl.setGoal("ses_g", "Bench objective", 10_000_000)
     gCounters.get = 0
     gCounters.set = 0
@@ -575,6 +594,97 @@ async function runBench() {
     const fakeUiCtx = { location: { directory: tempDir } } as never
     await Promise.all(Array.from({ length: 10 }, () => reader(fakeUiCtx, "ses_same")))
 
+    // 9. 面板统计与子代理列表短缓存
+    let statsGets = 0
+    const statsStore = new Map<string, unknown>()
+    const tracker = createStatsTracker({
+      location: { directory: tempDir },
+      storage: {
+        async get(key: string) {
+          statsGets += 1
+          return statsStore.get(key)
+        },
+        async set(key: string, value: unknown) {
+          statsStore.set(key, value)
+        },
+        async remove(key: string) {
+          statsStore.delete(key)
+        },
+        async scan() {
+          return { entries: [] }
+        },
+      },
+      session: {
+        async get({ sessionID }: { sessionID: string }) {
+          return { id: sessionID, location: { directory: tempDir } }
+        },
+        async context() {
+          return [{ type: "assistant", content: [{ type: "tool", tool: "bash" }] }]
+        },
+      },
+    } as never)
+    await tracker.statsForPanel("ses_stats")
+    statsGets = 0
+    const statsPanelStart = performance.now()
+    for (let i = 0; i < 50; i += 1) await tracker.statsForPanel("ses_stats")
+    const statsForPanel50Ms = performance.now() - statsPanelStart
+    const statsForPanelGets = statsGets
+    await tracker.dispose()
+
+    let subagentListCalls = 0
+    const subagentCache = createSubagentListCache({
+      session: {
+        async list() {
+          subagentListCalls += 1
+          return { data: [] }
+        },
+      },
+    } as never)
+    await subagentCache.list("ses_parent")
+    const subagentStart = performance.now()
+    for (let i = 0; i < 50; i += 1) await subagentCache.list("ses_parent")
+    const subagentCache50Ms = performance.now() - subagentStart
+    const subagentCacheListCalls = subagentListCalls
+
+    // 10. scheduling postpone 防抖：100 次顺延只产生 1 次写
+    const scheduleMap = new Map<string, unknown>()
+    let scheduleSets = 0
+    const scheduleStore = {
+      async get(key: string) {
+        return scheduleMap.get(key)
+      },
+      async set(key: string, value: unknown) {
+        scheduleSets += 1
+        scheduleMap.set(key, value)
+      },
+      async remove(key: string) {
+        scheduleMap.delete(key)
+      },
+      async scan() {
+        return { entries: [] }
+      },
+    }
+    const schedule = createSchedulingStore(scheduleStore as never)
+    const scheduled = await schedule.addJob({
+      sessionID: "ses_cron",
+      cron: "*/5 * * * *",
+      prompt: "bench",
+      recurring: true,
+      durable: true,
+    })
+    scheduleSets = 0
+    const postponeStart = performance.now()
+    if (scheduled.ok) {
+      for (let i = 0; i < 100; i += 1) {
+        await schedule.postpone(scheduled.job.id, Date.now() + 60_000 + i)
+      }
+    }
+    const postpone100Ms = performance.now() - postponeStart
+    const postponeSetsBeforeFlush = scheduleSets
+    await schedule.flush()
+    const postponeSetsAfterFlush = scheduleSets
+    await schedule.dispose()
+
     const structure = measureStructure(repoRoot)
 
     const report = {
@@ -587,6 +697,7 @@ async function runBench() {
       settingsLoad100: {
         totalMs: round(settings100Ms),
         p95Ms: round(percentile(settingsTimes, 95)),
+        freshFingerprint100Ms: round(settingsFresh100Ms),
       },
       contextHook50: {
         totalMs: round(context50Ms),
@@ -628,6 +739,17 @@ async function runBench() {
         totalMs: round(goal40Ms),
         storageGet: gCounters.get,
         storageSet: gCounters.set,
+      },
+      wave2a: {
+        goalNegative500CallsMs: round(goalNegative500Ms),
+        goalNegativeStorageGets: goalNegativeGets,
+        statsForPanel50CallsMs: round(statsForPanel50Ms),
+        statsForPanelStorageGets: statsForPanelGets,
+        subagentCache50CallsMs: round(subagentCache50Ms),
+        subagentCacheListCalls,
+        postpone100CallsMs: round(postpone100Ms),
+        postponeSetsBeforeFlush,
+        postponeSetsAfterFlush,
       },
       networkAndProvider: {
         updateCheck8CallsFetchCount: updateFetches,

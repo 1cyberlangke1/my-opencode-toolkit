@@ -17,6 +17,12 @@ import { DEFAULT_MAX_AGE_DAYS, JOB_ID_LENGTH, MAX_JOBS, type ScheduledJob } from
 /** 存储格式版本。 */
 const STORE_VERSION = 1
 
+/** postpone 防抖窗口：连续顺延合并成一次「读最新 → 改 → 写回」。 */
+const POSTPONE_FLUSH_DELAY_MS = 50
+
+/** 冷启动 load 的并发上限：会话多时并行查位置，但不打爆存储/会话查询。 */
+const LOAD_CONCURRENCY = 8
+
 /**
  * 进程级写队列：键是 `schedule:<sessionID>`。
  * 同一份存档的「读最新 → 改 → 写回」必须串行，否则两个实例并发写会丢任务。
@@ -78,8 +84,12 @@ export type SchedulingStore = {
   markFired(ids: string[], firedAt: number): Promise<void>
   /** 输入：任务 id + 尝试时刻；输出：无。预期：投递前落盘，崩溃重启后不重复同一次。 */
   markAttempted(id: string, at: number): Promise<void>
-  /** 输入：任务 id + 顺延时刻；输出：无。预期：落盘 retryAt，重启后仍按这个时间重试。 */
+  /** 输入：任务 id + 顺延时刻；输出：无。预期：防抖落盘 retryAt，重启后仍按这个时间重试。 */
   postpone(id: string, at: number): Promise<void>
+  /** 输入：无；输出：无。预期：立即落盘所有防抖中的 postpone。 */
+  flush(): Promise<void>
+  /** 输入：无；输出：无。预期：先 flush 再停止接受新的防抖写入。 */
+  dispose(): Promise<void>
   /**
    * 输入：会话 ID + 新 location；输出：无。
    * 预期：把该会话 durable 任务的位置字段改到新 location，并载入本实例内存；旧存档照常可读。
@@ -169,6 +179,77 @@ export function createSchedulingStore(
     }
     const file: StoredFile = { version: STORE_VERSION, jobs: [...list] }
     await store.set(scheduleKey(sessionID), file)
+  }
+
+  /** 待落盘的 postpone：sessionID → jobID → retryAt；窗口内多次顺延只留最后一次。 */
+  const pendingPostpones = new Map<string, Map<string, number>>()
+  /** 各会话的防抖 timer；unref 保证不阻止进程退出。 */
+  const flushTimers = new Map<string, ReturnType<typeof setTimeout>>()
+  const lifecycle: { disposed: boolean } = { disposed: false }
+
+  /** 输入：会话 ID；输出：无。预期：取消该会话已排队的防抖 timer。 */
+  const clearFlushTimer = (sessionID: string): void => {
+    const timer = flushTimers.get(sessionID)
+    if (timer === undefined) return
+    clearTimeout(timer)
+    flushTimers.delete(sessionID)
+  }
+
+  /**
+   * 输入：会话 ID。
+   * 输出：无；写盘失败时恢复挂起项并向上抛出原错误。
+   * 预期：读最新存档并合并挂起的 retryAt；任务已被删除则丢弃，不复活。
+   *       写失败时把本次挂起项补回（等待期间已有更新顺延的任务不覆盖新值），等下一次 flush/dispose 重试，不静默丢失 retryAt。
+   */
+  const flushSession = async (sessionID: string): Promise<void> => {
+    clearFlushTimer(sessionID)
+    const pending = pendingPostpones.get(sessionID)
+    if (pending === undefined || pending.size === 0) return
+    pendingPostpones.delete(sessionID)
+    try {
+      await runSerial(writeChains, scheduleKey(sessionID), async () => {
+        const stored = await readStored(sessionID)
+        const next = stored.map((item) => {
+          const at = pending.get(item.id)
+          if (at === undefined || item.retryAt === at) return item
+          return { ...item, retryAt: at }
+        })
+        const changed = next.some((item, index) => item !== stored[index])
+        if (changed) await writeStored(sessionID, next)
+      })
+    } catch (error) {
+      // 写失败不能丢 retryAt：恢复挂起项；等待期间已排队的新顺延保留，只补回其中缺失的任务。
+      const current = pendingPostpones.get(sessionID)
+      if (current === undefined) {
+        pendingPostpones.set(sessionID, pending)
+      } else {
+        for (const [id, at] of pending) {
+          if (!current.has(id)) current.set(id, at)
+        }
+      }
+      throw error
+    }
+  }
+
+  /** 输入：会话 ID；输出：无。预期：重置防抖窗口；已 dispose 时直接落盘。 */
+  const scheduleFlush = (sessionID: string): void => {
+    if (lifecycle.disposed) {
+      void flushSession(sessionID).catch(() => undefined)
+      return
+    }
+    clearFlushTimer(sessionID)
+    const timer = setTimeout(() => {
+      flushTimers.delete(sessionID)
+      void flushSession(sessionID).catch(() => undefined)
+    }, POSTPONE_FLUSH_DELAY_MS)
+    ;(timer as { unref?: () => void }).unref?.()
+    flushTimers.set(sessionID, timer)
+  }
+
+  /** 输入：无；输出：无。预期：并行 flush 所有挂起会话，单个失败不影响其它会话。 */
+  const flushAll = async (): Promise<void> => {
+    const sessions = new Set([...pendingPostpones.keys(), ...flushTimers.keys()])
+    await Promise.all([...sessions].map((sessionID) => flushSession(sessionID).catch(() => undefined)))
   }
 
   /** 输入：任意值；输出：合法任务或 null。预期：跳过字段缺失/类型错误的条目。 */
@@ -298,7 +379,7 @@ export function createSchedulingStore(
         }
         // 过期/损坏/位置变化的条目必须写回：否则 key 只增不减，move 后仍绑定旧位置。
         if (changed || kept.length !== rawJobs.length) await writeStored(sessionID, kept)
-      })
+      }, 100, LOAD_CONCURRENCY)
     },
 
     async relocate(sessionID, location) {
@@ -398,9 +479,19 @@ export function createSchedulingStore(
         jobs.delete(id)
       }
       for (const sessionID of touched) {
+        // 取消的任务不再需要顺延；其余任务的挂起顺延保留，由 timer 或 flush/dispose 落盘。
+        const pending = pendingPostpones.get(sessionID)
+        if (pending !== undefined) {
+          for (const id of targets) pending.delete(id)
+          if (pending.size === 0) {
+            pendingPostpones.delete(sessionID)
+            clearFlushTimer(sessionID)
+          }
+        }
         await runSerial(writeChains, scheduleKey(sessionID), async () => {
           const stored = await readStored(sessionID)
           const remaining = stored.filter((item) => !targets.has(item.id))
+          // writeStored 在空列表时已经删 key，这里不能再单独 remove 一次。
           if (remaining.length !== stored.length) await writeStored(sessionID, remaining)
         })
       }
@@ -412,20 +503,17 @@ export function createSchedulingStore(
      * 预期：只改这一个任务的 retryAt/nextRunAt 并落盘；one-shot 重启后仍按顺延时刻重试，
      *       不会被 load() 当成「已过点」静默丢弃。
      */
-    async postpone(id, at) {
+    postpone(id, at) {
       const job = jobs.get(id)
-      if (job === undefined) return
+      if (job === undefined) return Promise.resolve()
       job.retryAt = at
       job.nextRunAt = at
-      if (job.durable !== true) return
-      await runSerial(writeChains, scheduleKey(job.sessionID), async () => {
-        const stored = await readStored(job.sessionID)
-        if (!stored.some((item) => item.id === id)) return
-        await writeStored(
-          job.sessionID,
-          stored.map((item) => (item.id === id ? { ...item, retryAt: at } : item)),
-        )
-      })
+      if (job.durable !== true) return Promise.resolve()
+      const pending = pendingPostpones.get(job.sessionID) ?? new Map<string, number>()
+      pending.set(id, at)
+      pendingPostpones.set(job.sessionID, pending)
+      scheduleFlush(job.sessionID)
+      return Promise.resolve()
     },
 
     /**
@@ -438,6 +526,8 @@ export function createSchedulingStore(
       if (job === undefined) return
       job.lastAttemptAt = at
       if (job.durable !== true) return
+      // 投递前落盘是安全边界：先把挂起的 retryAt 写掉，再做一次读改写。
+      await flushSession(job.sessionID)
       await runSerial(writeChains, scheduleKey(job.sessionID), async () => {
         const stored = await readStored(job.sessionID)
         if (!stored.some((item) => item.id === id)) return
@@ -468,6 +558,8 @@ export function createSchedulingStore(
         fired.add(id)
       }
       for (const sessionID of touched) {
+        // 触发是状态分界：先落盘挂起的 retryAt，避免与 lastFiredAt 的读改写交错。
+        await flushSession(sessionID)
         await runSerial(writeChains, scheduleKey(sessionID), async () => {
           const stored = await readStored(sessionID)
           const next: StoredJob[] = []
@@ -492,6 +584,17 @@ export function createSchedulingStore(
     forget(ids) {
       // 只丢内存副本：存储里的任务属于别的 location 实例。
       for (const id of ids) jobs.delete(id)
+    },
+
+    async flush() {
+      await flushAll()
+    },
+
+    async dispose() {
+      lifecycle.disposed = true
+      await flushAll()
+      for (const timer of flushTimers.values()) clearTimeout(timer)
+      flushTimers.clear()
     },
 
     count() {

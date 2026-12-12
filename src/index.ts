@@ -11,12 +11,12 @@ import { HANDLED_EVENT_TYPES, dispatchEvent, isIdleEvent, readEventData, readEve
 import { PLUGIN_ID } from "./shared/identity.ts"
 import { createCoalescedPanelEmitter } from "./shared/panel-emitter.ts"
 import { forgetSessionOwnership } from "./shared/session.ts"
-import { clearSettingsCache, loadSettings } from "./shared/settings-store.ts"
+import { clearSettingsCache, loadSettings, loadSettingsFresh } from "./shared/settings-store.ts"
 import { applyEditorEnvironment } from "./shared/settings.ts"
 import { resolveConfigFiles } from "./shared/config-paths.ts"
 import { watchConfigFiles } from "./shared/settings-watcher.ts"
 import { createStatsTracker } from "./stats-tracker.ts"
-import { tokenParts } from "./stats.ts"
+import { createSubagentListCache, tokenParts } from "./stats.ts"
 import { createTimePulse } from "./time/index.ts"
 import { createToolVisibility } from "./tool-visibility.ts"
 
@@ -33,6 +33,8 @@ export default Plugin.define({
     const roles = createSessionRoles(ctx)
     const goalController = createGoalController(ctx.storage)
     const stats = createStatsTracker(ctx)
+    // 子代理列表短缓存（1.5s）：面板连续刷新复用一页结果，面板事件与会话事件显式失效。
+    const subagentCache = createSubagentListCache(ctx)
 
     // RPC 在 goal 之后注册；先用可替换发射器，命令执行时已指向真实的合并发射器。
     let emitPanelUpdated: (sessionID: string) => void = () => undefined
@@ -74,6 +76,7 @@ export default Plugin.define({
       goalController,
       scheduling,
       stats,
+      subagents: subagentCache,
       providerService,
       async onSettingsSaved(next, target) {
         if (target !== undefined) selfSaveRef.mark?.(target)
@@ -91,6 +94,8 @@ export default Plugin.define({
       void rpc.events.emit("panelUpdated", { sessionID }).catch(() => undefined)
     })
     emitPanelUpdated = (sessionID) => {
+      // 面板即将重读：子代理列表缓存必须作废，否则 TUI 会拿到 1.5s 前的旧列表。
+      subagentCache.invalidate(sessionID)
       panelEmitter.emit(sessionID)
     }
     emitToast = (kind, sessionID) => {
@@ -172,8 +177,9 @@ export default Plugin.define({
 
     // 新提问进来、即将启动新一轮时：触发时间检查（长聊天满步即在提问前注入）
     const promptHook = await ctx.session.hook("prompt", async (event) => {
-      // 新用户输入是重新读取外部配置的自然边界；短缓存不能把刚改的开关挡在门外。
-      clearSettingsCache()
+      // 输入：新用户输入；输出：无。预期：prompt 边界是重读外部配置的自然点，
+      //       并行 stat 指纹未变时零重读，变了立刻重读，不必等短 TTL 硬过期。
+      await loadSettingsFresh(ctx).catch(() => undefined)
       await timePulse.trigger(event.sessionID)
     })
 
@@ -214,6 +220,7 @@ export default Plugin.define({
           roles.forget(sessionID)
           forgetSessionOwnership(ctx, sessionID)
           panelEmitter.forget(sessionID)
+          subagentCache.forget(sessionID)
           await stats.deleteSession(sessionID)
           return
         }
@@ -222,13 +229,17 @@ export default Plugin.define({
           if (sessionID === undefined) return
           // 移动前先把本实例的脏统计落盘；随后失效归属缓存，避免旧 location 继续记账。
           await stats.flush(sessionID)
+          subagentCache.invalidate(sessionID)
           forgetSessionOwnership(ctx, sessionID)
           return
         }
         // 一轮执行结束（成功/失败/打断/旧 idle）：把工作副本合并刷盘，保证面板与存档一致。
         if (isIdleEvent(event) || event.type === "session.execution.failed" || event.type === "session.execution.interrupted") {
           const sessionID = readEventSessionID(event)
-          if (sessionID !== undefined) await stats.flush(sessionID)
+          if (sessionID !== undefined) {
+            subagentCache.invalidate(sessionID)
+            await stats.flush(sessionID)
+          }
         }
       },
     ]
