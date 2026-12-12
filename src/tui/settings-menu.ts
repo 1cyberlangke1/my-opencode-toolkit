@@ -9,6 +9,10 @@ import { updateEntryState } from "./update-entry.ts"
 import { createUpdateMenu } from "./update-menu.tsx"
 import { createChooseEditor } from "./settings-editor-menu.ts"
 import { createChooseTime } from "./settings-time-menu.ts"
+import { FEATURE_ENABLED_BY_CHOICE, getBooleanSettingLeaf } from "./settings-bindings.ts"
+
+export { SETTING_UI_BINDINGS } from "./settings-bindings.ts"
+export type { LeafPaths, SettingLeafPath, SettingUiBinding } from "./settings-bindings.ts"
 
 /** 主菜单条目。 */
 type MenuChoice = "features" | "appearance" | "update"
@@ -195,14 +199,8 @@ export function createSettingsMenu(deps: SettingsMenuDeps): { readonly openMenu:
       for (;;) {
         const current = settings()
         const text = copy()
-        const featuresFooter = [
-          current.scheduling.enabled,
-          current.time.enabled,
-          current.notification.enabled,
-          current.editor.enabled,
-          current.goal.enabled,
-        ]
-          .map(onOff)
+        const featuresFooter = Object.values(FEATURE_ENABLED_BY_CHOICE)
+          .map((path) => onOff(getBooleanSettingLeaf(current, path)))
           .join(" · ")
         const appearanceFooter = `${current.lang} · ${onOff(current.contextStats.enabled)}`
 
@@ -238,15 +236,31 @@ export function createSettingsMenu(deps: SettingsMenuDeps): { readonly openMenu:
         const choice = await context.ui.dialog.select<FeatureChoice>({
           title: text.menu.features,
           options: [
-            { title: text.menu.scheduling, value: "scheduling", footer: onOff(current.scheduling.enabled) },
-            { title: text.menu.time, value: "time", footer: onOff(current.time.enabled) },
-            { title: text.menu.notifications, value: "notifications", footer: onOff(current.notification.enabled) },
-            { title: text.menu.editor, value: "editor", footer: onOff(current.editor.enabled) },
+            {
+              title: text.menu.scheduling,
+              value: "scheduling",
+              footer: onOff(getBooleanSettingLeaf(current, FEATURE_ENABLED_BY_CHOICE.scheduling)),
+            },
+            {
+              title: text.menu.time,
+              value: "time",
+              footer: onOff(getBooleanSettingLeaf(current, FEATURE_ENABLED_BY_CHOICE.time)),
+            },
+            {
+              title: text.menu.notifications,
+              value: "notifications",
+              footer: onOff(getBooleanSettingLeaf(current, FEATURE_ENABLED_BY_CHOICE.notifications)),
+            },
+            {
+              title: text.menu.editor,
+              value: "editor",
+              footer: onOff(getBooleanSettingLeaf(current, FEATURE_ENABLED_BY_CHOICE.editor)),
+            },
             { title: text.provider.menuTitle, value: "provider" },
             {
               title: `${text.menu.goal}${text.menu.deprecatedSuffix}`,
               value: "goal",
-              footer: onOff(current.goal.enabled),
+              footer: onOff(getBooleanSettingLeaf(current, FEATURE_ENABLED_BY_CHOICE.goal)),
             },
           ],
         })
