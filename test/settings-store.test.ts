@@ -4,7 +4,7 @@ import { join } from "node:path"
 import { describe, expect, it } from "vitest"
 
 import { CONFIG_FILE } from "../src/shared/config-paths.ts"
-import { loadSettings, saveSettings } from "../src/shared/settings-store.ts"
+import { clearSettingsCache, loadSettings, saveSettings } from "../src/shared/settings-store.ts"
 import { DEFAULT_SETTINGS, normalizeSettings, type Settings } from "../src/shared/settings.ts"
 
 /** 输入：初始值；输出：临时项目目录 + `.opencode` 配置文件。 */
@@ -33,6 +33,18 @@ describe("loadSettings", () => {
     expect(got.lang).toBe("zh")
     expect(got.goal.enabled).toBe(false)
     expect(got.goal.showInSidebar).toBe(DEFAULT_SETTINGS.goal.showInSidebar)
+  })
+
+  it("短 TTL 内命中缓存，清空后重新读盘", async () => {
+    const { ctx, path } = fixture()
+    writeFileSync(path, '{ "lang": "zh" }', "utf8")
+    expect((await loadSettings(ctx)).lang).toBe("zh")
+
+    writeFileSync(path, '{ "lang": "en" }', "utf8")
+    expect((await loadSettings(ctx)).lang).toBe("zh")
+
+    clearSettingsCache()
+    expect((await loadSettings(ctx)).lang).toBe("en")
   })
 })
 

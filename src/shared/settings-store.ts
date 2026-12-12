@@ -7,6 +7,22 @@ export type SettingsContext = {
   readonly location?: { readonly directory?: string }
 }
 
+/** 设置文件很短，短缓存避免 context/tool 热路径反复 stat + 解析。 */
+const SETTINGS_CACHE_TTL_MS = 1_000
+const SETTINGS_CACHE_MAX = 64
+
+const settingsCache = new Map<string, { readonly at: number; readonly value: Settings }>()
+
+/** 输入：路径列表；输出：缓存键。 */
+function cacheKey(paths: readonly string[]): string {
+  return paths.join("\u0000")
+}
+
+/** 输入：无；输出：无；预期：测试或显式刷新时清空短缓存。 */
+export function clearSettingsCache(): void {
+  settingsCache.clear()
+}
+
 /**
  * 输入：插件上下文 + 可选层路径。
  * 输出：JSONC 合并后的设置。
@@ -14,8 +30,19 @@ export type SettingsContext = {
  */
 export async function loadSettings(ctx: SettingsContext, layers?: readonly string[]): Promise<Settings> {
   const paths = resolveConfigFiles(ctx.location?.directory ?? process.cwd(), layers)
+  const key = cacheKey(paths)
+  const hit = settingsCache.get(key)
+  if (hit !== undefined && Date.now() - hit.at < SETTINGS_CACHE_TTL_MS) return hit.value
   const merged = await readMergedConfig(paths)
-  return normalizeSettings(merged.values)
+  const value = normalizeSettings(merged.values)
+  settingsCache.delete(key)
+  settingsCache.set(key, { at: Date.now(), value })
+  while (settingsCache.size > SETTINGS_CACHE_MAX) {
+    const oldest = settingsCache.keys().next().value
+    if (oldest === undefined) break
+    settingsCache.delete(oldest)
+  }
+  return value
 }
 
 /**
@@ -37,5 +64,6 @@ export async function saveSettings(
   if (patch === undefined) return target
   const result = await writeConfigValues(target, patch)
   if (!result.ok) throw new Error(result.error)
+  settingsCache.delete(cacheKey(paths))
   return target
 }
