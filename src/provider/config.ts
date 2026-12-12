@@ -9,10 +9,11 @@
  */
 
 import { existsSync } from "node:fs"
-import { copyFile, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises"
-import { dirname, join } from "node:path"
+import { readFile } from "node:fs/promises"
+import { join } from "node:path"
 import { applyEdits, modify, parse, printParseErrorCode, type ParseError } from "jsonc-parser"
 
+import { stripTrailingNulls, writeTextAtomic } from "../shared/atomic-write.ts"
 import { globalConfigDirectory } from "../shared/config-paths.ts"
 import type {
   CustomModelConfig,
@@ -53,7 +54,7 @@ export async function loadCustomProviders(
 ): Promise<{ readonly ok: true; readonly providers: CustomProviderConfig[] } | { readonly ok: false; readonly error: string }> {
   let text: string
   try {
-    text = await readFile(filePath, "utf8")
+    text = stripTrailingNulls(await readFile(filePath, "utf8"))
   } catch (error) {
     if (isNotFound(error)) return { ok: true, providers: [] }
     return { ok: false, error: errorMessage(error) }
@@ -154,7 +155,7 @@ export async function saveCustomProvider(
 ): Promise<{ readonly ok: true } | { readonly ok: false; readonly error: string }> {
   let text = "{\n}\n"
   try {
-    text = await readFile(filePath, "utf8")
+    text = stripTrailingNulls(await readFile(filePath, "utf8"))
   } catch (error) {
     if (!isNotFound(error)) return { ok: false, error: errorMessage(error) }
   }
@@ -227,21 +228,8 @@ export async function saveCustomProvider(
     return { ok: false, error: "Failed post-edit validation; aborted to prevent corruption" }
   }
 
-  // 4. 原子落盘
-  try {
-    await mkdir(dirname(filePath), { recursive: true })
-    const temp = `${filePath}.${process.pid.toString()}.${Date.now().toString()}.tmp`
-    await writeFile(temp, newText, "utf8")
-    try {
-      await rename(temp, filePath)
-    } catch {
-      await copyFile(temp, filePath)
-      await rm(temp, { force: true })
-    }
-    return { ok: true }
-  } catch (error) {
-    return { ok: false, error: errorMessage(error) }
-  }
+  // 4. 原子落盘：临时文件 fsync + rename 重试 + 读回校验。
+  return writeTextAtomic(filePath, newText)
 }
 
 /**
@@ -257,7 +245,7 @@ export async function deleteCustomProvider(
 ): Promise<{ readonly ok: true } | { readonly ok: false; readonly error: string }> {
   let text: string
   try {
-    text = await readFile(filePath, "utf8")
+    text = stripTrailingNulls(await readFile(filePath, "utf8"))
   } catch (error) {
     if (isNotFound(error)) return { ok: true }
     return { ok: false, error: errorMessage(error) }
@@ -280,18 +268,5 @@ export async function deleteCustomProvider(
     return { ok: false, error: "Failed post-edit validation" }
   }
 
-  try {
-    await mkdir(dirname(filePath), { recursive: true })
-    const temp = `${filePath}.${process.pid.toString()}.${Date.now().toString()}.tmp`
-    await writeFile(temp, newText, "utf8")
-    try {
-      await rename(temp, filePath)
-    } catch {
-      await copyFile(temp, filePath)
-      await rm(temp, { force: true })
-    }
-    return { ok: true }
-  } catch (error) {
-    return { ok: false, error: errorMessage(error) }
-  }
+  return writeTextAtomic(filePath, newText)
 }
