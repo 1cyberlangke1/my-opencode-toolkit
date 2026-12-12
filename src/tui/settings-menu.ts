@@ -1,4 +1,4 @@
-import type { Context } from "@opencode/plugin/tui/context"
+import type { Context, DialogSelectOption } from "@opencode/plugin/tui/context"
 
 import type { Messages } from "../i18n/index.ts"
 import { openProviderMenu } from "./provider-menu.ts"
@@ -9,7 +9,6 @@ import { updateEntryState } from "./update-entry.ts"
 import { createUpdateMenu } from "./update-menu.tsx"
 import { createChooseEditor } from "./settings-editor-menu.ts"
 import { createChooseTime } from "./settings-time-menu.ts"
-import { FEATURE_ENABLED_BY_CHOICE, getBooleanSettingLeaf } from "./settings-bindings.ts"
 
 export { SETTING_UI_BINDINGS } from "./settings-bindings.ts"
 export type { LeafPaths, SettingLeafPath, SettingUiBinding } from "./settings-bindings.ts"
@@ -37,6 +36,57 @@ type ContextStatsChoice = "enabled" | "showInput" | "showOutput" | "showCache" |
 
 /** 通知子菜单条目。 */
 type NotificationChoice = "enabled" | "onComplete" | "onQuestion" | "onPermission" | "onlyMainSession"
+
+/**
+ * 输入：菜单选项列表。
+ * 输出：每项非空 `footer` 用 `" · "` 拼接的字符串（无非空 footer 时为空字符串）。
+ * 预期：顺序与选项顺序一致，跳过缺失或空的 `footer`，不修改输入。
+ */
+export function summarizeOptionFooters(options: readonly { readonly footer?: string | undefined }[]): string {
+  const footers: string[] = []
+  for (const option of options) {
+    if (option.footer !== undefined && option.footer.length > 0) footers.push(option.footer)
+  }
+  return footers.join(" · ")
+}
+
+/**
+ * 输入：当前设置与文案。
+ * 输出：「功能」子菜单选项列表（顺序：定时任务、时间感知、通知、外部编辑器、提供商、目标）。
+ * 预期：各开关项 `footer` 为对应 `enabled` 的开/关文案；提供商项无 `footer`，故不进入主菜单摘要。
+ */
+export function buildFeatureOptions(current: Settings, text: Messages): readonly DialogSelectOption<FeatureChoice>[] {
+  const onOff = (value: boolean): string => (value ? text.menu.on : text.menu.off)
+  return [
+    { title: text.menu.scheduling, value: "scheduling", footer: onOff(current.scheduling.enabled) },
+    { title: text.menu.time, value: "time", footer: onOff(current.time.enabled) },
+    { title: text.menu.notifications, value: "notifications", footer: onOff(current.notification.enabled) },
+    { title: text.menu.editor, value: "editor", footer: onOff(current.editor.enabled) },
+    { title: text.provider.menuTitle, value: "provider" },
+    {
+      title: `${text.menu.goal}${text.menu.deprecatedSuffix}`,
+      value: "goal",
+      footer: onOff(current.goal.enabled),
+    },
+  ]
+}
+
+/**
+ * 输入：当前设置与文案。
+ * 输出：「界面」子菜单选项列表（顺序：语言、侧栏、上下文统计）。
+ * 预期：语言项 `footer` 为当前语言值，上下文统计项 `footer` 为其开关开/关文案；侧栏项无 `footer`。
+ */
+export function buildAppearanceOptions(
+  current: Settings,
+  text: Messages,
+): readonly DialogSelectOption<AppearanceChoice>[] {
+  const onOff = (value: boolean): string => (value ? text.menu.on : text.menu.off)
+  return [
+    { title: text.menu.language, value: "language", footer: current.lang },
+    { title: text.menu.sidebar, value: "sidebar" },
+    { title: text.menu.contextStats, value: "contextStats", footer: onOff(current.contextStats.enabled) },
+  ]
+}
 
 /** 设置主菜单依赖。 */
 export type SettingsMenuDeps = {
@@ -199,10 +249,8 @@ export function createSettingsMenu(deps: SettingsMenuDeps): { readonly openMenu:
       for (;;) {
         const current = settings()
         const text = copy()
-        const featuresFooter = Object.values(FEATURE_ENABLED_BY_CHOICE)
-          .map((path) => onOff(getBooleanSettingLeaf(current, path)))
-          .join(" · ")
-        const appearanceFooter = `${current.lang} · ${onOff(current.contextStats.enabled)}`
+        const featuresFooter = summarizeOptionFooters(buildFeatureOptions(current, text))
+        const appearanceFooter = summarizeOptionFooters(buildAppearanceOptions(current, text))
 
         const choice = await context.ui.dialog.select<MenuChoice>({
           title: text.menu.title,
@@ -235,34 +283,7 @@ export function createSettingsMenu(deps: SettingsMenuDeps): { readonly openMenu:
         const text = copy()
         const choice = await context.ui.dialog.select<FeatureChoice>({
           title: text.menu.features,
-          options: [
-            {
-              title: text.menu.scheduling,
-              value: "scheduling",
-              footer: onOff(getBooleanSettingLeaf(current, FEATURE_ENABLED_BY_CHOICE.scheduling)),
-            },
-            {
-              title: text.menu.time,
-              value: "time",
-              footer: onOff(getBooleanSettingLeaf(current, FEATURE_ENABLED_BY_CHOICE.time)),
-            },
-            {
-              title: text.menu.notifications,
-              value: "notifications",
-              footer: onOff(getBooleanSettingLeaf(current, FEATURE_ENABLED_BY_CHOICE.notifications)),
-            },
-            {
-              title: text.menu.editor,
-              value: "editor",
-              footer: onOff(getBooleanSettingLeaf(current, FEATURE_ENABLED_BY_CHOICE.editor)),
-            },
-            { title: text.provider.menuTitle, value: "provider" },
-            {
-              title: `${text.menu.goal}${text.menu.deprecatedSuffix}`,
-              value: "goal",
-              footer: onOff(getBooleanSettingLeaf(current, FEATURE_ENABLED_BY_CHOICE.goal)),
-            },
-          ],
+          options: buildFeatureOptions(current, text),
         })
         if (choice === undefined) return
         if (choice === "scheduling") await chooseScheduling()
@@ -281,11 +302,7 @@ export function createSettingsMenu(deps: SettingsMenuDeps): { readonly openMenu:
         const text = copy()
         const choice = await context.ui.dialog.select<AppearanceChoice>({
           title: text.menu.appearance,
-          options: [
-            { title: text.menu.language, value: "language", footer: current.lang },
-            { title: text.menu.sidebar, value: "sidebar" },
-            { title: text.menu.contextStats, value: "contextStats", footer: onOff(current.contextStats.enabled) },
-          ],
+          options: buildAppearanceOptions(current, text),
         })
         if (choice === undefined) return
         if (choice === "language") await chooseLanguage()
