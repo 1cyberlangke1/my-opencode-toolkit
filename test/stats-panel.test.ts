@@ -628,15 +628,20 @@ describe("工具可见性与事件订阅", () => {
 })
 
 describe("统计合并刷盘与面板刷新", () => {
-  it("工具增量先在内存，执行终态时合并刷盘", async () => {
+  it("工具增量在 execute.after 同步边界落盘，执行终态再兜底刷盘", async () => {
     const harness = await createHarness(OWNER)
     try {
       const sessionID = "ses_flush_terminal"
       harness.sessions.set(sessionID, { location: OWNER })
 
       await harness.toolAfter({ tool: "read", sessionID })
-      // 未到刷盘点：存档里还没有工具计数。
-      expect(await loadStats(harness.storage, sessionID)).toBeNull()
+      // execute.after 由宿主 await 完成：hook 返回时工具计数必须已进存档，
+      // 不能等 250ms 定时器或终结事件（wait 返回时事件队列可能还没处理完）。
+      expect(await loadStats(harness.storage, sessionID)).toMatchObject({
+        steps: 0,
+        tools: { read: 1 },
+        lastTool: "read",
+      })
 
       await harness.push({
         type: "session.execution.failed",

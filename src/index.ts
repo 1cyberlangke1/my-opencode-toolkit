@@ -169,6 +169,10 @@ export default Plugin.define({
     const toolAfter = await ctx.tool.hook("execute.after", async (input) => {
       // 与 token 记账、首次重建共用同一条会话串行链：并发工具调用不会互相覆盖计数与 lastTool。
       await stats.recordTool(input.sessionID, input.tool)
+      // 输入：刚执行的工具；输出：无。预期：本 hook 由宿主 await 到完成才进入下一步，
+      // 在此同步边界把该会话工作副本落盘，lastTool/tools 在回合结束前已进 storage；
+      // 只靠 250ms 合并定时器或终结事件刷盘都存在竞态（wait 返回时事件队列尚未处理完）。
+      await stats.flush(input.sessionID)
       // 工具跑完、即将进入下一步处理工具结果时：触发时间检查（中途任务达标即注入）
       await timePulse.trigger(input.sessionID)
       // 工具刚执行完就通知侧栏刷新；合并窗口由 panelEmitter 控制，失败不影响工具结果。
