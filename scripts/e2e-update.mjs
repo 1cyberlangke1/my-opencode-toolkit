@@ -217,18 +217,31 @@ async function runScenario({ locale, version, status, updateAvailable }) {
     )
     proc.terminal?.write("\r")
     assert.ok(
-      await waitFor((text) => text.includes("Search") || hasText(text, copy.menu.title), plain, 25_000),
-      "settings menu did not open",
-    )
-    // 菜单选择框带搜索：输入唯一的「检查更新」，等其它菜单项被过滤后再回车。
-    proc.terminal?.write(copy.menu.checkUpdates)
-    assert.ok(
       await waitFor(
-        (text) => hasText(text, copy.menu.checkUpdates) && !hasText(text, copy.menu.appearance),
+        (text) =>
+          text.includes("Search") &&
+          hasText(text, copy.menu.features) &&
+          hasText(text, copy.menu.checkUpdates),
         plain,
+        25_000,
       ),
-      "update menu item was not filtered",
+      "settings menu did not finish rendering",
     )
+    // 菜单选择框按标题模糊搜索。版本号是更新项唯一且跨 PTY 稳定的 ASCII 片段，
+    // 避免 CI 的 Linux PTY 对中文输入法的处理差异。
+    proc.terminal?.write(`v${PLUGIN_VERSION}`)
+    const filtered = await waitFor(
+      (text) =>
+        hasText(text, copy.menu.checkUpdates) &&
+        !hasText(text, copy.menu.features) &&
+        !hasText(text, copy.menu.appearance),
+      plain,
+    )
+    if (!filtered) {
+      console.log("=== screen tail ===")
+      console.log(plain().slice(-3000))
+    }
+    assert.ok(filtered, "update menu item was not filtered")
     proc.terminal?.write("\r")
 
     if (updateAvailable) {
