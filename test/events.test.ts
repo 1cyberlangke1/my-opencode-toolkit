@@ -1,8 +1,51 @@
 import { describe, expect, it } from "vitest"
 
-import { dispatchEvent, isIdleEvent, readEventData, readEventSessionID, type PluginEvent } from "../src/shared/events.ts"
+import {
+  HANDLED_EVENT_TYPES,
+  dispatchEvent,
+  isHandledEventType,
+  isIdleEvent,
+  readEventData,
+  readEventSessionID,
+  type PluginEvent,
+} from "../src/shared/events.ts"
 
 const EVENT: PluginEvent = { type: "session.idle", data: { sessionID: "ses_a" } }
+
+describe("HANDLED_EVENT_TYPES", () => {
+  it("包含所有 handler 会分支处理的事件", () => {
+    const required = [
+      "session.deleted",
+      "session.idle",
+      "session.status",
+      "session.execution.succeeded",
+      "session.execution.failed",
+      "session.execution.interrupted",
+      "session.step.ended",
+      "session.step.failed",
+      "session.usage.updated",
+      "session.moved",
+      "permission.asked",
+    ]
+    for (const type of required) {
+      expect(isHandledEventType(type)).toBe(true)
+    }
+    expect(HANDLED_EVENT_TYPES).toHaveLength(required.length)
+  })
+
+  it("流式 delta / 无关事件在宿主侧被丢弃", () => {
+    for (const type of [
+      "session.text.delta",
+      "session.reasoning.delta",
+      "session.tool.input.delta",
+      "session.step.streamed",
+      "filesystem.changed",
+      "session.created",
+    ]) {
+      expect(isHandledEventType(type)).toBe(false)
+    }
+  })
+})
 
 describe("readEventSessionID", () => {
   it("读取 data.sessionID", () => {

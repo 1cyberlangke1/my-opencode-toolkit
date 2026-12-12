@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { MemoryStore } from "./helpers.ts"
 import { createSessionRoles } from "../src/goal/session-role.ts"
 import { ownsSession } from "../src/shared/session.ts"
-import { formatTime, formatTimeSafe, isValidTimezone, createTimePulse } from "../src/time/index.ts"
+import { clearTimeFormatterCache, formatTime, formatTimeSafe, isValidTimezone, createTimePulse } from "../src/time/index.ts"
 
 /** 状态挂在 globalThis 跨热重载共享；测试之间必须清掉，避免互相污染。 */
 afterEach(() => {
@@ -82,6 +82,35 @@ describe("isValidTimezone", () => {
   it("合法 IANA 名通过，乱码拒绝", () => {
     expect(isValidTimezone("Asia/Shanghai")).toBe(true)
     expect(isValidTimezone("Not/AZone")).toBe(false)
+  })
+})
+
+describe("Intl.DateTimeFormat 缓存", () => {
+  it("同一时区只构造一次格式化器", () => {
+    clearTimeFormatterCache()
+    const spy = vi.spyOn(Intl, "DateTimeFormat")
+    try {
+      const at = new Date("2026-03-05T07:08:09Z")
+      for (let index = 0; index < 10; index += 1) {
+        expect(formatTime(at, "YYYY-MM-DD", "UTC")).toBe("2026-03-05")
+      }
+      expect(spy).toHaveBeenCalledTimes(1)
+
+      formatTime(at, "YYYY-MM-DD", "Asia/Shanghai")
+      expect(spy).toHaveBeenCalledTimes(2)
+    } finally {
+      spy.mockRestore()
+      clearTimeFormatterCache()
+    }
+  })
+
+  it("非法时区每次都会抛错且不缓存失败结果", () => {
+    clearTimeFormatterCache()
+    const at = new Date("2026-03-05T07:08:09Z")
+    expect(() => formatTime(at, "YYYY", "Not/AZone")).toThrow(RangeError)
+    expect(() => formatTime(at, "YYYY", "Not/AZone")).toThrow(RangeError)
+    // 回落宿主时区仍可正常渲染。
+    expect(formatTimeSafe(at, "YYYY", "Not/AZone")).toBe("2026")
   })
 })
 

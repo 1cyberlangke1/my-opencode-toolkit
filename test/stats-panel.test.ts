@@ -2,6 +2,7 @@ import type { Plugin } from "@opencode/plugin"
 import { describe, expect, it, vi } from "vitest"
 
 import plugin from "../src/index.ts"
+import { HANDLED_EVENT_TYPES } from "../src/shared/events.ts"
 import { statsKey } from "../src/shared/keys.ts"
 import type { PanelData } from "../src/shared/rpc.ts"
 import { loadStats, saveStats } from "../src/stats-store.ts"
@@ -18,6 +19,10 @@ type SessionInfo = {
 type FeedEvent = { readonly type: string; readonly data: unknown }
 type RpcHandler = (input: unknown) => Promise<unknown>
 type ToolHook = (input: { readonly tool: string; readonly sessionID: string }) => Promise<void>
+type SessionHook = (event: {
+  readonly sessionID: string
+  readonly tools: Record<string, unknown>
+}) => Promise<void>
 
 type Deferred = {
   readonly promise: Promise<void>
@@ -58,6 +63,9 @@ type Harness = {
   panelGet(input: { readonly sessionID: string }): Promise<PanelData>
   toolAfter(input: { readonly tool: string; readonly sessionID: string }): Promise<void>
   push(event: FeedEvent): Promise<void>
+  subscribedTypes(): readonly string[]
+  runSessionHook(name: string, sessionID: string, tools: Record<string, unknown>): Promise<void>
+  panelEmits(): readonly string[]
   close(): Promise<void>
 }
 
@@ -76,7 +84,10 @@ async function createHarness(location: {
   const contextCalls = new Map<string, number>()
   const hooks: Harness["hooks"] = {}
   const toolHooks = new Map<string, ToolHook>()
+  const sessionHooks = new Map<string, SessionHook>()
+  const panelEmits: string[] = []
   const handlers = new Map<string, RpcHandler>()
+  let subscribedTypes: readonly string[] = []
 
   const queue: { readonly event: FeedEvent; readonly processed: () => void }[] = []
   let closed = false
@@ -87,7 +98,9 @@ async function createHarness(location: {
     current?.()
   }
 
-  async function* subscribe(): AsyncGenerator<FeedEvent> {
+  async function* subscribe(options?: { readonly types?: readonly string[] }): AsyncGenerator<FeedEvent> {
+    // 模拟宿主侧 types 过滤：白名单之外的事件不会进入插件分发循环。
+    subscribedTypes = options?.types ?? []
     for (;;) {
       if (closed) return
       const item = queue.shift()
@@ -95,6 +108,10 @@ async function createHarness(location: {
         await new Promise<void>((resolve) => {
           wake = resolve
         })
+        continue
+      }
+      if (subscribedTypes.length > 0 && !subscribedTypes.includes(item.event.type)) {
+        item.processed()
         continue
       }
       yield item.event
@@ -122,7 +139,10 @@ async function createHarness(location: {
       list: () => Promise.resolve({ data: [], cursor: {} }),
       synthetic: () => Promise.resolve(),
       prompt: () => Promise.resolve(),
-      hook: () => Promise.resolve({ dispose: () => Promise.resolve() }),
+      hook: (name: string, fn: SessionHook) => {
+        sessionHooks.set(name, fn)
+        return Promise.resolve({ dispose: () => Promise.resolve() })
+      },
     },
     command: {
       transform: (apply: (editor: { add: () => void }) => void) => {
@@ -149,7 +169,14 @@ async function createHarness(location: {
       ) => {
         for (const [name, handler] of Object.entries(registered)) handlers.set(name, handler)
         return Promise.resolve({
-          events: { emit: () => Promise.resolve() },
+          events: {
+            emit: (name: string, payload?: { readonly sessionID?: string }) => {
+              if (name === "panelUpdated" && payload?.sessionID !== undefined) {
+                panelEmits.push(payload.sessionID)
+              }
+              return Promise.resolve()
+            },
+          },
           dispose: () => Promise.resolve(),
         })
       },
@@ -179,6 +206,13 @@ async function createHarness(location: {
     hooks,
     panelGet,
     toolAfter,
+    subscribedTypes: () => subscribedTypes,
+    async runSessionHook(name, sessionID, tools) {
+      const hook = sessionHooks.get(name)
+      if (hook === undefined) throw new Error(`${name} hook was not registered`)
+      await hook({ sessionID, tools })
+    },
+    panelEmits: () => panelEmits,
     async push(event) {
       if (closed) return
       let processed: () => void = () => undefined
@@ -402,6 +436,8 @@ describe("panelGet 统计首次重建", () => {
       await panelPromise
       await toolPromise
 
+      // 工具增量先落在内存工作副本；panelGet 会合并刷盘。
+      await harness.panelGet({ sessionID })
       expect(await loadStats(harness.storage, sessionID)).toEqual({
         steps: 1,
         input: 10,
@@ -546,6 +582,148 @@ describe("panelGet 统计首次重建", () => {
         tools: { old: 1 },
       })
       expect(harness.storage.values.has(statsKey(sessionID))).toBe(true)
+    } finally {
+      await harness.close()
+    }
+  })
+})
+
+describe("工具可见性与事件订阅", () => {
+  it("context / compaction / generate 三类请求使用同一工具表", async () => {
+    const harness = await createHarness(OWNER)
+    try {
+      const sessionID = "ses_hooks"
+      // 子代理：goal 与 scheduling 工具都应从三类请求里消失。
+      harness.sessions.set(sessionID, { location: OWNER, parentID: "ses_parent" })
+      const keySets: string[] = []
+      for (const name of ["context", "compaction", "generate"]) {
+        const tools: Record<string, unknown> = {
+          create_goal: {},
+          get_goal: {},
+          update_goal: {},
+          cron_create: {},
+          cron_list: {},
+          cron_delete: {},
+          schedule_wakeup: {},
+          read: {},
+          bash: {},
+        }
+        await harness.runSessionHook(name, sessionID, tools)
+        keySets.push(Object.keys(tools).sort().join(","))
+      }
+      expect(new Set(keySets).size).toBe(1)
+      expect(keySets[0]).toBe("bash,read")
+    } finally {
+      await harness.close()
+    }
+  })
+
+  it("事件订阅只传需要处理的白名单类型", async () => {
+    const harness = await createHarness(OWNER)
+    try {
+      await tick()
+      expect(harness.subscribedTypes()).toEqual([...HANDLED_EVENT_TYPES])
+      // 白名单之外的事件在宿主侧丢弃，push 立即完成而不是卡在队列里。
+      await harness.push({ type: "session.text.delta", data: { sessionID: "ses_noise" } })
+    } finally {
+      await harness.close()
+    }
+  })
+})
+
+describe("统计合并刷盘与面板刷新", () => {
+  it("工具增量先在内存，执行终态时合并刷盘", async () => {
+    const harness = await createHarness(OWNER)
+    try {
+      const sessionID = "ses_flush_terminal"
+      harness.sessions.set(sessionID, { location: OWNER })
+
+      await harness.toolAfter({ tool: "read", sessionID })
+      // 未到刷盘点：存档里还没有工具计数。
+      expect(await loadStats(harness.storage, sessionID)).toBeNull()
+
+      await harness.push({
+        type: "session.execution.failed",
+        data: { sessionID, error: { message: "boom" } },
+      })
+      expect(await loadStats(harness.storage, sessionID)).toMatchObject({
+        steps: 0,
+        tools: { read: 1 },
+        lastTool: "read",
+      })
+    } finally {
+      await harness.close()
+    }
+  })
+
+  it("session.moved 后失效归属缓存，新 location 可以记账", async () => {
+    const harness = await createHarness(OWNER)
+    try {
+      const sessionID = "ses_moved_in"
+      harness.sessions.set(sessionID, { location: { directory: "/other" } })
+      // 先查一次并缓存否定结果。
+      expect((await harness.panelGet({ sessionID })).stats.steps).toBe(0)
+
+      harness.sessions.set(sessionID, { location: OWNER })
+      await harness.push({
+        type: "session.moved",
+        data: { sessionID, location: { directory: OWNER.directory, workspaceID: OWNER.workspaceID } },
+      })
+      await harness.toolAfter({ tool: "read", sessionID })
+      await harness.push({
+        type: "session.execution.failed",
+        data: { sessionID, error: { message: "boom" } },
+      })
+      expect(await loadStats(harness.storage, sessionID)).toMatchObject({
+        steps: 0,
+        tools: { read: 1 },
+      })
+    } finally {
+      await harness.close()
+    }
+  })
+
+  it("连续 step.ended 只合并出一次 panelUpdated", async () => {
+    const harness = await createHarness(OWNER)
+    try {
+      const sessionID = "ses_panel_coalesce"
+      harness.sessions.set(sessionID, { location: OWNER })
+      for (let index = 0; index < 10; index += 1) {
+        await harness.push({
+          type: "session.step.ended",
+          data: {
+            sessionID,
+            tokens: { input: 1, output: 1, reasoning: 0, cache: { read: 0, write: 0 } },
+          },
+        })
+      }
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, 80)
+      })
+      expect(harness.panelEmits()).toEqual([sessionID])
+    } finally {
+      await harness.close()
+    }
+  })
+
+  it("删除会话会取消尚未发出的 panelUpdated", async () => {
+    const harness = await createHarness(OWNER)
+    try {
+      const sessionID = "ses_panel_deleted"
+      harness.sessions.set(sessionID, { location: OWNER })
+      await harness.push({
+        type: "session.step.ended",
+        data: {
+          sessionID,
+          tokens: { input: 1, output: 1, reasoning: 0, cache: { read: 0, write: 0 } },
+        },
+      })
+      harness.sessions.delete(sessionID)
+      await harness.push({ type: "session.deleted", data: { sessionID } })
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, 80)
+      })
+      expect(harness.panelEmits()).toEqual([])
     } finally {
       await harness.close()
     }

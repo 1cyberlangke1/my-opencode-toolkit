@@ -1,0 +1,162 @@
+import { describe, expect, it } from "vitest"
+import type { Plugin } from "@opencode/plugin"
+
+import { STATS_FLUSH_DELAY_MS, createStatsTracker } from "../src/stats-tracker.ts"
+import { loadStats } from "../src/stats-store.ts"
+import { captureTimers, flushMicrotasks, MemoryStore } from "./helpers.ts"
+
+type Fixture = {
+  readonly ctx: Plugin.Context
+  readonly store: MemoryStore
+  setCalls(): number
+}
+
+/** 输入：目录/会话目录/历史消息；输出：带写计数的最小插件上下文与存储。 */
+function fixture(options?: {
+  readonly directory?: string
+  readonly sessionDirectory?: string
+  readonly messages?: unknown[]
+}): Fixture {
+  const store = new MemoryStore()
+  let setCalls = 0
+  const originalSet = store.set.bind(store)
+  store.set = (key, value) => {
+    setCalls += 1
+    return originalSet(key, value)
+  }
+  const directory = options?.directory ?? "/work"
+  const sessionDirectory = options?.sessionDirectory ?? directory
+  const ctx = {
+    location: { directory },
+    storage: store,
+    session: {
+      get: () => Promise.resolve({ location: { directory: sessionDirectory } }),
+      context: () => Promise.resolve(options?.messages ?? []),
+    },
+  } as unknown as Plugin.Context
+  return { ctx, store, setCalls: () => setCalls }
+}
+
+describe("createStatsTracker", () => {
+  it("连续工具与 step 增量合并成一次存储写入", async () => {
+    const f = fixture()
+    const tracker = createStatsTracker(f.ctx)
+    for (let index = 0; index < 100; index += 1) {
+      await tracker.recordTool("ses_coalesce", "read")
+    }
+    for (let index = 0; index < 50; index += 1) {
+      await tracker.recordStep("ses_coalesce", { input: 10, output: 1, cached: 5 })
+    }
+    // 还没到刷盘点：storage 一次都没写。
+    expect(f.setCalls()).toBe(0)
+    expect(await loadStats(f.store, "ses_coalesce")).toBeNull()
+
+    await tracker.flushAll()
+    expect(f.setCalls()).toBe(1)
+    expect(await loadStats(f.store, "ses_coalesce")).toEqual({
+      steps: 50,
+      input: 500,
+      output: 50,
+      cached: 250,
+      lastTool: "read",
+      tools: { read: 100 },
+    })
+    await tracker.dispose()
+  })
+
+  it("合并定时器带 unref，触发后自动刷盘", async () => {
+    const captured = captureTimers()
+    try {
+      const f = fixture()
+      const tracker = createStatsTracker(f.ctx)
+      await tracker.recordStep("ses_timer", { input: 7, output: 1, cached: 0 })
+      expect(captured.timers).toHaveLength(1)
+      expect(captured.timers[0]?.delay).toBe(STATS_FLUSH_DELAY_MS)
+
+      captured.timers[0]?.run()
+      await flushMicrotasks()
+      expect(await loadStats(f.store, "ses_timer")).toMatchObject({ steps: 1, input: 7 })
+      await tracker.dispose()
+    } finally {
+      captured.restore()
+    }
+  })
+
+  it("panelGet 读取前合并刷盘", async () => {
+    const f = fixture()
+    const tracker = createStatsTracker(f.ctx)
+    await tracker.statsForPanel("ses_panel") // 首次重建（空历史）并落盘
+    const afterRebuild = f.setCalls()
+
+    await tracker.recordTool("ses_panel", "grep")
+    expect(f.setCalls()).toBe(afterRebuild)
+
+    const stats = await tracker.statsForPanel("ses_panel")
+    expect(f.setCalls()).toBe(afterRebuild + 1)
+    expect(stats.tools).toEqual({ grep: 1 })
+    expect((await loadStats(f.store, "ses_panel"))?.tools).toEqual({ grep: 1 })
+    await tracker.dispose()
+  })
+
+  it("首次重建覆盖工作副本而不是叠加，避免平方级滚大", async () => {
+    const f = fixture({
+      messages: [
+        {
+          type: "assistant",
+          tokens: { input: 10, output: 2, reasoning: 0, cache: { read: 0, write: 0 } },
+          content: [],
+        },
+      ],
+    })
+    const tracker = createStatsTracker(f.ctx)
+    // 重建前已经有一步增量；历史里同样包含这一步，重建后不能变成两步。
+    await tracker.recordStep("ses_rebuild", { input: 10, output: 2, cached: 0 })
+    const stats = await tracker.statsForPanel("ses_rebuild")
+    expect(stats).toMatchObject({ steps: 1, input: 10, output: 2 })
+    await tracker.dispose()
+  })
+
+  it("删除后的迟到写入被墓碑挡住，存档不复活", async () => {
+    const f = fixture()
+    const tracker = createStatsTracker(f.ctx)
+    await tracker.recordTool("ses_deleted", "read")
+    await tracker.deleteSession("ses_deleted")
+    expect(await loadStats(f.store, "ses_deleted")).toBeNull()
+
+    await tracker.recordTool("ses_deleted", "read")
+    await tracker.recordStep("ses_deleted", { input: 1, output: 1, cached: 0 })
+    await tracker.flushAll()
+    expect(await loadStats(f.store, "ses_deleted")).toBeNull()
+    await tracker.dispose()
+  })
+
+  it("异 location 会话不记账、不写存储", async () => {
+    const f = fixture({ directory: "/work", sessionDirectory: "/other" })
+    const tracker = createStatsTracker(f.ctx)
+    await tracker.recordTool("ses_foreign", "read")
+    await tracker.recordStep("ses_foreign", { input: 1, output: 1, cached: 0 })
+    await tracker.flushAll()
+    expect(f.setCalls()).toBe(0)
+    expect(await loadStats(f.store, "ses_foreign")).toBeNull()
+    expect(await tracker.statsForPanel("ses_foreign")).toEqual({
+      steps: 0,
+      input: 0,
+      output: 0,
+      cached: 0,
+      tools: {},
+    })
+    await tracker.dispose()
+  })
+
+  it("dispose 刷掉所有脏工作副本", async () => {
+    const f = fixture()
+    const tracker = createStatsTracker(f.ctx)
+    await tracker.recordTool("ses_dispose", "bash")
+    await tracker.dispose()
+    expect(await loadStats(f.store, "ses_dispose")).toMatchObject({
+      steps: 0,
+      tools: { bash: 1 },
+      lastTool: "bash",
+    })
+  })
+})

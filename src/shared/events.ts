@@ -7,6 +7,44 @@ export type PluginEvent = {
 }
 
 /**
+ * 本插件真正需要处理的事件类型。
+ *
+ * 输入：无。
+ * 输出：交给 `ctx.event.subscribe({ types })` 的白名单。
+ * 预期：只保留会进入任一 handler 的事件；`session.text.delta`、`session.reasoning.delta`、
+ *       `session.tool.input.delta`、`session.step.streamed` 等流式噪声在宿主侧直接丢弃，
+ *       不再跨进程边界送进 JS 分发循环。
+ * 维护：新增 handler 分支时必须同步加到这里，否则该事件永远不会到达插件。
+ */
+export const HANDLED_EVENT_TYPES = [
+  "session.deleted",
+  "session.idle",
+  "session.status",
+  "session.execution.succeeded",
+  "session.execution.failed",
+  "session.execution.interrupted",
+  "session.step.ended",
+  "session.step.failed",
+  "session.usage.updated",
+  "session.moved",
+  "permission.asked",
+] as const
+
+/** 白名单事件的联合类型。 */
+export type HandledEventType = (typeof HANDLED_EVENT_TYPES)[number]
+
+const HANDLED_EVENT_TYPE_SET: ReadonlySet<string> = new Set(HANDLED_EVENT_TYPES)
+
+/**
+ * 输入：事件类型。
+ * 输出：是否属于本插件处理的事件。
+ * 预期：与 `HANDLED_EVENT_TYPES` 完全一致；仅用于测试/基准验证过滤结果。
+ */
+export function isHandledEventType(type: string): boolean {
+  return HANDLED_EVENT_TYPE_SET.has(type)
+}
+
+/**
  * 输入：插件事件。
  * 输出：`data.sessionID`，没有则 `undefined`。
  * 预期：兼容 `sessionID` 字段缺失或类型错误；不抛异常。

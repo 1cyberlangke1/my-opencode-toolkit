@@ -216,6 +216,27 @@ describe("goal controller", () => {
     expect(after?.tokensUsed).toBe(120)
   })
 
+  it("accountUsageWithTransition 一次记账同时给出目标与预算跃迁", async () => {
+    const store = new MemoryStore()
+    const c = controller(store)
+    await c.setGoal(SESSION, "x", 100)
+
+    const first = await c.accountUsageWithTransition(SESSION, { tokens: 60, elapsedSeconds: 1 })
+    expect(first.budgetLimited).toBe(false)
+    expect(first.goal?.status).toBe("active")
+    expect(first.goal?.tokensUsed).toBe(60)
+
+    const second = await c.accountUsageWithTransition(SESSION, { tokens: 50, elapsedSeconds: 1 })
+    expect(second.budgetLimited).toBe(true)
+    expect(second.goal?.status).toBe("budget_limited")
+    expect(second.goal?.tokensUsed).toBe(110)
+
+    // 已经在 budget_limited 后不再记账，也不重复报告跃迁。
+    const third = await c.accountUsageWithTransition(SESSION, { tokens: 10, elapsedSeconds: 1 })
+    expect(third.budgetLimited).toBe(false)
+    expect(third.goal?.tokensUsed).toBe(110)
+  })
+
   it("负数增量被忽略", async () => {
     const store = new MemoryStore()
     const c = controller(store)
