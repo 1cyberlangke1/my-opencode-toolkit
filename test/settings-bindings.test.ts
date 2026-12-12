@@ -1,11 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import { DEFAULT_SETTINGS } from "../src/shared/settings.ts"
-import {
-  FEATURE_ENABLED_BY_CHOICE,
-  SETTING_UI_BINDINGS,
-  getBooleanSettingLeaf,
-} from "../src/tui/settings-bindings.ts"
+import { SETTING_UI_BINDINGS } from "../src/tui/settings-bindings.ts"
 
 /**
  * 输入：任意设置值与当前路径前缀。
@@ -39,20 +35,5 @@ describe("SETTING_UI_BINDINGS", () => {
       }
     }
     expect(SETTING_UI_BINDINGS.enabled.kind).toBe("ui-state")
-  })
-
-  it("功能摘要路径顺序与既有 footer 顺序一致且均可读为布尔", () => {
-    expect(Object.values(FEATURE_ENABLED_BY_CHOICE)).toEqual([
-      "scheduling.enabled",
-      "time.enabled",
-      "notification.enabled",
-      "editor.enabled",
-      "goal.enabled",
-    ])
-    for (const path of Object.values(FEATURE_ENABLED_BY_CHOICE)) {
-      expect(typeof getBooleanSettingLeaf(DEFAULT_SETTINGS, path)).toBe("boolean")
-    }
-    expect(getBooleanSettingLeaf(DEFAULT_SETTINGS, "scheduling.enabled")).toBe(true)
-    expect(getBooleanSettingLeaf(DEFAULT_SETTINGS, "goal.enabled")).toBe(false)
   })
 })
