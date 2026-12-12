@@ -211,17 +211,24 @@ async function runScenario({ locale, version, status, updateAvailable }) {
     )
     proc.terminal?.write("/my-opencode-toolkit")
     assert.ok(await waitFor((text) => hasText(text, "/my-opencode-toolkit"), plain), "slash command was not accepted")
+    assert.ok(
+      await waitFor((text) => hasText(text, copy.command.description), plain),
+      "settings command did not become reachable",
+    )
     proc.terminal?.write("\r")
-    // 只等「选择框出现」。第三项在窄屏可能被挤到可见区外，文字断言会假红；
-    // 菜单固定是 功能 / 界面 / 更新 三项，直接按两次下键再回车选中更新。
     assert.ok(
       await waitFor((text) => text.includes("Search") || hasText(text, copy.menu.title), plain, 25_000),
       "settings menu did not open",
     )
-    proc.terminal?.write("\u001b[B")
-    await Bun.sleep(150)
-    proc.terminal?.write("\u001b[B")
-    await Bun.sleep(150)
+    // 菜单选择框带搜索：输入唯一的「检查更新」，等其它菜单项被过滤后再回车。
+    proc.terminal?.write(copy.menu.checkUpdates)
+    assert.ok(
+      await waitFor(
+        (text) => hasText(text, copy.menu.checkUpdates) && !hasText(text, copy.menu.appearance),
+        plain,
+      ),
+      "update menu item was not filtered",
+    )
     proc.terminal?.write("\r")
 
     if (updateAvailable) {
