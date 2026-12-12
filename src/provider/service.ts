@@ -26,14 +26,40 @@ export type ProviderServiceOptions = {
   readonly listKnownModels?: KnownModelsLister | undefined
 }
 
+/** 已知模型库缓存时长；短时间内多次 rematch / 拉取复用同一份列表。 */
+const KNOWN_MODELS_TTL_MS = 10_000
+
 /** 提供商业务服务。 */
 export class ProviderService {
   private readonly configPath: string
   private readonly listKnown: KnownModelsLister
+  private knownCache: { readonly at: number; readonly models: readonly KnownModelRef[] } | undefined
+  private knownInflight: Promise<readonly KnownModelRef[]> | undefined
 
   constructor(options?: ProviderServiceOptions) {
     this.configPath = options?.configFilePath ?? resolveOpenCodeConfigFile()
     this.listKnown = options?.listKnownModels ?? (() => Promise.resolve([]))
+  }
+
+  /**
+   * 输入：无。
+   * 输出：已知模型列表；失败时为空数组。
+   * 预期：TTL 内复用；并发调用只打一次宿主接口；失败不缓存为永久结果。
+   */
+  private async knownModels(): Promise<readonly KnownModelRef[]> {
+    const cached = this.knownCache
+    if (cached !== undefined && Date.now() - cached.at < KNOWN_MODELS_TTL_MS) return cached.models
+    if (this.knownInflight !== undefined) return this.knownInflight
+    this.knownInflight = this.listKnown()
+      .catch(() => [] as readonly KnownModelRef[])
+      .then((models) => {
+        this.knownCache = { at: Date.now(), models }
+        return models
+      })
+      .finally(() => {
+        this.knownInflight = undefined
+      })
+    return this.knownInflight
   }
 
   /** 获取所有自定义提供商列表。 */
@@ -67,12 +93,7 @@ export class ProviderService {
       return { ok: false, error: fetchResult.error }
     }
 
-    let knownModels: readonly KnownModelRef[] = []
-    try {
-      knownModels = await this.listKnown()
-    } catch {
-      // 查询已知模型失败时使用空列表，直接走 128k 兜底
-    }
+    const knownModels = await this.knownModels()
 
     const models: CustomModelConfig[] = fetchResult.modelIDs.map((id) => {
       const matched = matchModelCapabilities(id, knownModels)
@@ -92,12 +113,7 @@ export class ProviderService {
    * 对单个模型名称在已知库中重新做一次模糊匹配。
    */
   async rematchModel(modelID: string): Promise<MatchedModelResult> {
-    let knownModels: readonly KnownModelRef[] = []
-    try {
-      knownModels = await this.listKnown()
-    } catch {
-      // ignore
-    }
+    const knownModels = await this.knownModels()
     return matchModelCapabilities(modelID, knownModels)
   }
 }

@@ -31,6 +31,13 @@ export type UpdateStartResult =
 /** 更新进度回调；只接收已经去掉 ANSI 控制符的非空文本行。 */
 export type UpdateProgress = (line: string) => void
 
+/** 自动检查结果缓存时长；手动“重新检查”会显式绕过。 */
+const UPDATE_CACHE_TTL_MS = 60_000
+
+/** 按 fetcher 隔离的检查结果与在途请求，避免测试/自定义 fetcher 串味。 */
+const updateCaches = new WeakMap<FetchLike, Map<string, { readonly at: number; readonly result: UpdateCheckResult }>>()
+const updateInflight = new WeakMap<FetchLike, Map<string, Promise<UpdateCheckResult>>>()
+
 /** 最小子进程形状；测试可用它注入 stdout/stderr 与完成事件。 */
 export type SpawnedProcess = {
   readonly stdout: Readable | null
@@ -90,6 +97,7 @@ export async function checkLatestVersion(
     readonly fetcher?: FetchLike
     readonly timeoutMs?: number
     readonly registryUrl?: string
+    readonly fresh?: boolean
   } = {},
 ): Promise<UpdateCheckResult> {
   const currentVersion = options.currentVersion ?? PLUGIN_VERSION
@@ -98,21 +106,71 @@ export async function checkLatestVersion(
 
   const packageName = options.packageName ?? PLUGIN_PACKAGE
   const url = `${registryBaseUrl(options.registryUrl)}/${encodeURIComponent(packageName)}/latest`
+  const fetcher: FetchLike = options.fetcher ?? fetch
+  const key = `${url}|${currentVersion}`
+  const cache = cacheFor(updateCaches, fetcher)
+  const cached = cache.get(key)
+  if (options.fresh !== true && cached !== undefined && Date.now() - cached.at < UPDATE_CACHE_TTL_MS) {
+    return cached.result
+  }
+  const inflightMap = cacheFor(updateInflight, fetcher)
+  const pending = inflightMap.get(key)
+  if (pending !== undefined) return pending
+
+  const task = runUpdateCheck({
+    fetcher,
+    url,
+    currentVersion,
+    current,
+    ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
+  })
+    .then((result) => {
+      if (result.kind !== "failed") cache.set(key, { at: Date.now(), result })
+      return result
+    })
+    .finally(() => {
+      inflightMap.delete(key)
+    })
+  inflightMap.set(key, task)
+  return task
+}
+
+/** 输入：按 fetcher 隔离的注册表 + fetcher；输出：该 fetcher 的 key 表。 */
+function cacheFor<T>(
+  registry: WeakMap<FetchLike, Map<string, T>>,
+  fetcher: FetchLike,
+): Map<string, T> {
+  let map = registry.get(fetcher)
+  if (map === undefined) {
+    map = new Map<string, T>()
+    registry.set(fetcher, map)
+  }
+  return map
+}
+
+/** 输入：已解析参数；输出：一次真实的 registry 检查结果。 */
+async function runUpdateCheck(input: {
+  readonly fetcher: FetchLike
+  readonly url: string
+  readonly currentVersion: string
+  readonly current: readonly number[]
+  readonly timeoutMs?: number
+}): Promise<UpdateCheckResult> {
+  const { currentVersion, current } = input
   const controller = new AbortController()
   let timer: ReturnType<typeof setTimeout> | undefined
   const timeout = new Promise<never>((_resolve, reject) => {
     timer = setTimeout(() => {
       controller.abort()
       reject(new Error("update check timed out"))
-    }, options.timeoutMs ?? UPDATE_CHECK_TIMEOUT_MS)
+    }, input.timeoutMs ?? UPDATE_CHECK_TIMEOUT_MS)
   })
 
   try {
-    const fetcher: FetchLike = options.fetcher ?? fetch
     let response: Response
     try {
       response = await Promise.race([
-        fetcher(url, {
+        input.fetcher(input.url, {
           signal: controller.signal,
           headers: { accept: "application/json" },
         }),

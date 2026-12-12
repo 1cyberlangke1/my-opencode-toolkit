@@ -173,9 +173,11 @@ export function computeNextCronRun(fields: CronFields, from: Date): Date | null 
   t.setSeconds(0, 0)
   t.setMinutes(t.getMinutes() + 1)
 
-  // 四年覆盖一个完整闰年周期；月份/日期跳过让稀疏表达式远达不到这个上限。
-  const maxIter = 4 * 366 * 24 * 60
-  for (let i = 0; i < maxIter; i += 1) {
+  // 用真实日期上界而不是「分钟迭代次数」：月份/日期跳过会跨过大量分钟，
+  // 用分钟数当上限会让不可达表达式空转到五万多年。
+  const limit = new Date(from.getTime())
+  limit.setFullYear(limit.getFullYear() + 4)
+  while (t.getTime() <= limit.getTime()) {
     if (!monthSet.has(t.getMonth() + 1)) {
       t.setMonth(t.getMonth() + 1, 1)
       t.setHours(0, 0, 0, 0)

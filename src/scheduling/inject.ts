@@ -34,11 +34,14 @@ export function createSyntheticInjector(input: {
 
   const inject = async (sessionID: string, text: string, id?: string): Promise<InjectOutcome> => {
     if (inFlight.has(sessionID) || pending.has(sessionID)) return "skipped"
-    if (await input.roles.isSubagent(sessionID)) return "skipped"
-    if (await lastMessageIsUserInput(input.ctx, sessionID, input.marker)) return "skipped"
-    if (input.claim !== undefined && id !== undefined && !input.claim(id, sessionID)) return "claim-lost"
+    // 先占住会话再 await 守卫：否则两个并发调用会同时通过检查并各注入一次。
     inFlight.add(sessionID)
     try {
+      if (await input.roles.isSubagent(sessionID)) return "skipped"
+      if (await lastMessageIsUserInput(input.ctx, sessionID, input.marker)) return "skipped"
+      if (input.claim !== undefined && id !== undefined && !input.claim(id, sessionID)) {
+        return "claim-lost"
+      }
       await input.ctx.session.synthetic({
         sessionID,
         ...(id === undefined ? {} : { id }),

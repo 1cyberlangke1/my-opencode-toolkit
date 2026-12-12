@@ -67,6 +67,34 @@ describe("createSyntheticInjector", () => {
     expect(calls).toBe(1)
   })
 
+  it("并发同会话只注入一次", async () => {
+    let calls = 0
+    const injector = createSyntheticInjector({
+      ctx: ctxWith({
+        synthetic: () => {
+          calls += 1
+          return Promise.resolve()
+        },
+      }),
+      roles: {
+        isSubagent: async () => {
+          await new Promise((resolve) => setTimeout(resolve, 10))
+          return false
+        },
+        forget: () => undefined,
+      },
+      marker: "cronContinuation",
+    })
+
+    const outcomes = await Promise.all([
+      injector.inject("ses_a", "first"),
+      injector.inject("ses_a", "second"),
+    ])
+
+    expect(outcomes.sort()).toEqual(["sent", "skipped"])
+    expect(calls).toBe(1)
+  })
+
   it("抢不到跨实例声明时不调用 synthetic", async () => {
     let calls = 0
     const injector = createSyntheticInjector({
