@@ -1,0 +1,123 @@
+import type { ScannableStore } from "../shared/json.ts"
+import { scheduleKey } from "../shared/keys.ts"
+import { runSerial } from "../shared/serial.ts"
+import { readStored, writeChains, writeStored } from "./store-persist.ts"
+import { POSTPONE_FLUSH_DELAY_MS } from "./store-types.ts"
+
+/** postpone 防抖队列的对外接口。 */
+export type PostponeQueue = {
+  /** 输入：会话 ID + 任务 id + 顺延时刻；输出：无。预期：登记挂起项并重置防抖窗口。 */
+  enqueue(sessionID: string, id: string, at: number): void
+  /** 输入：会话 ID；输出：无。预期：立即落盘该会话挂起顺延，失败时恢复挂起项并抛出原错误。 */
+  flushSession(sessionID: string): Promise<void>
+  /** 输入：无；输出：无。预期：并行 flush 所有挂起会话，单个失败不影响其它会话。 */
+  flushAll(): Promise<void>
+  /** 输入：会话 ID + 待删任务 id 集合；输出：无。预期：丢弃这些任务的挂起顺延，空了就取消防抖 timer。 */
+  discard(sessionID: string, targets: ReadonlySet<string>): void
+  /** 输入：无；输出：无。预期：先标记 disposed 并 flush，再清掉所有 timer。 */
+  dispose(): Promise<void>
+}
+
+/**
+ * 输入：可扫描存储。
+ * 输出：postpone 防抖队列。
+ * 预期：窗口内多次顺延只留最后一次；已 dispose 时直接落盘，不再排防抖 timer。
+ */
+export function createPostponeQueue(store: ScannableStore): PostponeQueue {
+  /** 待落盘的 postpone：sessionID → jobID → retryAt；窗口内多次顺延只留最后一次。 */
+  const pendingPostpones = new Map<string, Map<string, number>>()
+  /** 各会话的防抖 timer；unref 保证不阻止进程退出。 */
+  const flushTimers = new Map<string, ReturnType<typeof setTimeout>>()
+  const lifecycle: { disposed: boolean } = { disposed: false }
+
+  /** 输入：会话 ID；输出：无。预期：取消该会话已排队的防抖 timer。 */
+  const clearFlushTimer = (sessionID: string): void => {
+    const timer = flushTimers.get(sessionID)
+    if (timer === undefined) return
+    clearTimeout(timer)
+    flushTimers.delete(sessionID)
+  }
+
+  /**
+   * 输入：会话 ID。
+   * 输出：无；写盘失败时恢复挂起项并向上抛出原错误。
+   * 预期：读最新存档并合并挂起的 retryAt；任务已被删除则丢弃，不复活。
+   *       写失败时把本次挂起项补回（等待期间已有更新顺延的任务不覆盖新值），等下一次 flush/dispose 重试，不静默丢失 retryAt。
+   */
+  const flushSession = async (sessionID: string): Promise<void> => {
+    clearFlushTimer(sessionID)
+    const pending = pendingPostpones.get(sessionID)
+    if (pending === undefined || pending.size === 0) return
+    pendingPostpones.delete(sessionID)
+    try {
+      await runSerial(writeChains, scheduleKey(sessionID), async () => {
+        const stored = await readStored(store, sessionID)
+        const next = stored.map((item) => {
+          const at = pending.get(item.id)
+          if (at === undefined || item.retryAt === at) return item
+          return { ...item, retryAt: at }
+        })
+        const changed = next.some((item, index) => item !== stored[index])
+        if (changed) await writeStored(store, sessionID, next)
+      })
+    } catch (error) {
+      // 写失败不能丢 retryAt：恢复挂起项；等待期间已排队的新顺延保留，只补回其中缺失的任务。
+      const current = pendingPostpones.get(sessionID)
+      if (current === undefined) {
+        pendingPostpones.set(sessionID, pending)
+      } else {
+        for (const [id, at] of pending) {
+          if (!current.has(id)) current.set(id, at)
+        }
+      }
+      throw error
+    }
+  }
+
+  /** 输入：会话 ID；输出：无。预期：重置防抖窗口；已 dispose 时直接落盘。 */
+  const scheduleFlush = (sessionID: string): void => {
+    if (lifecycle.disposed) {
+      void flushSession(sessionID).catch(() => undefined)
+      return
+    }
+    clearFlushTimer(sessionID)
+    const timer = setTimeout(() => {
+      flushTimers.delete(sessionID)
+      void flushSession(sessionID).catch(() => undefined)
+    }, POSTPONE_FLUSH_DELAY_MS)
+    ;(timer as { unref?: () => void }).unref?.()
+    flushTimers.set(sessionID, timer)
+  }
+
+  /** 输入：无；输出：无。预期：并行 flush 所有挂起会话，单个失败不影响其它会话。 */
+  const flushAll = async (): Promise<void> => {
+    const sessions = new Set([...pendingPostpones.keys(), ...flushTimers.keys()])
+    await Promise.all([...sessions].map((sessionID) => flushSession(sessionID).catch(() => undefined)))
+  }
+
+  return {
+    enqueue(sessionID, id, at) {
+      const pending = pendingPostpones.get(sessionID) ?? new Map<string, number>()
+      pending.set(id, at)
+      pendingPostpones.set(sessionID, pending)
+      scheduleFlush(sessionID)
+    },
+    flushSession,
+    flushAll,
+    discard(sessionID, targets) {
+      const pending = pendingPostpones.get(sessionID)
+      if (pending === undefined) return
+      for (const id of targets) pending.delete(id)
+      if (pending.size === 0) {
+        pendingPostpones.delete(sessionID)
+        clearFlushTimer(sessionID)
+      }
+    },
+    async dispose() {
+      lifecycle.disposed = true
+      await flushAll()
+      for (const timer of flushTimers.values()) clearTimeout(timer)
+      flushTimers.clear()
+    },
+  }
+}
