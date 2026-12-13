@@ -1,4 +1,4 @@
-import { For, Show, type Accessor, type JSX } from "solid-js"
+import { For, Show, createSignal, type Accessor, type JSX } from "solid-js"
 import type { RGBA } from "@opentui/core"
 
 import type { Messages } from "../i18n/index.ts"
@@ -6,6 +6,7 @@ import type { Settings } from "../shared/settings.ts"
 import type { PanelData, PanelJob, PanelSubagent, PanelSubagentDetail } from "../shared/rpc.ts"
 import { countdownColor, hitRateColor } from "./color.ts"
 import { formatAgo, formatCountdown, formatTokens, truncate } from "./format.ts"
+import { MAX_VISIBLE_DETAIL_TOOLS, MAX_VISIBLE_SCHEDULES, MAX_VISIBLE_SUBAGENTS, MAX_VISIBLE_TOOLS, capList, moreLabel } from "./layout.ts"
 
 /** 侧栏分区；每个分区注册成独立 slot，由宿主 gap 产生空行。 */
 export type SidebarSection = "goal" | "scheduling" | "tools" | "subagents"
@@ -108,7 +109,7 @@ export function SchedulingSection(props: { readonly view: SidebarSectionView }) 
               })}
               <Show when={schedulingOpen()}>
                 <box paddingLeft={2} flexDirection="column" gap={0}>
-                  <For each={panel()?.jobs ?? []}>
+                  <For each={capList(panel()?.jobs ?? [], MAX_VISIBLE_SCHEDULES).visible}>
                     {(job) => (
                       <box flexDirection="column" gap={0}>
                         <text>
@@ -123,7 +124,10 @@ export function SchedulingSection(props: { readonly view: SidebarSectionView }) 
                       </box>
                     )}
                   </For>
-                  <For each={panel()?.loops ?? []}>
+                  <Show when={capList(panel()?.jobs ?? [], MAX_VISIBLE_SCHEDULES).hidden > 0}>
+                    <text fg={muted()}>{moreLabel(capList(panel()?.jobs ?? [], MAX_VISIBLE_SCHEDULES).hidden)}</text>
+                  </Show>
+                  <For each={capList(panel()?.loops ?? [], MAX_VISIBLE_SCHEDULES).visible}>
                     {(loop) => (
                       <box flexDirection="column" gap={0}>
                         <text>
@@ -137,6 +141,9 @@ export function SchedulingSection(props: { readonly view: SidebarSectionView }) 
                       </box>
                     )}
                   </For>
+                  <Show when={capList(panel()?.loops ?? [], MAX_VISIBLE_SCHEDULES).hidden > 0}>
+                    <text fg={muted()}>{moreLabel(capList(panel()?.loops ?? [], MAX_VISIBLE_SCHEDULES).hidden)}</text>
+                  </Show>
                 </box>
               </Show>
             </box>
@@ -165,7 +172,7 @@ export function ToolsSection(props: { readonly view: SidebarSectionView }) {
               )}
               <Show when={toolsOpen()}>
                 <box paddingLeft={2} flexDirection="row" flexWrap="wrap" columnGap={1} rowGap={0}>
-                  <For each={visibleTools()}>
+                  <For each={capList(visibleTools(), MAX_VISIBLE_TOOLS).visible}>
                     {(tool) => (
                       <text flexShrink={0}>
                         <span style={{ fg: base() }}>[{tool.name}]</span>
@@ -176,6 +183,9 @@ export function ToolsSection(props: { readonly view: SidebarSectionView }) {
                       </text>
                     )}
                   </For>
+                  <Show when={capList(visibleTools(), MAX_VISIBLE_TOOLS).hidden > 0}>
+                    <text fg={muted()}>{moreLabel(capList(visibleTools(), MAX_VISIBLE_TOOLS).hidden)}</text>
+                  </Show>
                 </box>
               </Show>
             </box>
@@ -218,17 +228,25 @@ export function SubagentsSection(props: { readonly view: SidebarSectionView }) {
               )}
               <Show when={subagentsOpen()}>
                 <box paddingLeft={2} flexDirection="column" gap={0}>
-                  <For each={subagents()}>
+                  <For each={capList(subagents(), MAX_VISIBLE_SUBAGENTS).visible}>
                     {(subagent) => {
                       const open = (): boolean => expanded().has(subagent.id)
+                      // 悬停时箭头由主题 muted 提亮为 base，与分区标题同款语义色喵。
+                      const [hovered, setHovered] = createSignal(false)
                       return (
                         <box flexDirection="column" gap={0}>
                           <text
                             onMouseUp={() => {
                               toggleSubagent(subagent)
                             }}
+                            onMouseOver={() => {
+                              setHovered(true)
+                            }}
+                            onMouseOut={() => {
+                              setHovered(false)
+                            }}
                           >
-                            <span style={{ fg: base() }}>{open() ? "▼ " : "▶ "}</span>
+                            <span style={{ fg: hovered() ? base() : muted() }}>{open() ? "▼ " : "▶ "}</span>
                             <span
                         style={{
                           fg: lampColor(
@@ -265,9 +283,14 @@ export function SubagentsSection(props: { readonly view: SidebarSectionView }) {
                                       when={detail.tools.length > 0}
                                       fallback={<text fg={muted()}>{copy().panel.noTools}</text>}
                                     >
-                                      <For each={detail.tools.filter((tool) => tool.count > 0)}>
+                                      <For each={capList(detail.tools.filter((tool) => tool.count > 0), MAX_VISIBLE_DETAIL_TOOLS).visible}>
                                         {(tool) => labelRow(tool.name, String(tool.count))}
                                       </For>
+                                      <Show when={capList(detail.tools.filter((tool) => tool.count > 0), MAX_VISIBLE_DETAIL_TOOLS).hidden > 0}>
+                                        <text fg={muted()}>
+                                          {moreLabel(capList(detail.tools.filter((tool) => tool.count > 0), MAX_VISIBLE_DETAIL_TOOLS).hidden)}
+                                        </text>
+                                      </Show>
                                     </Show>
                                   </box>
                                 )
@@ -278,6 +301,9 @@ export function SubagentsSection(props: { readonly view: SidebarSectionView }) {
                       )
                     }}
                   </For>
+                  <Show when={capList(subagents(), MAX_VISIBLE_SUBAGENTS).hidden > 0}>
+                    <text fg={muted()}>{moreLabel(capList(subagents(), MAX_VISIBLE_SUBAGENTS).hidden)}</text>
+                  </Show>
                 </box>
               </Show>
             </box>

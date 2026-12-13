@@ -122,18 +122,54 @@ export function Sidebar(props: {
     )
   }
 
-  /** 输入：标题 + 展开状态 + 切换函数 + 尾部元素；输出：可点击的分区标题。 */
-  const sectionHeader = (label: string, open: boolean, toggle: () => void, trailing?: JSX.Element) => (
-    <box flexDirection="row" height={1} onMouseDown={toggle}>
-      <box flexDirection="row" gap={1}>
-        <text fg={base()}>{open ? "▼" : "▶"}</text>
-        <text fg={base()}>
-          <b>{label}</b>
-        </text>
-        {trailing}
+  /**
+   * 输入：标题 + 展开状态 + 切换函数 + 尾部元素。
+   * 输出：可点击的分区标题。
+   * 预期：悬停时箭头由主题 muted 提亮为 base（与编辑提示同款语义色），
+   *       离开恢复；标题与计数颜色不变，不引入硬编码色值喵。
+   */
+  const sectionHeader = (label: string, open: boolean, toggle: () => void, trailing?: JSX.Element) => {
+    const [hovered, setHovered] = createSignal(false)
+    return (
+      <box
+        flexDirection="row"
+        height={1}
+        onMouseDown={toggle}
+        onMouseOver={() => {
+          setHovered(true)
+        }}
+        onMouseOut={() => {
+          setHovered(false)
+        }}
+      >
+        <box flexDirection="row" gap={1}>
+          <text
+            fg={hovered() ? base() : muted()}
+            onMouseOver={() => {
+              setHovered(true)
+            }}
+            onMouseOut={() => {
+              setHovered(false)
+            }}
+          >
+            {open ? "▼" : "▶"}
+          </text>
+          <text
+            fg={base()}
+            onMouseOver={() => {
+              setHovered(true)
+            }}
+            onMouseOut={() => {
+              setHovered(false)
+            }}
+          >
+            <b>{label}</b>
+          </text>
+          {trailing}
+        </box>
       </box>
-    </box>
-  )
+    )
+  }
 
   /** 输入：子代理；输出：无；预期：切换折叠，首次展开或上次失败时拉详情（失败态允许重试）。 */
   const toggleSubagent = (subagent: PanelSubagent): void => {
