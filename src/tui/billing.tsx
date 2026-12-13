@@ -36,7 +36,7 @@ type Theme = Context["theme"]
 type BillingCopy = Messages["billing"]
 
 /** 一段状态符号 + 颜色（主题 token）。 */
-type BillingSegment = {
+export type BillingSegment = {
   readonly text: string
   readonly fg: Theme["text"]["base"]
 }
@@ -47,7 +47,7 @@ type BillingSegment = {
  */
 const [sidebarCards, setSidebarCards] = createSignal(0)
 
-/** 输入：评估状态 + 文案 + 主题；输出：时间窗符号片段（如 `🌙3h20m`、`☀️2h00m`）。 */
+/** 输入：评估状态 + 文案 + 主题；输出：时间窗符号片段（如 `🌙 3h20m`、`☀️ 2h00m`）。 */
 function timeSegments(state: BillingGuardState, copy: BillingCopy, theme: Theme): readonly BillingSegment[] {
   const first = state.timeWindows[0]
   if (first === undefined) return []
@@ -65,10 +65,10 @@ function timeSegments(state: BillingGuardState, copy: BillingCopy, theme: Theme)
         : theme.text.muted
   const suffix =
     first.secondsToNextTransition === undefined ? "" : formatBillingDuration(first.secondsToNextTransition)
-  return [{ text: `${icon}${suffix}`, fg }]
+  return [{ text: suffix.length > 0 ? `${icon} ${suffix}` : icon, fg }]
 }
 
-/** 输入：评估状态 + 文案 + 主题；输出：最近悬崖符号片段（如 `⛰️190k/200k`）。 */
+/** 输入：评估状态 + 文案 + 主题；输出：最近悬崖符号片段（如 `⛰️ 190K/200K`）。 */
 function cliffSegments(state: BillingGuardState, copy: BillingCopy, theme: Theme): readonly BillingSegment[] {
   const cliff = state.nearestCliff
   if (cliff === undefined) return []
@@ -79,18 +79,18 @@ function cliffSegments(state: BillingGuardState, copy: BillingCopy, theme: Theme
       : cliff.status === "approaching"
         ? theme.text.feedback.warning.base
         : theme.text.muted
-  return [{ text: `${copy.icons.cliff}${value}`, fg }]
+  return [{ text: `${copy.icons.cliff} ${value}`, fg }]
 }
 
-/** 输入：评估状态 + 文案 + 主题；输出：最近缓存 TTL 符号片段（如 `⏳03:20`、`⌛00:00`）。 */
+/** 输入：评估状态 + 文案 + 主题；输出：最近缓存 TTL 符号片段（如 `⏳ 03:20`、`⌛ 00:00`）。 */
 function cacheSegments(state: BillingGuardState, copy: BillingCopy, theme: Theme): readonly BillingSegment[] {
   const cache = state.nearestCache
   if (cache === undefined) return []
   if (cache.status === "expired") {
-    return [{ text: `${copy.icons.cacheExpired}00:00`, fg: theme.text.feedback.error.base }]
+    return [{ text: `${copy.icons.cacheExpired} 00:00`, fg: theme.text.feedback.error.base }]
   }
   const fg = cache.status === "expiring" ? theme.text.feedback.warning.base : theme.text.muted
-  return [{ text: `${copy.icons.cache}${formatBillingClock(cache.remainingSeconds)}`, fg }]
+  return [{ text: `${copy.icons.cache} ${formatBillingClock(cache.remainingSeconds)}`, fg }]
 }
 
 /** 输入：评估状态 + 文案 + 主题；输出：缓存丢失符号片段（`🔀❄️` / `✂️❄️`）。 */
@@ -120,13 +120,13 @@ function worstSummary(state: BillingGuardState, copy: BillingCopy, theme: Theme)
   if (warning !== undefined) {
     switch (warning.kind) {
       case "cache-expired":
-        return { text: `${copy.icons.cacheExpired}00:00`, fg: theme.text.feedback.error.base }
+        return { text: `${copy.icons.cacheExpired} 00:00`, fg: theme.text.feedback.error.base }
       case "cliff-crossed":
         return {
           text:
             warning.thresholdTokens === undefined || warning.estimatedTokens === undefined
-              ? `${copy.icons.cliff}!`
-              : `${copy.icons.cliff}${formatTokens(warning.estimatedTokens)}/${formatTokens(warning.thresholdTokens)}`,
+              ? `${copy.icons.cliff} !`
+              : `${copy.icons.cliff} ${formatTokens(warning.estimatedTokens)}/${formatTokens(warning.thresholdTokens)}`,
           fg: theme.text.feedback.error.base,
         }
       case "model-switch":
@@ -135,15 +135,15 @@ function worstSummary(state: BillingGuardState, copy: BillingCopy, theme: Theme)
         return { text: copy.icons.prefixChanged, fg: theme.text.feedback.warning.base }
       case "cache-expiring":
         return {
-          text: `${copy.icons.cache}${formatBillingClock(warning.remainingSeconds ?? 0)}`,
+          text: `${copy.icons.cache} ${formatBillingClock(warning.remainingSeconds ?? 0)}`,
           fg: theme.text.feedback.warning.base,
         }
       case "cliff-approaching":
         return {
           text:
             warning.thresholdTokens === undefined || warning.estimatedTokens === undefined
-              ? `${copy.icons.cliff}!`
-              : `${copy.icons.cliff}${formatTokens(warning.estimatedTokens)}/${formatTokens(warning.thresholdTokens)}`,
+              ? `${copy.icons.cliff} !`
+              : `${copy.icons.cliff} ${formatTokens(warning.estimatedTokens)}/${formatTokens(warning.thresholdTokens)}`,
           fg: theme.text.feedback.warning.base,
         }
     }
@@ -324,22 +324,34 @@ export function BillingPanel(props: BillingGuardProps) {
 }
 
 /**
- * 输入：TUI 上下文 + 会话 + 设置 + 文案 + 可选运行时。
- * 输出：输入框下方紧凑符号状态条；无命中规则、布局不含底栏或开关关时不渲染。
+ * 输入：计费守护组件入参。
+ * 输出：可直接拼入底栏单一 `<text>` 流的符号片段访问器（关闭或让位时返回空数组）。
+ * 预期：供 `ContextStats` 与 `BillingFooter` 共用，让底栏统计与计费符号同属一段文本流、
+ *       间距一致且窄屏一起自然换行，不再拆成左右两栏。
  */
-export function BillingFooter(props: BillingGuardProps) {
+export function useBillingFooterParts(props: BillingGuardProps): () => readonly BillingSegment[] {
   const guard = useBillingGuard(props)
   const layout = createMemo(() =>
     resolveBillingLayout(props.settings().billingGuard.placement, guard.terminalWidth(), sidebarCards() > 0),
   )
-  const segments = createMemo<readonly BillingSegment[]>(() => {
+  return createMemo<readonly BillingSegment[]>(() => {
+    const currentSettings = props.settings()
+    if (!currentSettings.enabled || !currentSettings.billingGuard.enabled || !layout().footer) return []
     const state = guard.state()
     if (state === undefined) return []
     const copy = guard.copy()
     const theme = guard.theme
     const worst = worstSummary(state, copy, theme)
     if (worst === undefined) return []
-    if (layout().tier === "minimal" || layout().tier === "micro") return [worst]
+    const tier = layout().tier
+    if (tier === "minimal" || tier === "micro") {
+      return [
+        {
+          text: truncateDisplayWidth(worst.text, Math.max(6, guard.terminalWidth() - 2)),
+          fg: worst.fg,
+        },
+      ]
+    }
     const result: BillingSegment[] = [worst]
     const time = timeSegments(state, copy, theme)[0]
     if (time !== undefined && time.text !== worst.text) {
@@ -347,43 +359,30 @@ export function BillingFooter(props: BillingGuardProps) {
     }
     return result
   })
-  const visible = createMemo(
-    () =>
-      props.settings().enabled &&
-      props.settings().billingGuard.enabled &&
-      layout().footer &&
-      segments().length > 0,
-  )
+}
+
+/**
+ * 输入：TUI 上下文 + 会话 + 设置 + 文案 + 可选运行时。
+ * 输出：输入框下方紧凑符号状态条；无命中规则、布局不含底栏或开关关时不渲染。
+ */
+export function BillingFooter(props: BillingGuardProps) {
+  const segments = useBillingFooterParts(props)
+  const muted = () => props.context.theme.text.muted
 
   return (
-    <Show when={visible()}>
-      <Show
-        when={layout().tier === "micro"}
-        fallback={
-          <text wrapMode={layout().tier === "minimal" ? "none" : "word"}>
-            <Index each={segments()}>
-              {(segment, index) => (
-                <>
-                  <Show when={index > 0}>
-                    <span style={{ fg: guard.theme.text.muted }}> </span>
-                  </Show>
-                  <span style={{ fg: segment().fg }}>
-                    {layout().tier === "minimal"
-                      ? truncateDisplayWidth(segment().text, Math.max(6, guard.terminalWidth() - 2))
-                      : segment().text}
-                  </span>
-                </>
-              )}
-            </Index>
-          </text>
-        }
-      >
-        <text wrapMode="none">
-          <span style={{ fg: segments()[0]?.fg ?? guard.theme.text.muted }}>
-            {truncateDisplayWidth(segments()[0]?.text ?? "", Math.max(6, guard.terminalWidth() - 2))}
-          </span>
-        </text>
-      </Show>
+    <Show when={segments().length > 0}>
+      <text wrapMode="word">
+        <Index each={segments()}>
+          {(segment, index) => (
+            <>
+              <Show when={index > 0}>
+                <span style={{ fg: muted() }}> </span>
+              </Show>
+              <span style={{ fg: segment().fg }}>{segment().text}</span>
+            </>
+          )}
+        </Index>
+      </text>
     </Show>
   )
 }

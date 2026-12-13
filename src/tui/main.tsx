@@ -172,20 +172,7 @@ export default Plugin.define({
             settings={settings}
             copy={copy}
             runtime={getRuntime(input.sessionID)}
-          />
-        ),
-    })
-
-    const disposeBillingFooter = context.ui.slot({
-      append: "prompt.footer",
-      render: (input) =>
-        input.sessionID === undefined ? null : (
-          <BillingFooter
-            context={context}
-            sessionID={input.sessionID}
-            settings={settings}
-            copy={copy}
-            runtime={getRuntime(input.sessionID)}
+            includeBilling
           />
         ),
     })
@@ -210,7 +197,6 @@ export default Plugin.define({
       disposeBillingPanel()
       for (const dispose of disposeSections) dispose()
       disposeStats()
-      disposeBillingFooter()
       disposeHint()
     }
   },
