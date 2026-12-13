@@ -1,4 +1,4 @@
-import { existsSync, watch, type FSWatcher } from "node:fs"
+import { existsSync, statSync, watch, type FSWatcher } from "node:fs"
 import { stat } from "node:fs/promises"
 import { basename, dirname, resolve } from "node:path"
 
@@ -58,20 +58,42 @@ export function fingerprintsEqual(
 }
 
 /**
- * 输入：目标文件映射（全路径 -> 文件名）与 watch 回调给出的 filename。
+ * 输入：目标文件映射（全路径 -> 文件名）、watch 回调给出的 filename，以及可选的被监听目录。
  * 输出：命中的目标全路径；未命中返回 undefined。
- * 预期：filename 为 null/undefined 时不臆测命中，交给指纹检查处理喵。
+ * 预期：优先按 watchDir 精确匹配（防止全局与项目配置同名时错配）；filename 为空时不臆测命中喵。
  */
 export function matchTargetFile(
   targetFiles: ReadonlyMap<string, string>,
   filename: string | null | undefined,
+  watchDir?: string,
 ): string | undefined {
   if (typeof filename !== "string" || filename.length === 0) return undefined
   const wanted = filename.toLowerCase()
+  const wantedDir = watchDir === undefined ? undefined : resolve(watchDir).toLowerCase()
+  let fallback: string | undefined
   for (const [fullPath, name] of targetFiles.entries()) {
-    if (name.toLowerCase() === wanted) return fullPath
+    if (name.toLowerCase() !== wanted) continue
+    if (wantedDir !== undefined && dirname(fullPath).toLowerCase() === wantedDir) return fullPath
+    fallback ??= fullPath
   }
-  return undefined
+  return fallback
+}
+
+/**
+ * 输入：目标文件映射与 filename。
+ * 输出：所有同名目标文件的全路径列表（全局层与项目层可能共用同一 basename）。
+ * 预期：用于同名多目录场景逐个比对指纹，绝不因先命中全局路径而漏掉项目层改动喵。
+ */
+function matchAllTargetFiles(
+  targetFiles: ReadonlyMap<string, string>,
+  filename: string,
+): string[] {
+  const wanted = filename.toLowerCase()
+  const matched: string[] = []
+  for (const [fullPath, name] of targetFiles.entries()) {
+    if (name.toLowerCase() === wanted) matched.push(fullPath)
+  }
+  return matched
 }
 
 /**
@@ -172,6 +194,12 @@ export function watchConfigFiles(options: SettingsWatcherOptions): SettingsWatch
     targetFiles.set(fullPath, name)
     const existing = nearestExistingDir(dir)
     if (existing !== undefined) watchDirs.add(existing)
+    try {
+      const info = statSync(fullPath)
+      fingerprints.set(fullPath, { mtimeMs: info.mtimeMs, size: info.size })
+    } catch {
+      fingerprints.set(fullPath, null)
+    }
   }
 
   const watchers: FSWatcher[] = []
@@ -201,35 +229,33 @@ export function watchConfigFiles(options: SettingsWatcherOptions): SettingsWatch
   }
 
   const handleFilename = async (
+    watchDir: string,
     filename: string | null | undefined,
   ): Promise<void> => {
     pruneExpiredSelfSaved(selfSavedAt, Date.now())
     if (isDisposed()) return
 
     let matchedPath: string | undefined
-    let fromNullFilename = false
 
     if (typeof filename === "string" && filename.length > 0) {
-      matchedPath = matchTargetFile(targetFiles, filename)
+      const candidates = matchAllTargetFiles(targetFiles, filename)
       // 严格限定回退范围：无关文件写入只回退到“忽略”，绝不猜测某个目标文件变了喵。
+      if (candidates.length === 0) return
+      // 优先检查本目录命中的候选，再核对全部同名层指纹，防全局与项目同名配置互相遮挡喵。
+      const preferred = matchTargetFile(targetFiles, filename, watchDir)
+      const ordered =
+        preferred === undefined
+          ? candidates
+          : [preferred, ...candidates.filter((item) => item !== preferred)]
+      matchedPath = await pickChangedTargetFile(ordered, fingerprints)
       if (matchedPath === undefined) return
     } else {
-      // 只有 filename == null（系统没有给出文件名）时才做指纹回退核对喵。
-      fromNullFilename = true
+      // 只有 filename == null（系统没有给出文件名）时才做全目标指纹回退核对喵。
       matchedPath = await pickChangedTargetFile([...targetFiles.keys()], fingerprints)
       if (matchedPath === undefined) return
     }
 
     if (isDisposed() || isSelfSaved(matchedPath)) return
-
-    if (!fromNullFilename) {
-      // 命名命中也走指纹去重：同一指纹的重复事件只报一次，挡住重命名与重复写入的风暴喵。
-      const current = await statFingerprint(matchedPath)
-      const previous = fingerprints.get(matchedPath)
-      fingerprints.set(matchedPath, current)
-      if (isDisposed() || isSelfSaved(matchedPath)) return
-      if (previous !== undefined && fingerprintsEqual(previous, current)) return
-    }
 
     scheduleChange(matchedPath)
   }
@@ -237,7 +263,7 @@ export function watchConfigFiles(options: SettingsWatcherOptions): SettingsWatch
   for (const dir of watchDirs) {
     try {
       const watcher = watch(dir, { persistent: false }, (_eventType, filename) => {
-        void handleFilename(filename).catch(() => undefined)
+        void handleFilename(dir, filename).catch(() => undefined)
       })
       attachWatcherErrorHandler(watcher, () => {
         const index = watchers.indexOf(watcher)

@@ -151,6 +151,29 @@ describe("watchConfigFiles 配置监听器", () => {
     expect(() => throwing.emit("error", new Error("boom"))).not.toThrow()
   })
 
+  test("多目录同名配置文件：修改第二层（项目配置）不会被第一层（全局配置）遮挡", async () => {
+    const first = await workspace()
+    const second = await workspace()
+    const changed: string[] = []
+
+    const watcher = watchConfigFiles({
+      files: [first.file, second.file],
+      debounceMs: 50,
+      onChange: (changedPath) => {
+        changed.push(changedPath)
+      },
+    })
+
+    try {
+      await writeFile(second.file, JSON.stringify({ lang: "en", project: true }), "utf8")
+      await vi.waitFor(() => {
+        expect(changed).toContain(second.file)
+      }, { timeout: 2000, interval: 50 })
+    } finally {
+      watcher.dispose()
+    }
+  })
+
   test("dispose 后不再接收文件变更", async () => {
     const { file } = await workspace()
     let calls = 0
