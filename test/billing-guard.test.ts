@@ -67,6 +67,29 @@ describe("时间窗判定（UTC 跨午夜）", () => {
     expect(outsideState?.secondsToNextTransition).toBe(16_200)
   })
 
+  it("跨渠道 DeepSeek（如 workbuddy2api）与仅展示名含 DeepSeek 的模型均命中峰谷窗口", () => {
+    const now = Date.UTC(2026, 0, 1, 17, 0)
+    const byId = evaluateBillingGuard({
+      now,
+      model: { providerID: "workbuddy2api", id: "deepseek-v4.1-flash-free" },
+    })
+    expect(byId.timeWindows[0]?.inWindow).toBe(true)
+    expect(byId.timeWindows[0]?.windowLabel).toBe("off-peak")
+
+    const byName = evaluateBillingGuard({
+      now,
+      model: { providerID: "workbuddy2api", id: "wb-free-flash", name: "DeepSeek V4.1 Flash Free" },
+    })
+    expect(byName.timeWindows[0]?.inWindow).toBe(true)
+    expect(byName.timeWindows[0]?.windowLabel).toBe("off-peak")
+
+    const unrelated = evaluateBillingGuard({
+      now,
+      model: { providerID: "workbuddy2api", id: "other-free", name: "Other Flash" },
+    })
+    expect(unrelated.timeWindows).toEqual([])
+  })
+
   it("时长与时钟格式化", () => {
     expect(formatBillingDuration(45)).toBe("45s")
     expect(formatBillingDuration(12 * 60)).toBe("12m")
