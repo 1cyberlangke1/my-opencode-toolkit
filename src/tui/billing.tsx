@@ -200,9 +200,19 @@ function useBillingGuard(props: BillingGuardProps): {
     })
   })
 
-  const currentModel = createMemo(() => {
+  const currentModel = createMemo((): BillingModelIdentity | undefined => {
     const current = props.context.ui.model.current()
-    return current === undefined ? undefined : { providerID: current.providerID, id: current.modelID }
+    if (current === undefined) return undefined
+    const models = (
+      props.context.data as { readonly location?: { readonly model?: { readonly list?: (loc?: unknown) => readonly { readonly providerID: string; readonly id: string; readonly name?: string }[] | undefined } } }
+    ).location?.model?.list?.(props.context.location)
+    const matched = models?.find((item) => item.providerID === current.providerID && item.id === current.modelID)
+    const name = matched?.name
+    return {
+      providerID: current.providerID,
+      id: current.modelID,
+      ...(typeof name === "string" && name.length > 0 ? { name } : {}),
+    }
   })
 
   createEffect(() => {

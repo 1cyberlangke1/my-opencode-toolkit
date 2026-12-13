@@ -79,10 +79,11 @@ export type BillingCacheTtlRule = {
 /** 一条计费规则（三类规则的联合）。 */
 export type BillingRule = BillingTimeWindowRule | BillingContextCliffRule | BillingCacheTtlRule
 
-/** 模型身份的最小形状。 */
+/** 模型身份的最小形状（含可选展示名，供中转渠道代号 ID 模糊匹配）。 */
 export type BillingModelIdentity = {
   readonly providerID?: string
   readonly id?: string
+  readonly name?: string
 }
 
 /** 输入：任意值；输出：是否是普通对象（非数组、非 null）。 */
@@ -286,7 +287,11 @@ export function billingRuleMatches(rule: BillingRule, model: BillingModelIdentit
   }
   const keywords = rule.modelKeywords
   if (keywords !== undefined && keywords.length > 0) {
-    const haystacks = [model?.id?.toLowerCase() ?? "", model?.providerID?.toLowerCase() ?? ""]
+    const haystacks = [
+      model?.id?.toLowerCase() ?? "",
+      model?.providerID?.toLowerCase() ?? "",
+      model?.name?.toLowerCase() ?? "",
+    ]
     const matched = haystacks.some(
       (field) => field.length > 0 && keywords.some((keyword) => field.includes(keyword.toLowerCase())),
     )
@@ -315,12 +320,13 @@ export const OFFICIAL_5M_CACHE_TTL_RULES: readonly BillingRule[] = [
 
 /** 内置计费守卫规则：DeepSeek 低谷时段、主流模型长上下文悬崖、官方确认 5 分钟缓存 TTL 表。 */
 export const BUILTIN_BILLING_RULES: readonly BillingRule[] = [
-  // DeepSeek 低谷时段 00:30–08:30（北京时间，UTC+8）= 16:30–00:30 UTC，跨午夜窗口。
+  // DeepSeek 低谷时段 00:30–08:30（北京时间，UTC+8）= 16:30–00:30 UTC，跨午夜窗口；
+  // 用 modelKeywords 模糊匹配，兼容 DeepSeek 直连与 workbuddy2api / OpenRouter 等跨渠道中转。
   defineBillingRule({
     id: "deepseek-off-peak",
     kind: "time-window",
     label: "DeepSeek",
-    provider: "deepseek",
+    modelKeywords: ["deepseek"],
     windows: [{ startMinuteUtc: 16 * 60 + 30, endMinuteUtc: 30, label: "off-peak" }],
   }),
   defineBillingRule({
