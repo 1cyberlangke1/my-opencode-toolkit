@@ -63,7 +63,8 @@ export function ContextStats(props: {
 
   return (
     <Show when={props.settings().contextStats.enabled && parts().length > 0}>
-      <text wrapMode="none">
+      {/* 窄屏（30/50 列）按词换行：数字不被切断、关键字段换到下一行而非被裁掉喵。 */}
+      <text wrapMode="word">
         <Index each={parts()}>
           {(part, index) => (
             <>
