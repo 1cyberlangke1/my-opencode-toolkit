@@ -60,7 +60,8 @@ describe("createSender", () => {
     expect(calls).toHaveLength(2)
     expect(calls[0]?.command).toBe("notify-send")
     expect(calls[0]?.args).toEqual(["--help"])
-    expect(calls[1]?.args).toEqual(["Title", "Body"])
+    // `--` 在用户参数之前，防止标题/正文以 `-` 开头时被 notify-send 当成选项。
+    expect(calls[1]?.args).toEqual(["--", "Title", "Body"])
   })
 
   it("命令探测失败时静默跳过", async () => {
@@ -122,7 +123,8 @@ describe("createSender", () => {
 
     await send("t".repeat(150), "m".repeat(1000))
 
-    expect((calls[1]?.args[0] ?? "").length).toBe(103)
-    expect((calls[1]?.args[1] ?? "").length).toBe(803)
+    // args[0] 是防注入的 `--`，截断后的标题/正文从下标 1 开始。
+    expect((calls[1]?.args[1] ?? "").length).toBe(103)
+    expect((calls[1]?.args[2] ?? "").length).toBe(803)
   })
 })

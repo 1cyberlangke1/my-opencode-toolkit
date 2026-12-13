@@ -10,6 +10,7 @@ import { registerScheduling } from "./scheduling/index.ts"
 import { HANDLED_EVENT_TYPES, dispatchEvent, isIdleEvent, readEventData, readEventSessionID, type EventHandler } from "./shared/events.ts"
 import { PLUGIN_ID } from "./shared/identity.ts"
 import { createCoalescedPanelEmitter } from "./shared/panel-emitter.ts"
+import { runSerial } from "./shared/serial.ts"
 import { forgetSessionOwnership } from "./shared/session.ts"
 import { clearSettingsCache, loadSettings, loadSettingsFresh } from "./shared/settings-store.ts"
 import { applyEditorEnvironment } from "./shared/settings.ts"
@@ -33,7 +34,7 @@ export default Plugin.define({
     const roles = createSessionRoles(ctx)
     const goalController = createGoalController(ctx.storage)
     const stats = createStatsTracker(ctx)
-    // 子代理列表短缓存（1.5s）：面板连续刷新复用一页结果，面板事件与会话事件显式失效。
+    // 子代理列表短缓存（1.5s）：面板连续刷新复用一页结果；只在会话生命周期事件（移动/删除/一轮终结）显式失效。
     const subagentCache = createSubagentListCache(ctx)
 
     // RPC 在 goal 之后注册；先用可替换发射器，命令执行时已指向真实的合并发射器。
@@ -94,8 +95,8 @@ export default Plugin.define({
       void rpc.events.emit("panelUpdated", { sessionID }).catch(() => undefined)
     })
     emitPanelUpdated = (sessionID) => {
-      // 面板即将重读：子代理列表缓存必须作废，否则 TUI 会拿到 1.5s 前的旧列表。
-      subagentCache.invalidate(sessionID)
+      // 输入：会话 ID；输出：无。预期：不再每次工具/步事件都作废子代理缓存——
+      //       列表由 1.5s TTL 兜底，只在会话移动/删除/一轮终结（生命周期）时失效，见事件处理器。
       panelEmitter.emit(sessionID)
     }
     emitToast = (kind, sessionID) => {
@@ -246,17 +247,22 @@ export default Plugin.define({
     ]
 
     const events = new AbortController()
+    // 按会话串行、跨会话并行：每个 sessionID 一条链，后台排队分发，不再用全局单链把所有会话串成一队。
+    // 输入：插件事件；输出：无。预期：同会话事件保序、异会话互不阻塞；单链失败不影响其他链（runSerial 语义）。
+    const sessionChains = new Map<string, Promise<unknown>>()
     void (async () => {
       try {
         for await (const event of ctx.event.subscribe({
           signal: events.signal,
           types: HANDLED_EVENT_TYPES,
         })) {
-          await dispatchEvent(handlers, event)
+          const chainKey = readEventSessionID(event) ?? ""
+          void runSerial(sessionChains, chainKey, () => dispatchEvent(handlers, event)).catch(() => undefined)
         }
       } catch {
         // aborted 或连接断开：卸载时正常路径
       }
+      await Promise.allSettled([...sessionChains.values()])
     })()
 
     // 工具注册后刷新一次工具表，让当前会话的下一次请求就能看到新工具。

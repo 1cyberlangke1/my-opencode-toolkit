@@ -24,28 +24,74 @@ export const FALLBACK_CAPABILITIES: CustomModelCapabilities = {
 }
 
 /**
+ * Levenshtein 双行缓冲（模块级复用）。
+ *
+ * 输入：无。
+ * 输出：容量足够的前一行与当前行。
+ * 预期：热路径零逐次分配——缓冲只在长度超出已分配容量时增长一次；
+ *       JS 单线程且本函数不重入，双行交换不会串话。
+ */
+let levPrev: Uint16Array = new Uint16Array(0)
+let levCurr: Uint16Array = new Uint16Array(0)
+
+/** 输入：所需行宽；输出：无。预期：容量不足时按需扩容（取 max(需要, 现有*2)）后复用。 */
+function ensureLevCapacity(width: number): void {
+  if (levPrev.length >= width && levCurr.length >= width) return
+  const size = Math.max(width, levPrev.length * 2, 16)
+  levPrev = new Uint16Array(size)
+  levCurr = new Uint16Array(size)
+}
+
+/**
  * 计算两个字符串的 Levenshtein 编辑距离。
  *
  * 输入：两个字符串。
  * 输出：非负整数编辑距离。
  * 预期：相同返回 0，空串返回另一字符串长度。
+ *       超出 Uint16 精确范围的超长串回落普通数组算法，保证距离不溢出截断。
  */
 function levenshteinDistance(s1: string, s2: string): number {
   if (s1 === s2) return 0
   if (s1.length === 0) return s2.length
   if (s2.length === 0) return s1.length
 
-  let prevRow: number[] = Array.from({ length: s1.length + 1 }, (_, i) => i)
-  for (let j = 1; j <= s2.length; j += 1) {
-    const nextRow: number[] = [j]
-    for (let i = 1; i <= s1.length; i += 1) {
-      const p = prevRow[i - 1] ?? 0
-      const cost = s1[i - 1] === s2[j - 1] ? p : Math.min(p + 1, (nextRow[i - 1] ?? 0) + 1, (prevRow[i] ?? 0) + 1)
-      nextRow.push(cost)
+  // 超长串（模型名不可能这么长，仅防 Uint16 溢出）：回落普通数字数组。
+  if (s1.length > 65_000 || s2.length > 65_000) {
+    let prevRow: number[] = Array.from({ length: s1.length + 1 }, (_, i) => i)
+    for (let j = 1; j <= s2.length; j += 1) {
+      const nextRow: number[] = [j]
+      for (let i = 1; i <= s1.length; i += 1) {
+        const p = prevRow[i - 1] ?? 0
+        const cost = s1[i - 1] === s2[j - 1] ? p : Math.min(p + 1, (nextRow[i - 1] ?? 0) + 1, (prevRow[i] ?? 0) + 1)
+        nextRow.push(cost)
+      }
+      prevRow = nextRow
     }
-    prevRow = nextRow
+    return prevRow[s1.length] ?? s1.length
   }
-  return prevRow[s1.length] ?? s1.length
+
+  const width = s1.length + 1
+  ensureLevCapacity(width)
+  let prev = levPrev
+  let curr = levCurr
+  for (let i = 0; i < width; i += 1) prev[i] = i
+  for (let j = 1; j <= s2.length; j += 1) {
+    curr[0] = j
+    for (let i = 1; i <= s1.length; i += 1) {
+      const cost = s1[i - 1] === s2[j - 1] ? 0 : 1
+      const deletion = (prev[i] ?? 0) + 1
+      const insertion = (curr[i - 1] ?? 0) + 1
+      const substitution = (prev[i - 1] ?? 0) + cost
+      curr[i] = Math.min(deletion, insertion, substitution)
+    }
+    const swap = prev
+    prev = curr
+    curr = swap
+  }
+  // 写回模块级引用，保证扩容后的缓冲在下次调用继续复用（交换后 prev 可能指向 curr 数组）。
+  levPrev = prev
+  levCurr = curr
+  return prev[s1.length] ?? s1.length
 }
 
 /**

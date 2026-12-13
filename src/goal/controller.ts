@@ -79,6 +79,12 @@ export function clearGoalNegativeCache(): void {
 export type GoalController = {
   setGoal(sessionID: string, objective: string, tokenBudget?: number): Promise<Goal>
   getGoal(sessionID: string): Promise<Goal | null>
+  /**
+   * 输入：会话 ID。
+   * 输出：TTL 内是否确定没有目标（进程级否定缓存命中）。
+   * 预期：可选——旧替身实现可不提供，调用方缺失时回落正常读存储；真实控制器必提供。
+   */
+  hasNoGoal?(sessionID: string): boolean
   pauseGoal(sessionID: string): Promise<Goal | null>
   resumeGoal(sessionID: string): Promise<Goal | null>
   clearGoal(sessionID: string): Promise<boolean>
@@ -159,8 +165,21 @@ export function createGoalController(store: JsonStore): GoalController {
       return withBudget
     },
 
-    getGoal(sessionID: string) {
-      return readGoal(store, sessionID)
+    /**
+     * 输入：会话 ID。
+     * 输出：目标或 null。
+     * 预期：否定缓存命中（TTL 内确定无目标）时直接返回 null，跳过一次 storage 读；
+     *       正常读到 null 时顺手标记缓存，下次同会话走快速路径。
+     */
+    async getGoal(sessionID: string) {
+      if (hasNoGoal(sessionID, Date.now())) return null
+      const goal = await readGoal(store, sessionID)
+      if (goal === null) markNoGoal(sessionID, Date.now())
+      return goal
+    },
+
+    hasNoGoal(sessionID: string) {
+      return hasNoGoal(sessionID, Date.now())
     },
 
     async pauseGoal(sessionID: string) {

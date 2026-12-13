@@ -7,12 +7,24 @@ on:
   # 供 publish.yml 复用：发布前必须先跑完整检查。
   workflow_call:
 
+# 同一 PR 新推送时取消旧跑，省 CI 分钟；push/workflow_call 不取消。
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 
 jobs:
+  # 三平台矩阵：check 链路（typecheck/lint/test/TUI/package）必须跨 OS 一致；
+  # plugin-load/e2e 仍只在 ubuntu 跑（依赖 bash 与真实 opencode 安装脚本）。
   check:
-    runs-on: ubuntu-latest
+    name: check (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
