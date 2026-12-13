@@ -18,11 +18,12 @@ import { displayWidth, truncateDisplayWidth } from "../src/shared/display-width.
 import type { PanelData } from "../src/shared/rpc.ts"
 import { DEFAULT_SETTINGS, type Settings } from "../src/shared/settings.ts"
 import { BillingFooter, BillingPanel } from "../src/tui/billing.tsx"
+import { ContextStats } from "../src/tui/context-stats.tsx"
 import type { TuiRuntime } from "../src/tui/panel-cache.ts"
 
 const copy = resolveMessages("zh")
 const icons = copy.billing.icons
-const approaching = `${icons.cliff}190K/200K`
+const approaching = `${icons.cliff} 190K/200K`
 
 type FakeModel = { readonly providerID: string; readonly modelID: string }
 
@@ -177,13 +178,49 @@ describe("BillingGuard", () => {
     )
     app.renderer.start()
     try {
-      const frame = await app.waitForFrame((value) => occurrences(value, `${icons.offPeak}18h12m`) === 2)
-      expect(occurrences(frame, `${icons.offPeak}18h12m`)).toBe(2)
+      const frame = await app.waitForFrame((value) => occurrences(value, `${icons.offPeak} 18h12m`) === 2)
+      expect(occurrences(frame, `${icons.offPeak} 18h12m`)).toBe(2)
 
       setModel({ providerID: "deepseek", modelID: "deepseek-v3" })
       const next = await app.waitForFrame((value) => !value.includes(icons.offPeak))
       expect(next).not.toContain(icons.offPeak)
       expect(next).not.toContain(icons.peak)
+    } finally {
+      app.renderer.destroy()
+    }
+  })
+
+  test("底栏一体化：ContextStats 与计费守护共用同一文本流与单空格间距", async () => {
+    const [model] = createSignal<FakeModel | undefined>({
+      providerID: "workbuddy2api",
+      modelID: "deepseek-v4.1-flash",
+    })
+    const sundayNow = Date.UTC(2026, 11, 13, 6, 48)
+    const settings = (): Settings => ({
+      ...DEFAULT_SETTINGS,
+      lang: "zh",
+      contextStats: { ...DEFAULT_SETTINGS.contextStats, showCache: false },
+    })
+    const context = fakeContext({ width: 120, model })
+    const runtime = fakeRuntime({ lastInput: 32_800_000, now: sundayNow })
+    const app = await testRender(
+      () => (
+        <ContextStats
+          context={context}
+          sessionID="ses_a"
+          settings={settings}
+          copy={() => copy}
+          runtime={runtime}
+          includeBilling
+        />
+      ),
+      { width: 120, height: 10 },
+    )
+    app.renderer.start()
+    try {
+      const expected = `🎯 50.00% ${icons.offPeak} 18h12m`
+      const frame = await app.waitForFrame((value) => value.includes(expected))
+      expect(frame).toContain(expected)
     } finally {
       app.renderer.destroy()
     }
@@ -251,7 +288,7 @@ describe("BillingGuard", () => {
     )
     app.renderer.start()
     try {
-      await app.waitForFrame((value) => value.includes(`${icons.cliff}10K/200K`))
+      await app.waitForFrame((value) => value.includes(`${icons.cliff} 10K/200K`))
       setModel({ providerID: "openai", modelID: "gpt-5" })
       const frame = await app.waitForFrame((value) => value.includes(icons.modelSwitched))
       expect(frame).toContain(icons.modelSwitched)

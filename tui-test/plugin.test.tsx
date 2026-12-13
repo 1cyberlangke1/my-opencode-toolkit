@@ -143,7 +143,6 @@ describe("tui plugin setup", () => {
       "sidebar.content",
       "prompt.footer",
       "prompt.footer",
-      "prompt.footer",
     ])
     expect(layers).toHaveLength(1)
     expect(layers[0]?.commands?.[0]?.slash?.name).toBe("my-opencode-toolkit")
