@@ -165,10 +165,12 @@ describe("watchConfigFiles 配置监听器", () => {
     })
 
     try {
+      // macOS FSEvents 刚注册 watch 瞬间可能吞掉紧随其后的写入，稍等 120ms 再写确保监听就绪。
+      await new Promise((resolve) => setTimeout(resolve, 120))
       await writeFile(second.file, JSON.stringify({ lang: "en", project: true }), "utf8")
       await vi.waitFor(() => {
         expect(changed).toContain(second.file)
-      }, { timeout: 2000, interval: 50 })
+      }, { timeout: 4000, interval: 50 })
     } finally {
       watcher.dispose()
     }
