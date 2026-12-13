@@ -7,6 +7,7 @@ import { resolveMessages } from "../src/i18n/index.ts"
 import { DEFAULT_SETTINGS, type Settings } from "../src/shared/settings.ts"
 import type { PanelData } from "../src/shared/rpc.ts"
 import { Sidebar, type SidebarSection } from "../src/tui/main.tsx"
+import { shouldFetchSubagentDetail } from "../src/tui/sidebar.tsx"
 
 const SECTIONS: readonly SidebarSection[] = ["goal", "scheduling", "tools", "subagents"]
 
@@ -262,6 +263,16 @@ describe("sidebar panel", () => {
     } finally {
       await app.dispose()
     }
+  })
+
+  test("子代理详情失败态允许重试拉取", () => {
+    // 从未拉取与拉取失败（error）都应重新拉；加载中与已有详情不重复拉喵。
+    expect(shouldFetchSubagentDetail(undefined)).toBe(true)
+    expect(shouldFetchSubagentDetail("error")).toBe(true)
+    expect(shouldFetchSubagentDetail("loading")).toBe(false)
+    expect(
+      shouldFetchSubagentDetail({ steps: 1, input: 0, output: 0, cached: 0, hitRate: 0, tools: [] }),
+    ).toBe(false)
   })
 
   test("中文设置渲染中文标签", async () => {

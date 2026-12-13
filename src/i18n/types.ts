@@ -89,7 +89,7 @@ export type Messages = {
   }
   readonly panel: {
     readonly goal: string
-    readonly noGoal: string
+    readonly noTools: string
     readonly scheduling: string
     readonly next: string
     readonly hitRate: string

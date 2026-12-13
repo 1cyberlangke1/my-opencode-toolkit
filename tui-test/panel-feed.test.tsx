@@ -2,8 +2,10 @@ import { describe, expect, test } from "bun:test"
 import { testRender } from "@opentui/solid"
 import type { Context } from "@opencode/plugin/tui/context"
 
+import { onCleanup } from "solid-js"
+
 import type { PanelData } from "../src/shared/rpc.ts"
-import { createPanelFeed } from "../src/tui/panel-cache.ts"
+import { createPanelFeed, createTuiRuntime } from "../src/tui/panel-cache.ts"
 
 /** 输入：步数；输出：最小面板数据。 */
 function panel(steps: number): PanelData {
@@ -81,6 +83,23 @@ function Fixture(props: {
   return <text>{`steps:${String(feed.panel()?.stats.steps ?? -1)}`}</text>
 }
 
+/** 输入：上下文 + 读取函数；输出：两个消费者共用同一 Runtime 的探针组件。 */
+function SharedFixture(props: {
+  readonly context: Context
+  readonly readPanel: (context: Context, sessionID: string) => Promise<PanelData>
+}) {
+  const runtime = createTuiRuntime({
+    context: props.context,
+    sessionID: "ses_a",
+    readPanel: props.readPanel,
+  })
+  onCleanup(() => {
+    runtime.dispose()
+  })
+  const steps = (): number => runtime.panel()?.stats.steps ?? -1
+  return <text>{`a:${String(steps())} b:${String(steps())}`}</text>
+}
+
 /** 输入：毫秒；输出：等待 Promise。预期：让 50ms 合并窗口走完。 */
 function wait(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
@@ -137,6 +156,39 @@ describe("createPanelFeed", () => {
     } finally {
       await app.dispose()
     }
+  })
+
+  test("共享 Runtime 只订阅一份：双会话事件合并后只刷新一次，卸载后停摆", async () => {
+    let calls = 0
+    const readPanel = (): Promise<PanelData> => {
+      calls += 1
+      return Promise.resolve(panel(calls))
+    }
+    const h = harness()
+    const app = await testRender(() => <SharedFixture context={h.context} readPanel={readPanel} />, {
+      width: 20,
+      height: 3,
+    })
+    app.renderer.start()
+    try {
+      await app.waitForFrame((value) => value.includes("a:1 b:1"))
+      expect(calls).toBe(1)
+
+      // 两条通道同时到，只合并成一次刷新，而不是每个消费者各刷一次喵。
+      h.emit("session.step.ended", "ses_a")
+      h.emitPanel("ses_a")
+
+      await app.waitForFrame((value) => value.includes("a:2 b:2"))
+      expect(calls).toBe(2)
+    } finally {
+      await app.dispose()
+    }
+
+    // 卸载后迟到事件不得再触发刷新喵。
+    h.emit("session.step.ended", "ses_a")
+    h.emitPanel("ses_a")
+    await wait(120)
+    expect(calls).toBe(2)
   })
 })
 

@@ -1,9 +1,18 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import type { FSWatcher } from "node:fs"
+import { EventEmitter } from "node:events"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, describe, expect, test, vi } from "vitest"
 
-import { watchConfigFiles } from "../src/shared/settings-watcher.ts"
+import {
+  attachWatcherErrorHandler,
+  matchTargetFile,
+  pickChangedTargetFile,
+  pruneExpiredSelfSaved,
+  statFingerprint,
+  watchConfigFiles,
+} from "../src/shared/settings-watcher.ts"
 
 const cleanup: string[] = []
 
@@ -63,6 +72,83 @@ describe("watchConfigFiles 配置监听器", () => {
     } finally {
       watcher.dispose()
     }
+  })
+
+  test("同目录无关文件写入被忽略，不触发回调", async () => {
+    const { dir, file } = await workspace()
+    let calls = 0
+
+    const watcher = watchConfigFiles({
+      files: [file],
+      debounceMs: 50,
+      onChange: () => {
+        calls += 1
+      },
+    })
+
+    try {
+      // `.opencode/` 里其他文件的写入只会给出无关 filename，必须严格忽略喵。
+      await writeFile(join(dir, "other.json"), JSON.stringify({ lang: "en" }), "utf8")
+      await new Promise((resolve) => setTimeout(resolve, 300))
+      expect(calls).toBe(0)
+    } finally {
+      watcher.dispose()
+    }
+  })
+
+  test("filename 匹配只认目标 basename（大小写不敏感），null 不臆测命中", async () => {
+    const { file } = await workspace()
+    const targets = new Map([[file, "my-opencode-toolkit.json"]])
+
+    expect(matchTargetFile(targets, "my-opencode-toolkit.json")).toBe(file)
+    expect(matchTargetFile(targets, "MY-OPENCODE-TOOLKIT.JSON")).toBe(file)
+    expect(matchTargetFile(targets, "other.json")).toBeUndefined()
+    expect(matchTargetFile(targets, null)).toBeUndefined()
+    expect(matchTargetFile(targets, undefined)).toBeUndefined()
+    expect(matchTargetFile(targets, "")).toBeUndefined()
+  })
+
+  test("filename 为 null 时靠指纹核对：未变化不误报，变化只报一次", async () => {
+    const { file } = await workspace()
+    const fingerprints = new Map<string, Awaited<ReturnType<typeof statFingerprint>>>()
+    fingerprints.set(file, await statFingerprint(file))
+
+    // 指纹未变（对应 filename == null 的无关目录变动）绝不触发喵。
+    await expect(pickChangedTargetFile([file], fingerprints)).resolves.toBeUndefined()
+
+    await writeFile(file, JSON.stringify({ lang: "en", extra: true }), "utf8")
+    await expect(pickChangedTargetFile([file], fingerprints)).resolves.toBe(file)
+    // 同一指纹的第二次核对保持安静，挡住重复事件风暴喵。
+    await expect(pickChangedTargetFile([file], fingerprints)).resolves.toBeUndefined()
+  })
+
+  test("pruneExpiredSelfSaved 只删除过期条目", () => {
+    const now = 10_000
+    const entries = new Map<string, number>([
+      ["old.json", now - 5_000],
+      ["fresh.json", now - 100],
+    ])
+
+    pruneExpiredSelfSaved(entries, now, 1_000)
+
+    expect([...entries.keys()]).toEqual(["fresh.json"])
+  })
+
+  test("watcher error 事件被安全吞掉且回调异常不外泄", () => {
+    const emitter = new EventEmitter()
+    let calls = 0
+    attachWatcherErrorHandler(emitter as unknown as FSWatcher, () => {
+      calls += 1
+    })
+
+    expect(() => emitter.emit("error", new Error("boom"))).not.toThrow()
+    expect(calls).toBe(1)
+
+    const throwing = new EventEmitter()
+    attachWatcherErrorHandler(throwing as unknown as FSWatcher, () => {
+      throw new Error("callback boom")
+    })
+    expect(() => throwing.emit("error", new Error("boom"))).not.toThrow()
   })
 
   test("dispose 后不再接收文件变更", async () => {

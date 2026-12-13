@@ -80,7 +80,7 @@ export const en: Messages = {
   },
   panel: {
     goal: "Goal",
-    noGoal: "none",
+    noTools: "No tool calls",
     scheduling: "Scheduled",
     next: "next",
     hitRate: "Hit",

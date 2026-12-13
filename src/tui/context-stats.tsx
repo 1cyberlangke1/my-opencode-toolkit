@@ -1,17 +1,18 @@
 import type { Context } from "@opencode/plugin/tui/context"
-import { For, Show } from "solid-js"
+import { Index, Show, createMemo, onCleanup } from "solid-js"
 
 import type { Messages } from "../i18n/index.ts"
 import type { PanelData } from "../shared/rpc.ts"
 import type { Settings } from "../shared/settings.ts"
 import { hitRateColor } from "./color.ts"
 import { formatTokens } from "./format.ts"
-import { createPanelFeed } from "./panel-cache.ts"
+import { createTuiRuntime, type TuiRuntime } from "./panel-cache.ts"
 
 /**
  * 输入：TUI 上下文 + 会话 ID + 设置访问器 + 文案访问器。
  * 输出：prompt footer 的上下文统计单行。
  * 预期：只有命中率染色；字段由 contextStats 设置逐项开关。
+ *       与侧栏共用同一份 TuiRuntime 时不额外订阅、共用一轮面板刷新喵。
  */
 export function ContextStats(props: {
   readonly context: Context
@@ -20,19 +21,30 @@ export function ContextStats(props: {
   readonly copy: () => Messages
   /** 可选的共享面板读取器；不传时自己发 RPC（测试与单独渲染用）。 */
   readonly readPanel?: (context: Context, sessionID: string) => Promise<PanelData>
+  /** 可选的共享运行时；不传时本地新建并随组件卸载清理（测试与单独渲染用）。 */
+  readonly runtime?: TuiRuntime
 }) {
-  const feed = createPanelFeed({
-    context: props.context,
-    sessionID: props.sessionID,
-    ...(props.readPanel === undefined ? {} : { readPanel: props.readPanel }),
-  })
-  const panel = feed.panel
+  const runtime =
+    props.runtime ??
+    createTuiRuntime({
+      context: props.context,
+      sessionID: props.sessionID,
+      ...(props.readPanel === undefined ? {} : { readPanel: props.readPanel }),
+    })
+  if (props.runtime === undefined) {
+    onCleanup(() => {
+      runtime.dispose()
+    })
+  }
+  const panel = runtime.panel
 
   const theme = props.context.theme
   const base = () => theme.text.base
   const muted = () => theme.text.muted
 
-  const parts = (): readonly { readonly text: string; readonly color?: string }[] => {
+  /** 输入：无；输出：要渲染的字段片段。
+   * 预期：设置或面板未变时复用同一数组，不让底栏在每次渲染时重算喵。 */
+  const parts = createMemo((): readonly { readonly text: string; readonly color?: string }[] => {
     const settings = props.settings().contextStats
     if (!settings.enabled) return []
     const stats = panel()?.stats
@@ -47,21 +59,21 @@ export function ContextStats(props: {
       })
     }
     return result
-  }
+  })
 
   return (
     <Show when={props.settings().contextStats.enabled && parts().length > 0}>
       <text wrapMode="none">
-        <For each={parts()}>
+        <Index each={parts()}>
           {(part, index) => (
             <>
-              <Show when={index() > 0}>
+              <Show when={index > 0}>
                 <span style={{ fg: muted() }}> </span>
               </Show>
-              <span style={{ fg: part.color ?? base() }}>{part.text}</span>
+              <span style={{ fg: part().color ?? base() }}>{part().text}</span>
             </>
           )}
-        </For>
+        </Index>
       </text>
     </Show>
   )
