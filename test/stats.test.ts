@@ -80,6 +80,7 @@ describe("buildStats", () => {
       input: 132,
       output: 25,
       cached: 30,
+      lastInput: 132,
       lastTool: "read",
       tools: { read: 1 },
     })

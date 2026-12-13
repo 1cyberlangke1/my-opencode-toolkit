@@ -73,6 +73,13 @@ export type Messages = {
     readonly timeInvalidIntervalSeconds: string
     readonly timeInvalidTimezone: string
     readonly timeStepsSuffix: (steps: number) => string
+    /** 计费守护子菜单。 */
+    readonly billingGuard: string
+    readonly billingGuardPlacement: string
+    readonly billingGuardPlacementAuto: string
+    readonly billingGuardPlacementSidebar: string
+    readonly billingGuardPlacementFooter: string
+    readonly billingGuardPlacementBoth: string
   }
   /** 更新检查与启动更新的文案。 */
   readonly update: {
@@ -180,5 +187,18 @@ export type Messages = {
     readonly saveSuccess: (name: string) => string
     readonly saveFailed: string
     readonly deleteSuccess: string
+  }
+  /** 计费守护纯符号图标（与上下文统计行风格一致）。 */
+  readonly billing: {
+    readonly icons: {
+      readonly offPeak: string
+      readonly peak: string
+      readonly standard: string
+      readonly cliff: string
+      readonly cache: string
+      readonly cacheExpired: string
+      readonly modelSwitched: string
+      readonly prefixChanged: string
+    }
   }
 }

@@ -1,4 +1,13 @@
 import { asRecord } from "./json.ts"
+import type { BillingGuardPlacement } from "./billing-guard.ts"
+
+export type { BillingGuardPlacement }
+
+/** 计费守护设置：总开关与摆放位置（自动 / 仅侧栏 / 仅底栏 / 双槽）。 */
+export type BillingGuardSettings = {
+  readonly enabled: boolean
+  readonly placement: BillingGuardPlacement
+}
 
 /** 界面语言；`auto` 跟随系统。 */
 export type Lang = "auto" | "zh" | "en"
@@ -97,6 +106,7 @@ export type Settings = {
   readonly contextStats: ContextStatsSettings
   readonly time: TimeSettings
   readonly editor: EditorSettings
+  readonly billingGuard: BillingGuardSettings
 }
 
 /**
@@ -141,6 +151,10 @@ export const DEFAULT_SETTINGS: Settings = {
     command: DEFAULT_EDITOR_COMMAND,
     showHint: true,
   },
+  billingGuard: {
+    enabled: true,
+    placement: "auto",
+  },
 }
 
 /**
@@ -157,6 +171,7 @@ export function normalizeSettings(raw: unknown): Settings {
   const contextStats = asRecord(record["contextStats"]) ?? {}
   const time = asRecord(record["time"]) ?? {}
   const editor = asRecord(record["editor"]) ?? {}
+  const billingGuard = asRecord(record["billingGuard"]) ?? {}
   const legacyShowCache = typeof sidebar["showCache"] === "boolean" ? sidebar["showCache"] : undefined
 
   return {
@@ -206,6 +221,10 @@ export function normalizeSettings(raw: unknown): Settings {
       enabled: readBoolean(editor["enabled"], DEFAULT_SETTINGS.editor.enabled),
       command: readString(editor["command"], DEFAULT_SETTINGS.editor.command),
       showHint: readBoolean(editor["showHint"], DEFAULT_SETTINGS.editor.showHint),
+    },
+    billingGuard: {
+      enabled: readBoolean(billingGuard["enabled"], DEFAULT_SETTINGS.billingGuard.enabled),
+      placement: readBillingPlacement(billingGuard["placement"], DEFAULT_SETTINGS.billingGuard.placement),
     },
   }
 }
@@ -276,4 +295,9 @@ function readIntervalSteps(value: unknown, fallback: number): number {
  */
 function readString(value: unknown, fallback: string): string {
   return typeof value === "string" ? value : fallback
+}
+
+/** 输入：任意值 + 默认摆放；输出：合法的 BillingGuardPlacement，非法回退默认。 */
+function readBillingPlacement(value: unknown, fallback: BillingGuardPlacement): BillingGuardPlacement {
+  return value === "auto" || value === "sidebar" || value === "footer" || value === "both" ? value : fallback
 }

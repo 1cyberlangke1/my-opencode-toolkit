@@ -29,11 +29,15 @@ export function parseStoredStats(value: unknown): SessionStats | null {
   for (const [name, value] of Object.entries(rawTools)) {
     tools[name] = count(value)
   }
+  const lastInput = count(record["lastInput"])
+  const lastCachedAt = count(record["lastCachedAt"])
   return {
     steps: count(record["steps"]),
     input: count(record["input"]),
     output: count(record["output"]),
     cached: count(record["cached"]),
+    ...(lastInput > 0 ? { lastInput } : {}),
+    ...(lastCachedAt > 0 ? { lastCachedAt } : {}),
     ...(typeof record["lastTool"] === "string" && record["lastTool"].length > 0
       ? { lastTool: record["lastTool"] }
       : {}),
@@ -61,6 +65,8 @@ export async function saveStats(store: JsonStore, sessionID: string, stats: Sess
     input: stats.input,
     output: stats.output,
     cached: stats.cached,
+    ...(stats.lastInput === undefined ? {} : { lastInput: stats.lastInput }),
+    ...(stats.lastCachedAt === undefined ? {} : { lastCachedAt: stats.lastCachedAt }),
     ...(stats.lastTool === undefined ? {} : { lastTool: stats.lastTool }),
     tools: { ...stats.tools },
   })

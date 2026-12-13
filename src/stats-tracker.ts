@@ -182,6 +182,10 @@ export function createStatsTracker(ctx: Plugin.Context): StatsTracker {
       }
       const merged: SessionStats = {
         ...rebuiltStats,
+        ...(rebuiltStats.lastInput === undefined && stored?.lastInput !== undefined
+          ? { lastInput: stored.lastInput }
+          : {}),
+        ...(stored?.lastCachedAt !== undefined ? { lastCachedAt: stored.lastCachedAt } : {}),
         ...(rebuiltStats.lastTool === undefined && stored?.lastTool !== undefined
           ? { lastTool: stored.lastTool }
           : {}),
@@ -236,6 +240,8 @@ export function createStatsTracker(ctx: Plugin.Context): StatsTracker {
         stats.input += delta.input
         stats.output += delta.output
         stats.cached += delta.cached
+        if (delta.input > 0) stats.lastInput = delta.input
+        if (delta.cached > 0) stats.lastCachedAt = Date.now()
       })
     },
     statsForPanel,

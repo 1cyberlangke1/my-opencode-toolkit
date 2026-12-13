@@ -140,6 +140,8 @@ describe("tui plugin setup", () => {
       "sidebar.content",
       "sidebar.content",
       "sidebar.content",
+      "sidebar.content",
+      "prompt.footer",
       "prompt.footer",
       "prompt.footer",
     ])
@@ -166,11 +168,11 @@ describe("tui plugin setup", () => {
       `on · on · on · ${isWin ? "on" : "off"} · off`,
     ]).toContain(featuresFooter)
 
-    // 界面分类 footer 呈现语言与开关数值（如 auto · 开）
+    // 界面分类 footer 呈现语言与开关数值（如 auto · 开 · 开）
     const appearanceFooter = footerOf(selects[0], "appearance") ?? ""
     expect([
-      "auto · 开",
-      "auto · on",
+      "auto · 开 · 开",
+      "auto · on · on",
     ]).toContain(appearanceFooter)
 
     await cleanup?.()

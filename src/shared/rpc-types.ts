@@ -46,6 +46,10 @@ export type PanelStats = {
   readonly input: number
   readonly output: number
   readonly cached: number
+  /** 最近一步提示词输入 token（单次上下文规模）。 */
+  readonly lastInput?: number
+  /** 最近一次缓存命中时刻（ms epoch）。 */
+  readonly lastCachedAt?: number
   readonly hitRate: number
   readonly subagents: number
   /** 最近一次被调用的工具名；没有记录时为 null。 */
