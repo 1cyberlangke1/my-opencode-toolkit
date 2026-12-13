@@ -13,7 +13,16 @@ export type LeafPaths<T> = {
 export type SettingLeafPath = LeafPaths<Settings>
 
 /** 设置叶子所属的 TUI 菜单入口。 */
-export type SettingMenu = "root" | "appearance" | "features" | "sidebar" | "notification" | "contextStats" | "time" | "editor"
+export type SettingMenu =
+  | "root"
+  | "appearance"
+  | "features"
+  | "sidebar"
+  | "notification"
+  | "contextStats"
+  | "time"
+  | "editor"
+  | "billingGuard"
 
 /**
  * 单个设置叶子的 TUI 绑定。
@@ -62,4 +71,6 @@ export const SETTING_UI_BINDINGS = {
   "editor.enabled": { kind: "menu", menu: "editor" },
   "editor.command": { kind: "menu", menu: "editor" },
   "editor.showHint": { kind: "menu", menu: "editor" },
+  "billingGuard.enabled": { kind: "menu", menu: "billingGuard" },
+  "billingGuard.placement": { kind: "menu", menu: "billingGuard" },
 } as const satisfies Record<SettingLeafPath, SettingUiBinding>

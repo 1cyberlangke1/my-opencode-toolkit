@@ -10,12 +10,14 @@ import { toolkitRpc } from "../shared/rpc.ts"
 import { configFileLayers } from "./config-layers.ts"
 import { createPanelReader, createTuiRuntime, panelRpcOptions as rpcOptions, type TuiRuntime } from "./panel-cache.ts"
 import type { UpdateCheckResult } from "../shared/update.ts"
+import { BillingFooter, BillingPanel } from "./billing.tsx"
 import { ContextStats } from "./context-stats.tsx"
 import { Sidebar, type SidebarSection } from "./sidebar.tsx"
 import { createSettingsMenu } from "./settings-menu.ts"
 
 export { createUpdateMenu } from "./update-menu.tsx"
 export type { UpdateDeps } from "./update-menu.tsx"
+export { BillingFooter, BillingPanel }
 export { ContextStats }
 export { Sidebar }
 export type { SidebarSection }
@@ -130,6 +132,19 @@ export default Plugin.define({
       ],
     }))
 
+    const disposeBillingPanel = context.ui.slot({
+      prepend: "sidebar.content",
+      render: (input) => (
+        <BillingPanel
+          context={context}
+          sessionID={input.sessionID}
+          settings={settings}
+          copy={copy}
+          runtime={getRuntime(input.sessionID)}
+        />
+      ),
+    })
+
     const sections: readonly SidebarSection[] = ["goal", "scheduling", "tools", "subagents"]
     const disposeSections = sections.map((section) =>
       context.ui.slot({
@@ -161,6 +176,20 @@ export default Plugin.define({
         ),
     })
 
+    const disposeBillingFooter = context.ui.slot({
+      append: "prompt.footer",
+      render: (input) =>
+        input.sessionID === undefined ? null : (
+          <BillingFooter
+            context={context}
+            sessionID={input.sessionID}
+            settings={settings}
+            copy={copy}
+            runtime={getRuntime(input.sessionID)}
+          />
+        ),
+    })
+
     const disposeHint = context.ui.slot({
       prepend: "prompt.footer",
       render: (input) => (
@@ -178,8 +207,10 @@ export default Plugin.define({
       runtimes.clear()
       offToast()
       offSettingsUpdated()
+      disposeBillingPanel()
       for (const dispose of disposeSections) dispose()
       disposeStats()
+      disposeBillingFooter()
       disposeHint()
     }
   },

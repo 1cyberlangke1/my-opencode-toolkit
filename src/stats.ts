@@ -33,6 +33,10 @@ export type SessionStats = {
   output: number
   /** 缓存命中 token：只算 `cache.read`。 */
   cached: number
+  /** 最近一步的提示词输入 token（单次请求上下文规模，用于计费悬崖判定）。 */
+  lastInput?: number
+  /** 最近一次缓存命中时刻（ms epoch，用于官方 5 分钟 TTL 倒计时）。 */
+  lastCachedAt?: number
   /** 最近一次被调用的工具名；没有记录时为 undefined。 */
   lastTool?: string
   tools: Record<string, number>
@@ -205,6 +209,7 @@ export async function buildStats(
   let input = 0
   let output = 0
   let cached = 0
+  let lastInput: number | undefined
   let lastTool: string | undefined
   const tools: Record<string, number> = {}
 
@@ -214,9 +219,11 @@ export async function buildStats(
     const tokens = message.tokens
     if (tokens !== undefined) {
       // 与 readStepTokens 保持同一口径：input 是完整提示词，cached 只算读命中。
-      input += tokens.input + tokens.cache.read + tokens.cache.write
+      const stepInput = tokens.input + tokens.cache.read + tokens.cache.write
+      input += stepInput
       output += tokens.output + tokens.reasoning
       cached += tokens.cache.read
+      if (stepInput > 0) lastInput = stepInput
     }
     for (const part of message.content) {
       if (part.type !== "tool") continue
@@ -230,6 +237,7 @@ export async function buildStats(
     input,
     output,
     cached,
+    ...(lastInput === undefined ? {} : { lastInput }),
     ...(lastTool === undefined ? {} : { lastTool }),
     tools,
   }

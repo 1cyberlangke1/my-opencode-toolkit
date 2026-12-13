@@ -64,6 +64,12 @@ export const zh: Messages = {
     timeInvalidIntervalSeconds: "间隔至少为 30 秒（例如 30s、5m 或纯秒数 300）",
     timeInvalidTimezone: "时区名无效",
     timeStepsSuffix: (steps) => `${steps.toString()} 步`,
+    billingGuard: "计费守护",
+    billingGuardPlacement: "显示位置",
+    billingGuardPlacementAuto: "自动（宽屏侧栏 / 窄屏底栏）",
+    billingGuardPlacementSidebar: "仅侧栏",
+    billingGuardPlacementFooter: "仅底栏",
+    billingGuardPlacementBoth: "侧栏 + 底栏",
   },
   update: {
     title: "插件更新",
@@ -175,5 +181,17 @@ export const zh: Messages = {
     saveSuccess: (name) => `提供商 "${name}" 已保存`,
     saveFailed: "保存提供商配置失败",
     deleteSuccess: "提供商已删除",
+  },
+  billing: {
+    icons: {
+      offPeak: "🌙",
+      peak: "☀️",
+      standard: "🕒",
+      cliff: "⛰️",
+      cache: "⏳",
+      cacheExpired: "⌛",
+      modelSwitched: "🔀❄️",
+      prefixChanged: "✂️❄️",
+    },
   },
 }

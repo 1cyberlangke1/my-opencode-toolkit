@@ -80,6 +80,15 @@ const SettingsFields = {
     required: ["enabled", "command", "showHint"],
     additionalProperties: false,
   },
+  billingGuard: {
+    type: "object",
+    properties: {
+      enabled: { type: "boolean" },
+      placement: { type: "string", enum: ["auto", "sidebar", "footer", "both"] },
+    },
+    required: ["enabled", "placement"],
+    additionalProperties: false,
+  },
 } as const
 
 const SettingsRequired = [
@@ -92,6 +101,7 @@ const SettingsRequired = [
   "contextStats",
   "time",
   "editor",
+  "billingGuard",
 ] as const
 
 /** 设置写入的输入：完整设置 + 层路径。 */

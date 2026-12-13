@@ -72,6 +72,8 @@ const PanelStatsJson = {
     input: { type: "number" },
     output: { type: "number" },
     cached: { type: "number" },
+    lastInput: { type: "number" },
+    lastCachedAt: { type: "number" },
     hitRate: { type: "number" },
     subagents: { type: "number" },
     /** 最近一次被调用的工具名；没有记录时为 null。 */

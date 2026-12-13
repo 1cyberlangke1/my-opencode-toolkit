@@ -64,6 +64,12 @@ export const en: Messages = {
     timeInvalidIntervalSeconds: "Interval must be at least 30 seconds (e.g. 30s, 5m, or 300)",
     timeInvalidTimezone: "Invalid timezone name",
     timeStepsSuffix: (steps) => (steps === 1 ? "1 step" : `${steps.toString()} steps`),
+    billingGuard: "Billing guard",
+    billingGuardPlacement: "Placement",
+    billingGuardPlacementAuto: "Auto (sidebar / footer)",
+    billingGuardPlacementSidebar: "Sidebar only",
+    billingGuardPlacementFooter: "Footer only",
+    billingGuardPlacementBoth: "Sidebar + footer",
   },
   update: {
     title: "Plugin update",
@@ -175,5 +181,17 @@ export const en: Messages = {
     saveSuccess: (name) => `Provider "${name}" saved`,
     saveFailed: "Failed to save provider",
     deleteSuccess: "Provider deleted",
+  },
+  billing: {
+    icons: {
+      offPeak: "🌙",
+      peak: "☀️",
+      standard: "🕒",
+      cliff: "⛰️",
+      cache: "⏳",
+      cacheExpired: "⌛",
+      modelSwitched: "🔀❄️",
+      prefixChanged: "✂️❄️",
+    },
   },
 }

@@ -278,6 +278,7 @@ describe("panelGet 统计首次重建", () => {
         input: 43,
         output: 5,
         cached: 10,
+        lastInput: 28,
         lastTool: "grep",
         tools: { read: 1, grep: 1 },
       })
@@ -439,6 +440,7 @@ describe("panelGet 统计首次重建", () => {
         input: 10,
         output: 1,
         cached: 0,
+        lastInput: 10,
         lastTool: "read",
         tools: { read: 1 },
       })

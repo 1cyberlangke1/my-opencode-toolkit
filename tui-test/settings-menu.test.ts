@@ -61,14 +61,15 @@ describe("buildAppearanceOptions + summarizeOptionFooters", () => {
     const text = resolveMessages("zh")
     const onOff = (value: boolean): string => (value ? text.menu.on : text.menu.off)
     const options = buildAppearanceOptions(DEFAULT_SETTINGS, text)
-    expect(options.map((option) => option.value)).toEqual(["language", "sidebar", "contextStats"])
+    expect(options.map((option) => option.value)).toEqual(["language", "sidebar", "contextStats", "billingGuard"])
     expect(options.map((option) => option.footer)).toEqual([
       DEFAULT_SETTINGS.lang,
       undefined,
       onOff(DEFAULT_SETTINGS.contextStats.enabled),
+      onOff(DEFAULT_SETTINGS.billingGuard.enabled),
     ])
     expect(summarizeOptionFooters(options)).toBe(
-      `${DEFAULT_SETTINGS.lang} · ${onOff(DEFAULT_SETTINGS.contextStats.enabled)}`,
+      `${DEFAULT_SETTINGS.lang} · ${onOff(DEFAULT_SETTINGS.contextStats.enabled)} · ${onOff(DEFAULT_SETTINGS.billingGuard.enabled)}`,
     )
   })
 
@@ -79,7 +80,9 @@ describe("buildAppearanceOptions + summarizeOptionFooters", () => {
       lang: "en" as const,
       contextStats: { ...DEFAULT_SETTINGS.contextStats, enabled: false },
     }
-    expect(summarizeOptionFooters(buildAppearanceOptions(modified, text))).toBe(`en · ${text.menu.off}`)
+    expect(summarizeOptionFooters(buildAppearanceOptions(modified, text))).toBe(
+      `en · ${text.menu.off} · ${text.menu.on}`,
+    )
   })
 })
 

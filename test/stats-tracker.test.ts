@@ -60,14 +60,17 @@ describe("createStatsTracker", () => {
 
     await tracker.flushAll()
     expect(f.setCalls()).toBe(1)
-    expect(await loadStats(f.store, "ses_coalesce")).toEqual({
+    const saved = await loadStats(f.store, "ses_coalesce")
+    expect(saved).toMatchObject({
       steps: 50,
       input: 500,
       output: 50,
       cached: 250,
+      lastInput: 10,
       lastTool: "read",
       tools: { read: 100 },
     })
+    expect(typeof saved?.lastCachedAt).toBe("number")
     await tracker.dispose()
   })
 
