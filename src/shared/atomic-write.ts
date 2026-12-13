@@ -86,6 +86,8 @@ async function renameWithRetry(from: string, to: string): Promise<void> {
  */
 export async function writeTextAtomic(path: string, text: string): Promise<AtomicWriteResult> {
   const temp = `${path}.${process.pid.toString()}.${randomUUID()}.tmp`
+  // 输入：目标路径 + 文本；输出：写入结果。预期：rename 成功后临时文件已被原子替换走，不再冗余 rm。
+  let renamed = false
   try {
     await mkdir(dirname(path), { recursive: true })
     let mode: number | undefined
@@ -96,6 +98,7 @@ export async function writeTextAtomic(path: string, text: string): Promise<Atomi
     }
     await writeSynced(temp, text, mode)
     await renameWithRetry(temp, path)
+    renamed = true
     await syncDirectory(path)
     if ((await readFile(path, "utf8")) !== text) {
       return { ok: false, error: `atomic write verification failed: ${path}` }
@@ -104,6 +107,7 @@ export async function writeTextAtomic(path: string, text: string): Promise<Atomi
   } catch (error) {
     return { ok: false, error: errorMessage(error) }
   } finally {
-    await rm(temp, { force: true }).catch(() => undefined)
+    // 输入：临时路径；输出：无。预期：rename 成功即跳过清理，失败路径仍删除残留临时文件。
+    if (!renamed) await rm(temp, { force: true }).catch(() => undefined)
   }
 }

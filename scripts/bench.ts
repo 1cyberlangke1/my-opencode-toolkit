@@ -2,9 +2,10 @@
 /**
  * my-opencode-toolkit 可复现性能、内存、磁盘、网络与结构基准脚本。
  *
- * 输入：可选 `--out <jsonPath>` 将指标落盘。
- * 输出：stdout JSON 指标。
- * 预期：零外部网络依赖，确定性输入，优化前后直接复跑可复现全部收益。
+ * 输入：可选 `--out <jsonPath>` 将指标落盘；可选 `--assert` 按预算门禁（cron 下一跳 / matcher 编辑距离）。
+ * 输出：stdout JSON 指标；`--assert` 超预算或自检失败时退出码 1。
+ * 预期：零外部网络依赖，确定性输入，优化前后直接复跑可复现全部收益；
+ *       预算取数量级宽松值，只拦截逐分钟步进/逐次分配二维数组这类回退，不因慢机器 flaky。
  */
 
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
@@ -17,8 +18,9 @@ import { createGoalContinuation } from "../src/goal/continuation.ts"
 import { clearGoalNegativeCache, createGoalController } from "../src/goal/controller.ts"
 import { createSessionRoles } from "../src/goal/session-role.ts"
 import { createNotifier } from "../src/notification/index.ts"
+import { similarityScore } from "../src/provider/matcher.ts"
 import { ProviderService } from "../src/provider/service.ts"
-import { computeNextCronRun, jitteredNextCronRunMs, parseCronExpression } from "../src/scheduling/cron.ts"
+import { computeNextCronRun, jitteredNextCronRunMs, nextCronRunMs, parseCronExpression } from "../src/scheduling/cron.ts"
 import { createSyntheticInjector } from "../src/scheduling/inject.ts"
 import { createSchedulingStore } from "../src/scheduling/store.ts"
 import { HANDLED_EVENT_TYPES, isHandledEventType } from "../src/shared/events.ts"
@@ -116,6 +118,27 @@ async function runBench() {
       jitteredNextCronRunMs("*/15 9-17 * * 1-5", baseMs + i * 60_000, `cafebabe${i}`)
     }
     const cronJitter600Ms = performance.now() - jitterStart
+
+    // 1b. 热路径微基准（Batch 2）：cron 下一跳走解析缓存 + 直接跳算；matcher 走复用缓冲的 Levenshtein。
+    // 输入：固定起点与固定字符串对；输出：平均 µs/op 与正确性自检。
+    // 预期：两串互不包含且去符号后不相等，必然落到编辑距离；自检不过时 --assert 直接失败。
+    const CRON_NEXT_BUDGET_US = 100
+    const MATCHER_BUDGET_US = 20
+    const hotFromMs = new Date(2026, 0, 5, 12, 0, 0).getTime()
+    const cronNextCorrect = nextCronRunMs("30 9 * * *", hotFromMs) === new Date(2026, 0, 6, 9, 30, 0).getTime()
+    const matcherScore = similarityScore("deepseek-chat-v3", "deepseek-chta-v3")
+    let hotSink = 0
+    for (let i = 0; i < 2_000; i += 1) {
+      hotSink += nextCronRunMs("*/15 9-17 * * 1-5", hotFromMs) ?? -1
+      hotSink += similarityScore("deepseek-chat-v3", "deepseek-chta-v3")
+    }
+    const cronNextStart = performance.now()
+    for (let i = 0; i < 20_000; i += 1) hotSink += nextCronRunMs("*/15 9-17 * * 1-5", hotFromMs) ?? -1
+    const cronNextAvgUs = ((performance.now() - cronNextStart) * 1000) / 20_000
+    const matcherStart = performance.now()
+    for (let i = 0; i < 50_000; i += 1) hotSink += similarityScore("deepseek-chat-v3", "deepseek-chta-v3")
+    const matcherAvgUs = ((performance.now() - matcherStart) * 1000) / 50_000
+    void hotSink
 
     // 2. 高频 loadSettings（100 次读取，模拟 context/prompt/tool/event 密集调用）
     const settingsCtx = { location: { directory: tempDir } }
@@ -694,6 +717,14 @@ async function runBench() {
         impossibleDate3CallsMs: round(cronImpossible3Ms),
         jittered600CallsMs: round(cronJitter600Ms),
       },
+      hotPaths: {
+        cronNextAvgUs: round(cronNextAvgUs),
+        cronNextBudgetUs: CRON_NEXT_BUDGET_US,
+        cronNextCorrect,
+        matcherAvgUs: round(matcherAvgUs),
+        matcherBudgetUs: MATCHER_BUDGET_US,
+        matcherScore: round(matcherScore, 4),
+      },
       settingsLoad100: {
         totalMs: round(settings100Ms),
         p95Ms: round(percentile(settingsTimes, 95)),
@@ -774,6 +805,25 @@ async function runBench() {
       writeFileSync(args[outIdx + 1]!, JSON.stringify(report, null, 2))
     }
     console.log(JSON.stringify(report, null, 2))
+
+    // `--assert` 门禁：自检失败或任一热路径超预算 → 退出码 1（用 exitCode 让 finally 仍完成清理）。
+    if (args.includes("--assert")) {
+      const failures: string[] = []
+      if (!cronNextCorrect) failures.push("cron next-tick self-check failed")
+      if (!(matcherScore > 0.5 && matcherScore < 1)) failures.push(`matcher self-check failed: score=${matcherScore.toFixed(4)}`)
+      if (cronNextAvgUs > CRON_NEXT_BUDGET_US) {
+        failures.push(`cron next-tick ${cronNextAvgUs.toFixed(2)} µs/op > budget ${CRON_NEXT_BUDGET_US} µs/op`)
+      }
+      if (matcherAvgUs > MATCHER_BUDGET_US) {
+        failures.push(`matcher levenshtein ${matcherAvgUs.toFixed(2)} µs/op > budget ${MATCHER_BUDGET_US} µs/op`)
+      }
+      if (failures.length > 0) {
+        console.error(`bench --assert FAILED: ${failures.join("; ")}`)
+        process.exitCode = 1
+      } else {
+        console.error("bench --assert ok")
+      }
+    }
   } finally {
     rmSync(tempDir, { recursive: true, force: true })
   }

@@ -675,15 +675,24 @@ describe("统计合并刷盘与面板刷新", () => {
         type: "session.moved",
         data: { sessionID, location: { directory: OWNER.directory, workspaceID: OWNER.workspaceID } },
       })
+      // 按会话串行队列是异步分发的：等 moved 处理完（失效归属缓存）再记账，
+      // 否则 toolAfter 可能抢在失效之前按旧归属被拒。
+      await tick()
       await harness.toolAfter({ tool: "read", sessionID })
       await harness.push({
         type: "session.execution.failed",
         data: { sessionID, error: { message: "boom" } },
       })
-      expect(await loadStats(harness.storage, sessionID)).toMatchObject({
-        steps: 0,
-        tools: { read: 1 },
-      })
+      // 同理等终态刷盘链追上再断言落盘结果。
+      await vi.waitFor(
+        async () => {
+          expect(await loadStats(harness.storage, sessionID)).toMatchObject({
+            steps: 0,
+            tools: { read: 1 },
+          })
+        },
+        { timeout: 2000, interval: 50 },
+      )
     } finally {
       await harness.close()
     }

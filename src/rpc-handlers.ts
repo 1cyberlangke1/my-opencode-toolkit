@@ -144,13 +144,16 @@ export async function registerToolkitRpc(args: ToolkitRpcArgs) {
       // RPC 可能被任意实例接收；不属于本实例的会话读不到数据，直接返回空面板。
       if (sessionID.length > 0 && !(await ownsSession(ctx, sessionID))) return emptyPanel()
 
-      // 面板是自然刷盘点；`statsForPanel` 会在返回快照前合并脏工作副本。
-      const currentStats = sessionID.length > 0 ? await stats.statsForPanel(sessionID) : undefined
+      // 面板是自然刷盘点；统计、目标、子代理三路互不依赖，并行取数不改变任一路的先后语义。
+      // 预期：`hasNoGoal` 否定缓存命中时连 `getGoal` 的存储读都省掉；子代理列表只翻一次页（另有 1.5s TTL）。
+      const [currentStats, current, subagents] = await Promise.all([
+        sessionID.length > 0 ? stats.statsForPanel(sessionID) : Promise.resolve(undefined),
+        sessionID.length > 0 && goalController.hasNoGoal?.(sessionID) === true
+          ? Promise.resolve(null)
+          : goalController.getGoal(sessionID),
+        subagentCache.list(sessionID),
+      ])
       const statsValue = currentStats ?? emptyStats()
-
-      const current = await goalController.getGoal(sessionID)
-      // 子代理列表只翻一次页：之前算数量与返回列表各查一遍；缓存另有 1.5s TTL。
-      const subagents = await subagentCache.list(sessionID)
 
       return {
         goal:

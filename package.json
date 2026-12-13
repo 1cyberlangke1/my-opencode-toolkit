@@ -74,7 +74,8 @@
     "test:e2e:tui": "bun scripts/e2e-tui.mjs",
     "test:e2e:tool-visibility": "bun scripts/e2e-tool-visibility.mjs",
     "test:e2e:update": "bun scripts/build-tui.mjs && bun scripts/e2e-update.mjs",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "bench": "bun scripts/bench.ts"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

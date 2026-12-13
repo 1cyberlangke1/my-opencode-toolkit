@@ -41,22 +41,22 @@ export async function fetchRemoteModels(
       controller.abort()
     }, 10000)
 
-    let response: Response
+    // 输入：目标 URL；输出：已解析的 JSON 体。预期：超时覆盖到响应头与 body 读取结束，
+    //       慢速滴灌 body 也会被同一个 AbortController 在 10 秒时掐断。
+    let data: unknown
     try {
-      response = await fetch(url, {
+      const response = await fetch(url, {
         method: "GET",
         headers,
         signal: controller.signal,
       })
+      if (!response.ok) {
+        return { ok: false, error: `HTTP ${response.status.toString()} ${response.statusText}` }
+      }
+      data = await response.json()
     } finally {
       clearTimeout(timer)
     }
-
-    if (!response.ok) {
-      return { ok: false, error: `HTTP ${response.status.toString()} ${response.statusText}` }
-    }
-
-    const data: unknown = await response.json()
     let rawList: unknown[] = []
 
     if (Array.isArray(data)) {

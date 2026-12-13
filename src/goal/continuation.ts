@@ -1,5 +1,6 @@
 import type { Plugin } from "@opencode/plugin"
 
+import { setBounded } from "../shared/bounded.ts"
 import { isIdleEvent, readEventData, readEventSessionID } from "../shared/events.ts"
 import type { PluginEvent } from "../shared/events.ts"
 import { lastMessageIsUserInput } from "../shared/messages.ts"
@@ -29,6 +30,12 @@ type UsageRegistry = {
 }
 
 const USAGE_REGISTRY_KEY = Symbol.for("my-opencode-toolkit.goal.usage")
+
+/** 进程级记账表上限：每会话两条（时间+消息），超出按最旧淘汰，防长跑无界增长。 */
+export const GOAL_USAGE_REGISTRY_MAX = 4_096
+
+/** 单实例运行状态上限；超出淘汰最旧会话（下次访问按默认值重建）。 */
+export const GOAL_RUN_STATES_MAX = 512
 
 /** 输入：无；输出：进程级共享的 goal 记账表。预期：同一个进程只创建一次。 */
 function usageRegistry(): UsageRegistry {
@@ -75,12 +82,15 @@ export function createGoalContinuation(args: {
   const lastAccountAt = usage.lastAt
   const lastAccountMessage = usage.lastMessage
 
-  /** 输入：会话 ID；输出：可变的运行状态。预期：不存在时创建默认值。 */
+  /** 输入：会话 ID；输出：可变的运行状态。预期：不存在时以有界 LRU 写入创建默认值，命中视为刷新。 */
   const stateOf = (sessionID: string): RunState => {
     const existing = runStates.get(sessionID)
-    if (existing !== undefined) return existing
+    if (existing !== undefined) {
+      setBounded(runStates, sessionID, existing, GOAL_RUN_STATES_MAX)
+      return existing
+    }
     const created: RunState = { wasCancelled: false, tokenLimitDetected: false, insufficientFundsDetected: false }
-    runStates.set(sessionID, created)
+    setBounded(runStates, sessionID, created, GOAL_RUN_STATES_MAX)
     return created
   }
 
@@ -103,7 +113,7 @@ export function createGoalContinuation(args: {
     const at = now()
     const last = lastAccountAt.get(sessionID)
     const elapsedSeconds = last === undefined ? 0 : Math.max(0, Math.floor((at - last) / 1000))
-    lastAccountAt.set(sessionID, at)
+    setBounded(lastAccountAt, sessionID, at, GOAL_USAGE_REGISTRY_MAX)
     if (usage.tokens === 0 && elapsedSeconds === 0) return { goal: null, budgetLimited: false }
     return controller.accountUsageWithTransition(sessionID, { ...usage, elapsedSeconds })
   }
@@ -226,7 +236,7 @@ export function createGoalContinuation(args: {
           // 同一个 assistant message 只记一次账。
           const messageID = data["assistantMessageID"]
           if (typeof messageID === "string" && lastAccountMessage.get(sessionID) === messageID) return
-          if (typeof messageID === "string") lastAccountMessage.set(sessionID, messageID)
+          if (typeof messageID === "string") setBounded(lastAccountMessage, sessionID, messageID, GOAL_USAGE_REGISTRY_MAX)
           const transition = await account(sessionID, readUsage(data["tokens"]))
           if (!transition.budgetLimited || transition.goal === null) return
           // 预算刚用尽：发一次收尾提示，让模型总结进度并给出下一步。

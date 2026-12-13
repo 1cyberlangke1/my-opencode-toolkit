@@ -113,11 +113,39 @@ function firstFieldError(expr: string): CronFieldError | undefined {
   return undefined
 }
 
+/** 解析缓存上限；表达式来自用户配置，数量有限，超出按最旧淘汰防无界增长。 */
+export const MAX_PARSED_CRON_CACHE = 256
+
+const parsedCronCache = new Map<string, CronFields | null>()
+
+/** 输入：表达式 + 解析结果；输出：无。预期：同 key 刷新顺序，超上限淘汰最旧一条。 */
+function cacheParsedCron(expr: string, fields: CronFields | null): void {
+  parsedCronCache.delete(expr)
+  parsedCronCache.set(expr, fields)
+  while (parsedCronCache.size > MAX_PARSED_CRON_CACHE) {
+    const oldest = parsedCronCache.keys().next().value
+    if (oldest === undefined) break
+    parsedCronCache.delete(oldest)
+  }
+}
+
 /**
  * 输入：5 字段 cron（本地时区，`minute hour dayOfMonth month dayOfWeek`）。
  * 输出：展开后的字段，非法返回 `null`。
+ * 预期：结果按表达式缓存（含 null），`nextCronRunMs` 的两次调用只解析一次；
+ *       返回的字段数组只读使用，调用方不得原地修改。
  */
 export function parseCronExpression(expr: string): CronFields | null {
+  const cached = parsedCronCache.get(expr)
+  if (cached !== undefined || parsedCronCache.has(expr)) return cached ?? null
+
+  const fields = parseCronExpressionUncached(expr)
+  cacheParsedCron(expr, fields)
+  return fields
+}
+
+/** 输入：5 字段 cron；输出：展开字段或 null。预期：无缓存的原始解析，供缓存层调用。 */
+function parseCronExpressionUncached(expr: string): CronFields | null {
   const parts = cronParts(expr)
   if (parts.length !== 5) return null
 
@@ -200,12 +228,25 @@ export function computeNextCronRun(fields: CronFields, from: Date): Date | null 
     }
 
     if (!hourSet.has(t.getHours())) {
-      t.setHours(t.getHours() + 1, 0, 0, 0)
+      // 输入：当前时刻；输出：跳到下一个允许小时（同日无则次日零点）。预期：稀疏小时表不逐小时空转。
+      const nextHour = fields.hour.find((value) => value > t.getHours())
+      if (nextHour !== undefined) {
+        t.setHours(nextHour, 0, 0, 0)
+      } else {
+        t.setDate(t.getDate() + 1)
+        t.setHours(0, 0, 0, 0)
+      }
       continue
     }
 
     if (!minuteSet.has(t.getMinutes())) {
-      t.setMinutes(t.getMinutes() + 1)
+      // 输入：当前时刻；输出：跳到下一个允许分钟（同小时无则下一小时整点）。预期：稀疏分钟表不逐分钟空转。
+      const nextMinute = fields.minute.find((value) => value > t.getMinutes())
+      if (nextMinute !== undefined) {
+        t.setMinutes(nextMinute, 0)
+      } else {
+        t.setHours(t.getHours() + 1, 0, 0, 0)
+      }
       continue
     }
 

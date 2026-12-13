@@ -106,7 +106,8 @@ function linuxSender(runner: CommandRunner): NotificationSender {
   return async (title, message) => {
     const path = await find()
     if (path === null) return
-    await runner(path, [truncate(title, TITLE_MAX), truncate(message, MESSAGE_MAX)], SEND_TIMEOUT_MS)
+    // 输入：标题/正文；输出：无。预期：先传 `--` 终止选项解析，防止以 `-` 开头的用户文本被当成标志注入。
+    await runner(path, ["--", truncate(title, TITLE_MAX), truncate(message, MESSAGE_MAX)], SEND_TIMEOUT_MS)
   }
 }
 
