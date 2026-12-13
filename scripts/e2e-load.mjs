@@ -288,7 +288,13 @@ const readValue = (suffix) => {
 const settings = readValue("settings")
 const goal = readValue(`goal:${sessionID}`)
 const schedule = readValue(`schedule:${sessionID}`)
-const status = readValue(`status:${sessionID}`)
+// session.idle 触发异步 stats.flush(sessionID)；/wait 返回后等短暂刷盘窗口再读最终状态，避免与落盘竞态。
+let status = readValue(`status:${sessionID}`)
+const statusDeadline = Date.now() + 2_000
+while (status?.lastTool !== "update_goal" && Date.now() < statusDeadline) {
+  await Bun.sleep(50)
+  status = readValue(`status:${sessionID}`)
+}
 db.close()
 
 if (!toolNames.includes("create_goal")) {
