@@ -153,7 +153,7 @@ export const DEFAULT_SETTINGS: Settings = {
   },
   billingGuard: {
     enabled: true,
-    placement: "auto",
+    placement: "both",
   },
 }
 

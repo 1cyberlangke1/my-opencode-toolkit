@@ -13,6 +13,7 @@ import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 
 import { globalConfigDirectory } from "./config-paths.ts"
+import { matchesAnyCanonicalModel } from "./model-fuzzy.ts"
 
 /** 用户计费规则文件名；与插件主配置同目录（全局配置目录或其镜像）。 */
 export const BILLING_RULES_FILE = "billing-rules.json"
@@ -32,19 +33,25 @@ export type BillingWindowLabel = "off-peak" | "peak"
 export type BillingTimeWindow = {
   readonly startMinuteUtc: number
   readonly endMinuteUtc: number
+  /** 可选 UTC 星期几列表（0=周日 .. 6=周六）；缺省表示每天生效。 */
+  readonly daysOfWeek?: readonly number[]
   readonly label: BillingWindowLabel
 }
 
-/** 时间窗规则：某提供商/模型在一天中的低谷/高峰时段。 */
+/** 时间窗规则：某提供商/模型在一天/一周中的低谷/高峰时段。 */
 export type BillingTimeWindowRule = {
   readonly id: string
   readonly kind: "time-window"
   readonly label: string
   readonly provider?: string
   readonly modelPattern?: string
-  /** 模糊子串关键字表：命中 model.id 或 providerID 任意子串即匹配，方便跨渠道同模型复用。 */
+  /** 标准模型名列表：经结构化模糊匹配器对齐跨渠道模型 ID 与展示名（含版本护栏）。 */
+  readonly fuzzyModels?: readonly string[]
+  /** 兼容用户自定义规则的简单子串关键字表。 */
   readonly modelKeywords?: readonly string[]
   readonly enabled?: boolean
+  /** 窗口之外的默认费率标签（例如仅列工作日高峰窗时，其余时段与周末自动为 off-peak）。 */
+  readonly outsideLabel?: BillingWindowLabel
   readonly windows: readonly BillingTimeWindow[]
 }
 
@@ -55,6 +62,7 @@ export type BillingContextCliffRule = {
   readonly label: string
   readonly provider?: string
   readonly modelPattern?: string
+  readonly fuzzyModels?: readonly string[]
   readonly modelKeywords?: readonly string[]
   readonly enabled?: boolean
   readonly thresholdTokens: number
@@ -69,6 +77,7 @@ export type BillingCacheTtlRule = {
   readonly label: string
   readonly provider?: string
   readonly modelPattern?: string
+  readonly fuzzyModels?: readonly string[]
   readonly modelKeywords?: readonly string[]
   readonly enabled?: boolean
   readonly ttlSeconds: number
@@ -125,6 +134,21 @@ function readNumberInRange(value: unknown, min: number, max: number): number | u
   return typeof value === "number" && Number.isFinite(value) && value >= min && value <= max ? value : undefined
 }
 
+/** 输入：任意值；输出：去重并冻结的 UTC 星期几数组（0..6），非法或空数组返回 undefined。 */
+function readDaysOfWeek(value: unknown): readonly number[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  const seen = new Set<number>()
+  const out: number[] = []
+  for (const item of value) {
+    const day = readIntInRange(item, 0, 6)
+    if (day !== undefined && !seen.has(day)) {
+      seen.add(day)
+      out.push(day)
+    }
+  }
+  return out.length > 0 ? Object.freeze(out) : undefined
+}
+
 /**
  * 输入：单个时间窗的任意 JSON 值。
  * 输出：合法的 `BillingTimeWindow`，字段不合法时 undefined。
@@ -137,7 +161,13 @@ function parseTimeWindow(value: unknown): BillingTimeWindow | undefined {
   const label = value["label"]
   if (start === undefined || end === undefined || start === end) return undefined
   if (label !== "off-peak" && label !== "peak") return undefined
-  return { startMinuteUtc: start, endMinuteUtc: end, label }
+  const daysOfWeek = readDaysOfWeek(value["daysOfWeek"])
+  return {
+    startMinuteUtc: start,
+    endMinuteUtc: end,
+    ...(daysOfWeek === undefined ? {} : { daysOfWeek }),
+    label,
+  }
 }
 
 /**
@@ -155,6 +185,7 @@ export function parseBillingRule(value: unknown): BillingRule | undefined {
   if (kind !== "time-window" && kind !== "context-cliff" && kind !== "cache-ttl") return undefined
   const provider = readShortString(value["provider"], 128)
   const modelPattern = readShortString(value["modelPattern"], 256)
+  const fuzzyModels = readKeywordList(value["fuzzyModels"])
   const modelKeywords = readKeywordList(value["modelKeywords"])
   const enabled = typeof value["enabled"] === "boolean" ? value["enabled"] : undefined
   const base: {
@@ -162,6 +193,7 @@ export function parseBillingRule(value: unknown): BillingRule | undefined {
     readonly label: string
     readonly provider?: string
     readonly modelPattern?: string
+    readonly fuzzyModels?: readonly string[]
     readonly modelKeywords?: readonly string[]
     readonly enabled?: boolean
   } = {
@@ -169,6 +201,7 @@ export function parseBillingRule(value: unknown): BillingRule | undefined {
     label,
     ...(provider === undefined ? {} : { provider }),
     ...(modelPattern === undefined ? {} : { modelPattern }),
+    ...(fuzzyModels === undefined ? {} : { fuzzyModels }),
     ...(modelKeywords === undefined ? {} : { modelKeywords }),
     ...(enabled === undefined ? {} : { enabled }),
   }
@@ -180,7 +213,9 @@ export function parseBillingRule(value: unknown): BillingRule | undefined {
       return parsed === undefined ? [] : [parsed]
     })
     if (windows.length === 0) return undefined
-    return { ...base, kind, windows }
+    const rawOutside = value["outsideLabel"]
+    const outsideLabel = rawOutside === "off-peak" || rawOutside === "peak" ? rawOutside : undefined
+    return { ...base, kind, ...(outsideLabel === undefined ? {} : { outsideLabel }), windows }
   }
   if (kind === "context-cliff") {
     const threshold = readIntInRange(value["thresholdTokens"], 1_000, 100_000_000)
@@ -202,13 +237,25 @@ export function parseBillingRule(value: unknown): BillingRule | undefined {
 export function defineBillingRule(definition: BillingRule): BillingRule {
   const parsed = parseBillingRule(definition)
   if (parsed === undefined) throw new Error(`invalid billing rule: ${definition.id}`)
+  const frozenFuzzy = parsed.fuzzyModels === undefined ? undefined : Object.freeze([...parsed.fuzzyModels])
   const frozenKeywords =
     parsed.modelKeywords === undefined ? undefined : Object.freeze([...parsed.modelKeywords])
-  const base = frozenKeywords === undefined ? parsed : { ...parsed, modelKeywords: frozenKeywords }
+  const base = {
+    ...parsed,
+    ...(frozenFuzzy === undefined ? {} : { fuzzyModels: frozenFuzzy }),
+    ...(frozenKeywords === undefined ? {} : { modelKeywords: frozenKeywords }),
+  }
   if (base.kind === "time-window") {
     return Object.freeze({
       ...base,
-      windows: Object.freeze(base.windows.map((window) => Object.freeze({ ...window }))),
+      windows: Object.freeze(
+        base.windows.map((window) =>
+          Object.freeze({
+            ...window,
+            ...(window.daysOfWeek === undefined ? {} : { daysOfWeek: Object.freeze([...window.daysOfWeek]) }),
+          }),
+        ),
+      ),
     })
   }
   return Object.freeze({ ...base })
@@ -285,6 +332,10 @@ export function billingRuleMatches(rule: BillingRule, model: BillingModelIdentit
     const fullName = model.providerID === undefined ? model.id : `${model.providerID}/${model.id}`
     if (!pattern.test(model.id) && !pattern.test(fullName)) return false
   }
+  const fuzzyModels = rule.fuzzyModels
+  if (fuzzyModels !== undefined && fuzzyModels.length > 0) {
+    if (!matchesAnyCanonicalModel([model?.id, model?.name], fuzzyModels)) return false
+  }
   const keywords = rule.modelKeywords
   if (keywords !== undefined && keywords.length > 0) {
     const haystacks = [
@@ -302,7 +353,7 @@ export function billingRuleMatches(rule: BillingRule, model: BillingModelIdentit
 
 /**
  * 官方明确声明默认 5 分钟（300s）提示缓存 TTL 的模型表。
- * 预期：只收录官方文档明确固定 5 分钟默认 TTL 的模型系列，通过 `modelKeywords` 模糊匹配跨渠道同模型
+ * 预期：只收录官方文档明确固定 5 分钟默认 TTL 的模型系列，通过 `fuzzyModels` 模糊匹配跨渠道同模型
  *       （如 Anthropic 直连、OpenRouter、Bedrock、Vertex、自建中转里的 claude-*）；
  *       OpenAI（5–10 分钟动态、最长 1 小时）、DeepSeek（硬盘缓存数小时至数天）、Gemini 隐式缓存均不在此表，
  *       未命中的模型不会伪造 5 分钟倒计时；用户可通过 `billing-rules.json` 自行补充或覆盖。
@@ -312,42 +363,47 @@ export const OFFICIAL_5M_CACHE_TTL_RULES: readonly BillingRule[] = [
     id: "claude-cache-ttl",
     kind: "cache-ttl",
     label: "Claude",
-    modelKeywords: ["claude"],
+    fuzzyModels: ["claude"],
     ttlSeconds: 300,
     expiringSoonSeconds: 60,
   }),
 ]
 
-/** 内置计费守卫规则：DeepSeek 低谷时段、主流模型长上下文悬崖、官方确认 5 分钟缓存 TTL 表。 */
+/** 内置计费守卫规则：DeepSeek V4 官方峰谷时段、主流模型长上下文悬崖、官方确认 5 分钟缓存 TTL 表。 */
 export const BUILTIN_BILLING_RULES: readonly BillingRule[] = [
-  // DeepSeek 低谷时段 00:30–08:30（北京时间，UTC+8）= 16:30–00:30 UTC，跨午夜窗口；
-  // 用 modelKeywords 模糊匹配，兼容 DeepSeek 直连与 workbuddy2api / OpenRouter 等跨渠道中转。
+  // DeepSeek 官方 2026 峰谷定价（仅 DeepSeek V4 系列，不含 V3 / R1 / Coder 等旧系列）：
+  // 工作日（周一至周五）01:00–04:00 UTC（北京时间 09:00–12:00）与 06:00–10:00 UTC（北京时间 14:00–18:00）为高峰，
+  // 其余时段及周六/周日全天为低谷（半价）；用结构化 fuzzyModels 精确匹配 V4.1 Flash / V4 Flash / V4 Pro 跨渠道变体。
   defineBillingRule({
-    id: "deepseek-off-peak",
+    id: "deepseek-v4-peak-off-peak",
     kind: "time-window",
-    label: "DeepSeek",
-    modelKeywords: ["deepseek"],
-    windows: [{ startMinuteUtc: 16 * 60 + 30, endMinuteUtc: 30, label: "off-peak" }],
+    label: "DeepSeek V4",
+    fuzzyModels: ["deepseek-v4.1-flash", "deepseek-v4-flash", "deepseek-flash", "deepseek-v4-pro"],
+    outsideLabel: "off-peak",
+    windows: [
+      { startMinuteUtc: 1 * 60, endMinuteUtc: 4 * 60, daysOfWeek: [1, 2, 3, 4, 5], label: "peak" },
+      { startMinuteUtc: 6 * 60, endMinuteUtc: 10 * 60, daysOfWeek: [1, 2, 3, 4, 5], label: "peak" },
+    ],
   }),
   defineBillingRule({
     id: "claude-long-context",
     kind: "context-cliff",
     label: "Claude",
-    modelKeywords: ["claude"],
+    fuzzyModels: ["claude"],
     thresholdTokens: 200_000,
   }),
   defineBillingRule({
     id: "gemini-long-context",
     kind: "context-cliff",
     label: "Gemini",
-    modelKeywords: ["gemini"],
+    fuzzyModels: ["gemini"],
     thresholdTokens: 200_000,
   }),
   defineBillingRule({
     id: "gpt-long-context",
     kind: "context-cliff",
     label: "GPT",
-    modelKeywords: ["gpt-"],
+    fuzzyModels: ["gpt"],
     thresholdTokens: 128_000,
   }),
   ...OFFICIAL_5M_CACHE_TTL_RULES,
