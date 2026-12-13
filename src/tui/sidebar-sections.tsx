@@ -16,7 +16,6 @@ export type SidebarSection = "goal" | "scheduling" | "tools" | "subagents"
  * 预期：分区组件只负责渲染，不持有状态；所有信号仍由 Sidebar 持有。
  */
 export type SidebarSectionView = {
-  readonly section: SidebarSection
   readonly settings: () => Settings
   readonly copy: () => Messages
   readonly now: () => number
@@ -54,11 +53,10 @@ export type SidebarSectionView = {
 
 /** 输入：侧栏视图；输出：目标分区。预期：仅 section 为 goal 且开关开启且有目标时渲染。 */
 export function GoalSection(props: { readonly view: SidebarSectionView }) {
-  const { section, settings, copy, goal, goalOpen, toggleGoal, lampColor, goalStatusColor, statusLabel, labelRow, sectionHeader, goalUsageText, goalTimeMs } = props.view
+  const { settings, copy, goal, goalOpen, toggleGoal, lampColor, goalStatusColor, statusLabel, labelRow, sectionHeader, goalUsageText, goalTimeMs } = props.view
   return (
           <Show
             when={
-              section === "goal" &&
               settings().goal.enabled &&
               settings().goal.showInSidebar &&
               goal() !== null
@@ -95,11 +93,10 @@ export function GoalSection(props: { readonly view: SidebarSectionView }) {
 
 /** 输入：侧栏视图；输出：定时任务分区。预期：仅 section 为 scheduling 且开关开启且有任务时渲染。 */
 export function SchedulingSection(props: { readonly view: SidebarSectionView }) {
-  const { section, settings, copy, panel, schedulingOpen, toggleScheduling, sectionHeader, jobSchedule, muted, base, now } = props.view
+  const { settings, copy, panel, schedulingOpen, toggleScheduling, sectionHeader, jobSchedule, muted, base, now } = props.view
   return (
           <Show
             when={
-              section === "scheduling" &&
               settings().scheduling.enabled &&
               settings().scheduling.showInSidebar &&
               ((panel()?.jobs.length ?? 0) > 0 || (panel()?.loops.length ?? 0) > 0)
@@ -149,11 +146,10 @@ export function SchedulingSection(props: { readonly view: SidebarSectionView }) 
 
 /** 输入：侧栏视图；输出：工具分区。预期：仅 section 为 tools 且开关开启且有调用记录时渲染。 */
 export function ToolsSection(props: { readonly view: SidebarSectionView }) {
-  const { section, settings, copy, toolsOpen, toggleTools, sectionHeader, visibleTools, lastTool, muted, base, success } = props.view
+  const { settings, copy, toolsOpen, toggleTools, sectionHeader, visibleTools, lastTool, muted, base, success } = props.view
   return (
           <Show
             when={
-              section === "tools" &&
               settings().sidebar.showTools &&
               visibleTools().length > 0
             }
@@ -189,11 +185,10 @@ export function ToolsSection(props: { readonly view: SidebarSectionView }) {
 
 /** 输入：侧栏视图；输出：子代理分区。预期：仅 section 为 subagents 且开关开启且有子代理时渲染。 */
 export function SubagentsSection(props: { readonly view: SidebarSectionView }) {
-  const { section, settings, copy, subagentsOpen, toggleSubagents, sectionHeader, subagents, subagentLamps, lampColor, subagentStatusColor, expanded, details, toggleSubagent, labelRow, base, muted, error, now } = props.view
+  const { settings, copy, subagentsOpen, toggleSubagents, sectionHeader, subagents, subagentLamps, lampColor, subagentStatusColor, expanded, details, toggleSubagent, labelRow, base, muted, error, now } = props.view
   return (
           <Show
             when={
-              section === "subagents" &&
               settings().sidebar.showSubagents &&
               subagents().length > 0
             }
@@ -268,7 +263,7 @@ export function SubagentsSection(props: { readonly view: SidebarSectionView }) {
                                     {labelRow(copy().panel.hitRate, `${detail.hitRate.toFixed(2)}%`, hitRateColor(detail.hitRate))}
                                     <Show
                                       when={detail.tools.length > 0}
-                                      fallback={<text fg={muted()}>{copy().panel.noGoal}</text>}
+                                      fallback={<text fg={muted()}>{copy().panel.noTools}</text>}
                                     >
                                       <For each={detail.tools.filter((tool) => tool.count > 0)}>
                                         {(tool) => labelRow(tool.name, String(tool.count))}

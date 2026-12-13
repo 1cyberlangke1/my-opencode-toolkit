@@ -1,5 +1,5 @@
 import type { Context } from "@opencode/plugin/tui/context"
-import { createSignal, onCleanup, onMount, type Accessor } from "solid-js"
+import { createSignal, onCleanup, type Accessor } from "solid-js"
 
 import { readEventSessionID } from "../shared/events.ts"
 import { toolkitRpc, type PanelData, type ToolkitRpcClient } from "../shared/rpc.ts"
@@ -69,12 +69,168 @@ export function isOwnSessionEvent(
   return readEventSessionID(event) === sessionID
 }
 
+/** 呼吸灯帧间隔（毫秒）。 */
+export const PULSE_MS = 80
+
+/** 呼吸灯周期（毫秒）：一个周期完成一次亮暗来回。 */
+export const PULSE_PERIOD_MS = 1_600
+
+/**
+ * 输入：定时器；输出：无。
+ * 预期：定时器不阻止进程退出；运行环境不支持 unref 时静默跳过喵。
+ */
+function unrefTimer(timer: ReturnType<typeof setTimeout>): void {
+  const maybe: { readonly unref?: () => void } = timer
+  maybe.unref?.()
+}
+
+/** 单会话共享运行时：一个面板馈源、一个秒钟钟、一个呼吸灯相位喵。 */
+export type TuiRuntime = {
+  readonly panel: Accessor<PanelData | null>
+  readonly now: Accessor<number>
+  readonly pulse: Accessor<number>
+  readonly dispose: () => void
+}
+
+/**
+ * 输入：TUI 上下文 + 会话 + 可选共享读取器 + 可选刷新回调。
+ * 输出：共享运行时句柄。
+ * 预期：创建即拉一次数据并订阅事件；面板刷新、秒钟走字、呼吸灯帧都只起一份定时器喵。
+ *       `data.listen` 与 `panelUpdated` 都按 50ms 合并刷新；dispose 后一切停摆，重复调用安全喵。
+ */
+export function createTuiRuntime(input: {
+  readonly context: Context
+  readonly sessionID: string
+  readonly readPanel?: (context: Context, sessionID: string) => Promise<PanelData>
+  readonly onRefresh?: () => void
+}): TuiRuntime {
+  let rpc: ReturnType<typeof toolkitRpc> | undefined
+  try {
+    rpc = toolkitRpc(input.context.client)
+  } catch {
+    rpc = undefined
+  }
+  const readPanel =
+    input.readPanel ??
+    ((context: Context, sessionID: string) => {
+      if (rpc === undefined) return Promise.reject(new Error("rpc unavailable"))
+      return rpc.panelGet({ sessionID }, panelRpcOptions(context))
+    })
+  const [panel, setPanel] = createSignal<PanelData | null>(null)
+  const [now, setNow] = createSignal(Date.now())
+  const [pulse, setPulse] = createSignal(0)
+  let disposed = false
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let pulseTimer: ReturnType<typeof setInterval> | undefined
+
+  const syncPulseTimer = (): void => {
+    if (disposed) return
+    const data = panel()
+    const active =
+      data !== null &&
+      (data.goal?.status === "active" || data.subagents.some((item) => item.outcome === undefined))
+    if (active) {
+      if (pulseTimer === undefined) {
+        pulseTimer = setInterval(() => setPulse(Date.now() % PULSE_PERIOD_MS), PULSE_MS)
+        unrefTimer(pulseTimer)
+      }
+      return
+    }
+    if (pulseTimer !== undefined) {
+      clearInterval(pulseTimer)
+      pulseTimer = undefined
+      setPulse(0)
+    }
+  }
+
+  const refresh = (): void => {
+    if (disposed) return
+    void readPanel(input.context, input.sessionID)
+      .then((data) => {
+        if (disposed) return
+        setPanel(data)
+        setNow(Date.now())
+        input.onRefresh?.()
+        syncPulseTimer()
+      })
+      .catch(() => undefined)
+  }
+
+  const schedule = (): void => {
+    if (disposed) return
+    if (timer !== undefined) clearTimeout(timer)
+    timer = setTimeout(refresh, REFRESH_DEBOUNCE_MS)
+    unrefTimer(timer)
+  }
+
+  const clockTimer = setInterval(() => {
+    if (disposed) return
+    setNow(Date.now())
+    syncPulseTimer()
+  }, 1_000)
+  unrefTimer(clockTimer)
+
+  let offListen: () => void = () => undefined
+  try {
+    const off = input.context.data.listen(({ details }) => {
+      if (!isOwnSessionEvent(details, input.sessionID)) return
+      schedule()
+    })
+    if (typeof off === "function") offListen = off
+  } catch {
+    // 订阅失败时保持静默，手动刷新仍可拉到首帧喵。
+  }
+
+  let offPanel: () => void = () => undefined
+  try {
+    if (rpc !== undefined) {
+      const off = rpc.events.on("panelUpdated", (event) => {
+        if (event.data.sessionID !== input.sessionID) return
+        schedule()
+      })
+      if (typeof off === "function") offPanel = off
+    }
+  } catch {
+    // 与 data.listen 同理：订阅失败不影响首帧与手动路径喵。
+  }
+
+  refresh()
+
+  return {
+    panel,
+    now,
+    pulse,
+    dispose: () => {
+      if (disposed) return
+      disposed = true
+      clearInterval(clockTimer)
+      if (pulseTimer !== undefined) {
+        clearInterval(pulseTimer)
+        pulseTimer = undefined
+      }
+      if (timer !== undefined) {
+        clearTimeout(timer)
+        timer = undefined
+      }
+      try {
+        offListen()
+      } catch {
+        // 注销失败忽略喵。
+      }
+      try {
+        offPanel()
+      } catch {
+        // 注销失败忽略喵。
+      }
+    },
+  }
+}
+
 /**
  * 输入：TUI 上下文 + 会话 + 可选共享读取器 + 可选刷新回调。
  * 输出：panel 信号。
- * 预期：挂载时拉一次；`data.listen` 与 `panelUpdated` 都按 50ms 合并刷新；
- *       卸载时统一清定时器与订阅。必须在组件 setup 内调用（依赖 Solid owner）。
- *       刷新只由事件驱动，不对外暴露手动入口——外部拿到的旧值无法与定时器对齐。
+ * 预期：挂载时拉一次；事件按 50ms 合并刷新；卸载时随组件清理运行时。
+ *       必须在组件 setup 内调用（依赖 Solid owner 注册清理）。
  */
 export function createPanelFeed(input: {
   readonly context: Context
@@ -82,43 +238,9 @@ export function createPanelFeed(input: {
   readonly readPanel?: (context: Context, sessionID: string) => Promise<PanelData>
   readonly onRefresh?: () => void
 }): { readonly panel: Accessor<PanelData | null> } {
-  const rpc = toolkitRpc(input.context.client)
-  const readPanel =
-    input.readPanel ??
-    ((context: Context, sessionID: string) => rpc.panelGet({ sessionID }, panelRpcOptions(context)))
-  const [panel, setPanel] = createSignal<PanelData | null>(null)
-  let timer: ReturnType<typeof setTimeout> | undefined
-
-  const refresh = (): void => {
-    void readPanel(input.context, input.sessionID)
-      .then((data) => {
-        setPanel(data)
-        input.onRefresh?.()
-      })
-      .catch(() => undefined)
-  }
-
-  const schedule = (): void => {
-    if (timer !== undefined) clearTimeout(timer)
-    timer = setTimeout(refresh, REFRESH_DEBOUNCE_MS)
-  }
-
-  onMount(() => {
-    refresh()
-    const off = input.context.data.listen(({ details }) => {
-      if (!isOwnSessionEvent(details, input.sessionID)) return
-      schedule()
-    })
-    const offPanel = rpc.events.on("panelUpdated", (event) => {
-      if (event.data.sessionID !== input.sessionID) return
-      schedule()
-    })
-    onCleanup(() => {
-      off()
-      offPanel()
-      if (timer !== undefined) clearTimeout(timer)
-    })
+  const runtime = createTuiRuntime(input)
+  onCleanup(() => {
+    runtime.dispose()
   })
-
-  return { panel }
+  return { panel: runtime.panel }
 }

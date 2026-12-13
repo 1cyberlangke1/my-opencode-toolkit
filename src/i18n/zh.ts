@@ -80,7 +80,7 @@ export const zh: Messages = {
   },
   panel: {
     goal: "目标",
-    noGoal: "无",
+    noTools: "无工具调用",
     scheduling: "定时",
     next: "下次",
     hitRate: "命中",

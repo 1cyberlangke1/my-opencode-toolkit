@@ -23,9 +23,8 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # 复用 ci.yml：检查不过就不发布。
+  # 复用 ci.yml：两种触发路径发布前都先跑完整检查（check + plugin-load + e2e）。
   ci:
-    if: github.event_name == 'push'
     uses: ./.github/workflows/ci.yml
 
   publish:
@@ -33,7 +32,8 @@ jobs:
     needs: ci
     runs-on: ubuntu-latest
     permissions:
-      contents: read
+      # contents: write 供发布后用 gh 创建 GitHub Release。
+      contents: write
       # Trusted Publishing 用 OIDC 换取短期 token，不需要 NPM_TOKEN。
       id-token: write
     steps:
@@ -60,9 +60,20 @@ jobs:
       # Trusted Publishing 需要 npm >= 11.5.1，Node 22 自带的是 10.x
       - run: npm install -g npm@latest
       - run: npm publish --provenance --access public
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists, skipping create"
+          else
+            gh release create "$TAG" --generate-notes
+          fi
 
   release:
     if: github.event_name == 'workflow_dispatch'
+    needs: ci
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -117,3 +128,12 @@ jobs:
         run: git push --atomic origin "HEAD:${DEFAULT_BRANCH}" "$TAG"
       - run: npm install -g npm@latest
       - run: npm publish --provenance --access public
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists, skipping create"
+          else
+            gh release create "$TAG" --generate-notes
+          fi

@@ -1,5 +1,5 @@
 import type { Context } from "@opencode/plugin/tui/context"
-import { createEffect, createSignal, onCleanup, onMount, type JSX } from "solid-js"
+import { Match, Switch, createMemo, createSignal, onCleanup, type JSX } from "solid-js"
 
 import type { Messages } from "../i18n/index.ts"
 import { formatTokens } from "./format.ts"
@@ -7,15 +7,27 @@ import type { Settings } from "../shared/settings.ts"
 import { toolkitRpc, type PanelData, type PanelJob, type PanelSubagent, type PanelSubagentDetail } from "../shared/rpc.ts"
 import { dim } from "./color.ts"
 import { formatDateTime, padRight } from "./format.ts"
-import { createPanelFeed, panelRpcOptions as rpcOptions } from "./panel-cache.ts"
+import { PULSE_PERIOD_MS, createTuiRuntime, panelRpcOptions as rpcOptions, type TuiRuntime } from "./panel-cache.ts"
 import { formatCronHuman } from "../scheduling/cron.ts"
 import { GoalSection, SchedulingSection, SubagentsSection, ToolsSection, type SidebarSection, type SidebarSectionView } from "./sidebar-sections.tsx"
 
 export type { SidebarSection } from "./sidebar-sections.tsx"
 
+/**
+ * 输入：子代理详情的当前状态。
+ * 输出：是否需要（重新）拉取详情。
+ * 预期：从未拉取过或上次拉取失败时需要拉取；加载中或已有详情时不重复拉取喵。
+ */
+export function shouldFetchSubagentDetail(
+  state: PanelSubagentDetail | "loading" | "error" | undefined,
+): boolean {
+  return state === undefined || state === "error"
+}
+
 /** 输入：TUI 上下文、会话 ID、设置访问器、文案访问器、要渲染的分区。
  * 输出：侧栏分区。
  * 预期：挂载时拉一次数据，之后按会话事件节流刷新；子代理详情只在展开时请求。
+ *       多个分区共用同一份 TuiRuntime 时只订阅一次、只走一份秒钟与呼吸灯喵。
  */
 export function Sidebar(props: {
   readonly context: Context
@@ -25,18 +37,25 @@ export function Sidebar(props: {
   readonly section: SidebarSection
   /** 可选的共享面板读取器；不传时自己发 RPC（测试与单独渲染用）。 */
   readonly readPanel?: (context: Context, sessionID: string) => Promise<PanelData>
+  /** 可选的共享运行时；不传时本地新建并随组件卸载清理（测试与单独渲染用）。 */
+  readonly runtime?: TuiRuntime
 }) {
   const rpc = toolkitRpc(props.context.client)
-  const [now, setNow] = createSignal(Date.now())
-  /** 呼吸灯相位：0..PULSE_PERIOD_MS，只在有运行中项时才走。 */
-  const [pulse, setPulse] = createSignal(0)
-  const feed = createPanelFeed({
-    context: props.context,
-    sessionID: props.sessionID,
-    ...(props.readPanel === undefined ? {} : { readPanel: props.readPanel }),
-    onRefresh: () => setNow(Date.now()),
-  })
-  const panel = feed.panel
+  const runtime =
+    props.runtime ??
+    createTuiRuntime({
+      context: props.context,
+      sessionID: props.sessionID,
+      ...(props.readPanel === undefined ? {} : { readPanel: props.readPanel }),
+    })
+  if (props.runtime === undefined) {
+    onCleanup(() => {
+      runtime.dispose()
+    })
+  }
+  const panel = runtime.panel
+  const now = runtime.now
+  const pulse = runtime.pulse
   const [goalOpen, setGoalOpen] = createSignal(true)
   const [schedulingOpen, setSchedulingOpen] = createSignal(true)
   const [toolsOpen, setToolsOpen] = createSignal(true)
@@ -46,14 +65,6 @@ export function Sidebar(props: {
     Readonly<Record<string, PanelSubagentDetail | "loading" | "error">>
   >({})
 
-  // 目标用时每秒递增；面板刷新时也会重置基准，这里只负责走秒。
-  onMount(() => {
-    const clock = setInterval(() => setNow(Date.now()), 1_000)
-    onCleanup(() => {
-      clearInterval(clock)
-    })
-  })
-
   const theme = props.context.theme
   const base = () => theme.text.base
   const muted = () => theme.text.muted
@@ -61,10 +72,6 @@ export function Sidebar(props: {
   const warning = () => theme.text.feedback.warning.base
   const error = () => theme.text.feedback.error.base
   const info = () => theme.text.feedback.info.base
-
-  /** 呼吸灯节奏：80ms 一帧，1.6s 一个来回。 */
-  const PULSE_MS = 80
-  const PULSE_PERIOD_MS = 1_600
 
   /**
    * 输入：主题色 + 是否呼吸。
@@ -128,7 +135,7 @@ export function Sidebar(props: {
     </box>
   )
 
-  /** 输入：子代理；输出：无；预期：切换折叠，首次展开时拉详情。 */
+  /** 输入：子代理；输出：无；预期：切换折叠，首次展开或上次失败时拉详情（失败态允许重试）。 */
   const toggleSubagent = (subagent: PanelSubagent): void => {
     const wasOpen = expanded().has(subagent.id)
     const next = new Set(expanded())
@@ -136,7 +143,7 @@ export function Sidebar(props: {
     else next.add(subagent.id)
     setExpanded(next)
 
-    if (!wasOpen && details()[subagent.id] === undefined) {
+    if (!wasOpen && shouldFetchSubagentDetail(details()[subagent.id])) {
       setDetails((current) => ({ ...current, [subagent.id]: "loading" }))
       void rpc
         .subagentGet({ sessionID: subagent.id }, rpcOptions(props.context))
@@ -154,9 +161,9 @@ export function Sidebar(props: {
   const goalTimeMs = (): number => {
     const current = goal()
     if (current === null) return 0
-    const base = current.timeUsedSeconds * 1000
+    const baseMs = current.timeUsedSeconds * 1000
     const extra = current.status === "active" ? Math.max(0, now() - current.updatedAt * 1000) : 0
-    return base + extra
+    return baseMs + extra
   }
   /** 输入：无；输出：目标用量文本。预期：有拆分时用 ↑/↓/♻ 紧凑格式；♻ 后两个空格。 */
   const goalUsageText = (): string => {
@@ -173,8 +180,27 @@ export function Sidebar(props: {
     return `↑ ${formatTokens(current.inputTokens)} ↓ ${formatTokens(current.outputTokens)} ♻  ${formatTokens(current.cachedTokens)}${budget}`
   }
   const subagents = (): readonly PanelSubagent[] => panel()?.subagents ?? []
-  const visibleTools = (): readonly { readonly name: string; readonly count: number }[] =>
-    (panel()?.stats.tools ?? []).filter((tool) => tool.count > 0)
+  /** 输入：无；输出：按状态单趟统计的子代理计数。
+   * 预期：面板变化时只扫一遍列表，四盏灯共用同一份结果喵。 */
+  const subagentCounts = createMemo(() => {
+    let running = 0
+    let succeeded = 0
+    let failed = 0
+    let interrupted = 0
+    for (const item of panel()?.subagents ?? []) {
+      if (item.outcome === undefined) running += 1
+      else if (item.outcome === "succeeded") succeeded += 1
+      else if (item.outcome === "failed") failed += 1
+      else interrupted += 1
+    }
+    return { running, succeeded, failed, interrupted }
+  })
+  /** 输入：无；输出：过滤掉零调用的工具列表。
+   * 预期：面板未变时复用同一数组，不在每次渲染时重新过滤喵。 */
+  const visibleTools = createMemo(
+    (): readonly { readonly name: string; readonly count: number }[] =>
+      (panel()?.stats.tools ?? []).filter((tool) => tool.count > 0),
+  )
   const lastTool = (): string | null => panel()?.stats.lastTool ?? null
 
   /**
@@ -192,53 +218,24 @@ export function Sidebar(props: {
     return `${text} · ${copy.panel.expires(days.toString())}`
   }
 
-  /** 运行中的子代理数：outcome 缺失表示还没结束。 */
-  const runningSubagents = (): number => subagents().filter((item) => item.outcome === undefined).length
-  /** 完成的子代理数。 */
-  const succeededSubagents = (): number => subagents().filter((item) => item.outcome === "succeeded").length
-  /** 失败的子代理数。 */
-  const failedSubagents = (): number => subagents().filter((item) => item.outcome === "failed").length
-  /** 被中断的子代理数。 */
-  const interruptedSubagents = (): number =>
-    subagents().filter((item) => item.outcome === "interrupted").length
-
   /**
    * 输入：当前子代理列表。
    * 输出：标题里要画的灯组（颜色 + 是否呼吸 + 数量）。
    * 预期：运行中/完成/失败/中断各一盏，数量为 0 的不出现；
    *       分区只在有子代理时渲染，所以括号里至少有一盏灯。
    */
-  const subagentLamps = () => {
+  const subagentLamps = createMemo(() => {
+    const counts = subagentCounts()
     const lamps: { readonly color: ReturnType<typeof success>; readonly breathing: boolean; readonly count: number }[] = []
-    if (runningSubagents() > 0) lamps.push({ color: success(), breathing: true, count: runningSubagents() })
-    if (succeededSubagents() > 0) lamps.push({ color: info(), breathing: false, count: succeededSubagents() })
-    if (failedSubagents() > 0) lamps.push({ color: error(), breathing: false, count: failedSubagents() })
-    if (interruptedSubagents() > 0)
-      lamps.push({ color: warning(), breathing: false, count: interruptedSubagents() })
+    if (counts.running > 0) lamps.push({ color: success(), breathing: true, count: counts.running })
+    if (counts.succeeded > 0) lamps.push({ color: info(), breathing: false, count: counts.succeeded })
+    if (counts.failed > 0) lamps.push({ color: error(), breathing: false, count: counts.failed })
+    if (counts.interrupted > 0)
+      lamps.push({ color: warning(), breathing: false, count: counts.interrupted })
     return lamps
-  }
-
-  let pulseTimer: ReturnType<typeof setInterval> | undefined
-
-  // 只有存在「运行中」的灯才走帧；全部停下就关掉定时器，不空转。
-  createEffect(() => {
-    const active = runningSubagents() + (goal()?.status === "active" ? 1 : 0)
-    if (active > 0) {
-      pulseTimer ??= setInterval(() => setPulse(Date.now() % PULSE_PERIOD_MS), PULSE_MS)
-      return
-    }
-    if (pulseTimer !== undefined) {
-      clearInterval(pulseTimer)
-      pulseTimer = undefined
-      setPulse(0)
-    }
-  })
-  onCleanup(() => {
-    if (pulseTimer !== undefined) clearInterval(pulseTimer)
   })
 
   const view: SidebarSectionView = {
-    section: props.section,
     settings: props.settings,
     copy: props.copy,
     now,
@@ -274,12 +271,22 @@ export function Sidebar(props: {
     toggleSubagent,
   }
 
+  // 输入：本分区编号；输出：只渲染命中分区的组件。
+  // 预期：Switch 保证同一时刻只有一个分区挂载，不再靠每个分区自查编号喵。
   return (
-    <>
-      <GoalSection view={view} />
-      <SchedulingSection view={view} />
-      <ToolsSection view={view} />
-      <SubagentsSection view={view} />
-    </>
+    <Switch>
+      <Match when={props.section === "goal"}>
+        <GoalSection view={view} />
+      </Match>
+      <Match when={props.section === "scheduling"}>
+        <SchedulingSection view={view} />
+      </Match>
+      <Match when={props.section === "tools"}>
+        <ToolsSection view={view} />
+      </Match>
+      <Match when={props.section === "subagents"}>
+        <SubagentsSection view={view} />
+      </Match>
+    </Switch>
   )
 }

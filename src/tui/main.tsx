@@ -8,7 +8,7 @@ import { openProviderMenu } from "./provider-menu.ts"
 import { applyEditorEnvironment, DEFAULT_SETTINGS, type Settings } from "../shared/settings.ts"
 import { toolkitRpc } from "../shared/rpc.ts"
 import { configFileLayers } from "./config-layers.ts"
-import { createPanelReader, panelRpcOptions as rpcOptions } from "./panel-cache.ts"
+import { createPanelReader, createTuiRuntime, panelRpcOptions as rpcOptions, type TuiRuntime } from "./panel-cache.ts"
 import type { UpdateCheckResult } from "../shared/update.ts"
 import { ContextStats } from "./context-stats.tsx"
 import { Sidebar, type SidebarSection } from "./sidebar.tsx"
@@ -33,6 +33,21 @@ export default Plugin.define({
     // 每次调用现算路由：setup 时 context.location 可能还没就绪，不能固化成常量。
     const callOptions = (): ReturnType<typeof rpcOptions> => rpcOptions(context)
     const readPanel = createPanelReader(rpc)
+    // 每会话一份共享运行时：四个侧栏分区与底栏复用它，只订阅一次、只走一份钟与呼吸灯喵。
+    const runtimes = new Map<string, TuiRuntime>()
+    const getRuntime = (sessionID: string): TuiRuntime => {
+      const existing = runtimes.get(sessionID)
+      if (existing !== undefined) return existing
+      while (runtimes.size >= 32) {
+        const oldest = runtimes.keys().next().value
+        if (oldest === undefined) break
+        runtimes.get(oldest)?.dispose()
+        runtimes.delete(oldest)
+      }
+      const runtime = createTuiRuntime({ context, sessionID, readPanel })
+      runtimes.set(sessionID, runtime)
+      return runtime
+    }
     const layers = await configFileLayers(context)
     const initial = await rpc.settingsGet({ layers }, callOptions()).catch((): Settings => DEFAULT_SETTINGS)
     applyEditorEnvironment(initial.editor)
@@ -126,7 +141,7 @@ export default Plugin.define({
             settings={settings}
             copy={copy}
             section={section}
-            readPanel={readPanel}
+            runtime={getRuntime(input.sessionID)}
           />
         ),
       }),
@@ -141,7 +156,7 @@ export default Plugin.define({
             sessionID={input.sessionID}
             settings={settings}
             copy={copy}
-            readPanel={readPanel}
+            runtime={getRuntime(input.sessionID)}
           />
         ),
     })
@@ -159,6 +174,8 @@ export default Plugin.define({
     })
 
     return () => {
+      for (const runtime of runtimes.values()) runtime.dispose()
+      runtimes.clear()
       offToast()
       offSettingsUpdated()
       for (const dispose of disposeSections) dispose()
