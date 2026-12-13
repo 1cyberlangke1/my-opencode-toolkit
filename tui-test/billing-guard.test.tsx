@@ -60,7 +60,11 @@ function fakeContext(input: {
   } as unknown as Context
 }
 
-function fakeRuntime(input: { readonly lastInput?: number; readonly lastCachedAt?: number }): TuiRuntime {
+function fakeRuntime(input: {
+  readonly lastInput?: number
+  readonly lastCachedAt?: number
+  readonly now?: number
+}): TuiRuntime {
   const [panel] = createSignal<PanelData | null>({
     goal: null,
     loops: [],
@@ -79,7 +83,7 @@ function fakeRuntime(input: { readonly lastInput?: number; readonly lastCachedAt
     },
     subagents: [],
   })
-  const [now] = createSignal(Date.now())
+  const [now] = createSignal(input.now ?? Date.now())
   const [pulse] = createSignal(0)
   return { panel, now, pulse, dispose: () => {} }
 }
@@ -92,6 +96,7 @@ function Fixture(props: {
   readonly width: number
   readonly lastInput?: number
   readonly lastCachedAt?: number
+  readonly now?: number
   readonly model: Accessor<FakeModel | undefined>
   readonly billingGuard?: Partial<Settings["billingGuard"]>
 }) {
@@ -104,6 +109,7 @@ function Fixture(props: {
   const runtime = fakeRuntime({
     ...(props.lastInput === undefined ? {} : { lastInput: props.lastInput }),
     ...(props.lastCachedAt === undefined ? {} : { lastCachedAt: props.lastCachedAt }),
+    ...(props.now === undefined ? {} : { now: props.now }),
   })
   return (
     <box flexDirection="column">
@@ -120,7 +126,15 @@ describe("BillingGuard", () => {
       modelID: "anthropic/claude-sonnet-4",
     })
     const app = await testRender(
-      () => <Fixture width={120} lastInput={190_000} lastCachedAt={Date.now() - 100_000} model={model} />,
+      () => (
+        <Fixture
+          width={120}
+          lastInput={190_000}
+          lastCachedAt={Date.now() - 100_000}
+          model={model}
+          billingGuard={{ placement: "auto" }}
+        />
+      ),
       { width: 120, height: 24 },
     )
     app.renderer.start()
@@ -136,7 +150,7 @@ describe("BillingGuard", () => {
   test("50 列 auto：侧栏让位，底栏显示最严重状态符号", async () => {
     const [model] = createSignal<FakeModel | undefined>({ providerID: "anthropic", modelID: "claude-test" })
     const app = await testRender(
-      () => <Fixture width={50} lastInput={190_000} model={model} />,
+      () => <Fixture width={50} lastInput={190_000} model={model} billingGuard={{ placement: "auto" }} />,
       { width: 50, height: 24 },
     )
     app.renderer.start()
@@ -146,6 +160,30 @@ describe("BillingGuard", () => {
       for (const line of frame.split("\n")) {
         expect(displayWidth(line)).toBeLessThanOrEqual(50)
       }
+    } finally {
+      app.renderer.destroy()
+    }
+  })
+
+  test("默认双槽：DeepSeek V4.1 Flash 周末在侧栏与底栏同时显示低谷月亮与倒计时，V3 不显示", async () => {
+    const [model, setModel] = createSignal<FakeModel | undefined>({
+      providerID: "workbuddy2api",
+      modelID: "deepseek-v4.1-flash",
+    })
+    const sundayNow = Date.UTC(2026, 11, 13, 6, 48)
+    const app = await testRender(
+      () => <Fixture width={120} now={sundayNow} model={model} />,
+      { width: 120, height: 24 },
+    )
+    app.renderer.start()
+    try {
+      const frame = await app.waitForFrame((value) => occurrences(value, `${icons.offPeak}18h12m`) === 2)
+      expect(occurrences(frame, `${icons.offPeak}18h12m`)).toBe(2)
+
+      setModel({ providerID: "deepseek", modelID: "deepseek-v3" })
+      const next = await app.waitForFrame((value) => !value.includes(icons.offPeak))
+      expect(next).not.toContain(icons.offPeak)
+      expect(next).not.toContain(icons.peak)
     } finally {
       app.renderer.destroy()
     }

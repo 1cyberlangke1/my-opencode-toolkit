@@ -133,28 +133,49 @@ function dayMinuteEpoch(now: number, minuteOfDay: number): number {
  * 输入：时刻 ms + 一个时间窗。
  * 输出：该窗是否包含此刻。
  * 预期：左闭右开；`end <= start` 的跨午夜窗口在午夜两侧都算窗内；
- *       `end` 为 1440 时右界即次日 00:00（用分钟数比较天然成立）。
+ *       若声明 `daysOfWeek`，同日窗检查当天 UTC 星期，跨午夜窗凌晨段检查前一天 UTC 星期。
  */
 export function isInBillingWindow(now: number, window: BillingTimeWindow): boolean {
   const date = new Date(now)
   const minute = date.getUTCHours() * 60 + date.getUTCMinutes()
-  const { startMinuteUtc, endMinuteUtc } = window
-  if (startMinuteUtc < endMinuteUtc) return minute >= startMinuteUtc && minute < endMinuteUtc
-  return minute >= startMinuteUtc || minute < endMinuteUtc
+  const day = date.getUTCDay()
+  const { startMinuteUtc, endMinuteUtc, daysOfWeek } = window
+  if (startMinuteUtc < endMinuteUtc) {
+    if (daysOfWeek !== undefined && !daysOfWeek.includes(day)) return false
+    return minute >= startMinuteUtc && minute < endMinuteUtc
+  }
+  if (minute >= startMinuteUtc) {
+    return daysOfWeek === undefined || daysOfWeek.includes(day)
+  }
+  if (minute < endMinuteUtc) {
+    const yesterday = (day + 6) % 7
+    return daysOfWeek === undefined || daysOfWeek.includes(yesterday)
+  }
+  return false
 }
 
 /**
  * 输入：时刻 ms + 时间窗列表。
  * 输出：下一次窗界切换的 epoch ms（严格大于 `now`）；列表为空时 undefined。
- * 预期：枚举当天与前后两天的每个窗界时刻取最小未来值，跨午夜窗同样正确。
+ * 预期：枚举前 1 天到未来 8 天的生效日窗界，覆盖跨午夜与周五晚跨周末至周一的倒计时。
  */
 function nextTransitionAt(now: number, windows: readonly BillingTimeWindow[]): number | undefined {
   if (windows.length === 0) return undefined
   let best: number | undefined
+  const todayUtc0 = dayMinuteEpoch(now, 0)
   for (const window of windows) {
-    for (const minute of [window.startMinuteUtc, window.endMinuteUtc]) {
-      for (const dayOffset of [-1, 0, 1, 2]) {
-        const candidate = dayMinuteEpoch(now, minute) + dayOffset * MINUTES_PER_DAY * 60_000
+    for (let dayOffset = -1; dayOffset <= 8; dayOffset += 1) {
+      const baseDay = todayUtc0 + dayOffset * MINUTES_PER_DAY * 60_000
+      if (window.daysOfWeek !== undefined) {
+        const startDay = new Date(baseDay).getUTCDay()
+        if (!window.daysOfWeek.includes(startDay)) continue
+      }
+      const startEpoch = baseDay + window.startMinuteUtc * 60_000
+      const endEpoch =
+        window.startMinuteUtc < window.endMinuteUtc
+          ? baseDay + window.endMinuteUtc * 60_000
+          : baseDay + (MINUTES_PER_DAY + window.endMinuteUtc) * 60_000
+      for (const candidate of [startEpoch, endEpoch]) {
         if (candidate > now && (best === undefined || candidate < best)) best = candidate
       }
     }
@@ -219,7 +240,7 @@ export function evaluateBillingGuard(input: BillingGuardInput): BillingGuardStat
         ruleId: rule.id,
         label: rule.label,
         inWindow: activeWindow !== undefined,
-        windowLabel: activeWindow?.label,
+        windowLabel: activeWindow?.label ?? rule.outsideLabel,
         nextTransitionAt: transition,
         secondsToNextTransition:
           transition === undefined ? undefined : Math.max(0, Math.floor((transition - now) / 1000)),

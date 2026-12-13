@@ -10,7 +10,7 @@
  */
 
 import type { Context } from "@opencode/plugin/tui/context"
-import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, For, Index, onCleanup, Show } from "solid-js"
 
 import type { Messages } from "../i18n/index.ts"
 import {
@@ -47,19 +47,20 @@ type BillingSegment = {
  */
 const [sidebarCards, setSidebarCards] = createSignal(0)
 
-/** 输入：评估状态 + 文案 + 主题；输出：时间窗符号片段（如 `🌙3h20m`）。 */
+/** 输入：评估状态 + 文案 + 主题；输出：时间窗符号片段（如 `🌙3h20m`、`☀️2h00m`）。 */
 function timeSegments(state: BillingGuardState, copy: BillingCopy, theme: Theme): readonly BillingSegment[] {
   const first = state.timeWindows[0]
   if (first === undefined) return []
-  const icon = first.inWindow
-    ? first.windowLabel === "off-peak"
+  const icon =
+    first.windowLabel === "off-peak"
       ? copy.icons.offPeak
-      : copy.icons.peak
-    : copy.icons.standard
+      : first.windowLabel === "peak"
+        ? copy.icons.peak
+        : copy.icons.standard
   const fg =
-    first.inWindow && first.windowLabel === "off-peak"
+    first.windowLabel === "off-peak"
       ? theme.text.feedback.success.base
-      : first.inWindow
+      : first.windowLabel === "peak"
         ? theme.text.feedback.warning.base
         : theme.text.muted
   const suffix =
@@ -203,15 +204,26 @@ function useBillingGuard(props: BillingGuardProps): {
   const currentModel = createMemo((): BillingModelIdentity | undefined => {
     const current = props.context.ui.model.current()
     if (current === undefined) return undefined
-    const models = (
-      props.context.data as { readonly location?: { readonly model?: { readonly list?: (loc?: unknown) => readonly { readonly providerID: string; readonly id: string; readonly name?: string }[] | undefined } } }
-    ).location?.model?.list?.(props.context.location)
-    const matched = models?.find((item) => item.providerID === current.providerID && item.id === current.modelID)
-    const name = matched?.name
+    let name: string | undefined
+    try {
+      const models = (
+        props.context.data as {
+          readonly location?: {
+            readonly model?: {
+              readonly list?: (loc?: unknown) => readonly { readonly providerID: string; readonly id: string; readonly name?: string }[] | undefined
+            }
+          }
+        }
+      ).location?.model?.list?.(props.context.location)
+      const matched = models?.find((item) => item.providerID === current.providerID && item.id === current.modelID)
+      if (typeof matched?.name === "string" && matched.name.length > 0) name = matched.name
+    } catch {
+      name = undefined
+    }
     return {
       providerID: current.providerID,
       id: current.modelID,
-      ...(typeof name === "string" && name.length > 0 ? { name } : {}),
+      ...(name === undefined ? {} : { name }),
     }
   })
 
@@ -348,24 +360,29 @@ export function BillingFooter(props: BillingGuardProps) {
       <Show
         when={layout().tier === "micro"}
         fallback={
-          <box flexDirection="row" flexWrap="wrap" columnGap={1} height={1}>
-            <For each={segments()}>
-              {(segment) => (
-                <text fg={segment.fg} wrapMode={layout().tier === "minimal" ? "none" : "word"}>
-                  {layout().tier === "minimal"
-                    ? truncateDisplayWidth(segment.text, Math.max(6, guard.terminalWidth() - 2))
-                    : segment.text}
-                </text>
+          <text wrapMode={layout().tier === "minimal" ? "none" : "word"}>
+            <Index each={segments()}>
+              {(segment, index) => (
+                <>
+                  <Show when={index > 0}>
+                    <span style={{ fg: guard.theme.text.muted }}> </span>
+                  </Show>
+                  <span style={{ fg: segment().fg }}>
+                    {layout().tier === "minimal"
+                      ? truncateDisplayWidth(segment().text, Math.max(6, guard.terminalWidth() - 2))
+                      : segment().text}
+                  </span>
+                </>
               )}
-            </For>
-          </box>
+            </Index>
+          </text>
         }
       >
-        <box flexDirection="row" height={1}>
-          <text fg={segments()[0]?.fg ?? guard.theme.text.muted} wrapMode="none">
+        <text wrapMode="none">
+          <span style={{ fg: segments()[0]?.fg ?? guard.theme.text.muted }}>
             {truncateDisplayWidth(segments()[0]?.text ?? "", Math.max(6, guard.terminalWidth() - 2))}
-          </text>
-        </box>
+          </span>
+        </text>
       </Show>
     </Show>
   )

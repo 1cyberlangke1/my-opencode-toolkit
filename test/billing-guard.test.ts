@@ -28,6 +28,7 @@ import {
   type BillingRule,
 } from "../src/shared/billing-rules.ts"
 import { displayWidth, padEndDisplayWidth, truncateDisplayWidth } from "../src/shared/display-width.ts"
+import { fuzzyMatchCanonicalModel } from "../src/shared/model-fuzzy.ts"
 import { DEFAULT_SETTINGS, normalizeSettings } from "../src/shared/settings.ts"
 
 const tempDirs: string[] = []
@@ -42,52 +43,91 @@ afterEach(async () => {
   await Promise.all(tempDirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })))
 })
 
-const DEEPSEEK_WINDOW = { startMinuteUtc: 16 * 60 + 30, endMinuteUtc: 30, label: "off-peak" as const }
+const CROSS_MIDNIGHT_WINDOW = { startMinuteUtc: 16 * 60 + 30, endMinuteUtc: 30, label: "off-peak" as const }
 
-describe("时间窗判定（UTC 跨午夜）", () => {
-  it("窗口内含起止边界：16:30 算窗内、00:29 算窗内、00:30 不算", () => {
-    expect(isInBillingWindow(Date.UTC(2026, 0, 1, 16, 30), DEEPSEEK_WINDOW)).toBe(true)
-    expect(isInBillingWindow(Date.UTC(2026, 0, 2, 0, 29), DEEPSEEK_WINDOW)).toBe(true)
-    expect(isInBillingWindow(Date.UTC(2026, 0, 2, 0, 30), DEEPSEEK_WINDOW)).toBe(false)
-    expect(isInBillingWindow(Date.UTC(2026, 0, 1, 12, 0), DEEPSEEK_WINDOW)).toBe(false)
-    expect(isInBillingWindow(Date.UTC(2026, 0, 1, 23, 59), DEEPSEEK_WINDOW)).toBe(true)
+describe("时间窗判定（UTC 跨午夜 + 工作日峰谷）", () => {
+  it("跨午夜窗口含起止边界：16:30 算窗内、00:29 算窗内、00:30 不算", () => {
+    expect(isInBillingWindow(Date.UTC(2026, 0, 1, 16, 30), CROSS_MIDNIGHT_WINDOW)).toBe(true)
+    expect(isInBillingWindow(Date.UTC(2026, 0, 2, 0, 29), CROSS_MIDNIGHT_WINDOW)).toBe(true)
+    expect(isInBillingWindow(Date.UTC(2026, 0, 2, 0, 30), CROSS_MIDNIGHT_WINDOW)).toBe(false)
+    expect(isInBillingWindow(Date.UTC(2026, 0, 1, 12, 0), CROSS_MIDNIGHT_WINDOW)).toBe(false)
+    expect(isInBillingWindow(Date.UTC(2026, 0, 1, 23, 59), CROSS_MIDNIGHT_WINDOW)).toBe(true)
   })
 
-  it("评估输出当前标签与下一次切换倒计时秒数", () => {
-    const model = { providerID: "deepseek", id: "deepseek-chat" }
-    const inside = evaluateBillingGuard({ now: Date.UTC(2026, 0, 1, 17, 0), model })
-    const insideState = inside.timeWindows[0]
-    expect(insideState?.inWindow).toBe(true)
-    expect(insideState?.windowLabel).toBe("off-peak")
-    expect(insideState?.secondsToNextTransition).toBe(27_000)
+  it("DeepSeek V4 官方 2026 峰谷规则：周一至周五 01:00–04:00 & 06:00–10:00 UTC 为高峰，其余与周末全天低谷", () => {
+    const model = { providerID: "workbuddy2api", id: "deepseek-v4.1-flash" }
 
-    const outside = evaluateBillingGuard({ now: Date.UTC(2026, 0, 1, 12, 0), model })
-    const outsideState = outside.timeWindows[0]
-    expect(outsideState?.inWindow).toBe(false)
-    expect(outsideState?.secondsToNextTransition).toBe(16_200)
+    // 2026-12-14（周一）02:00 UTC（北京时间 10:00）→ 上午高峰，距 04:00 UTC 结束 2h
+    const monMorningPeak = evaluateBillingGuard({ now: Date.UTC(2026, 11, 14, 2, 0), model })
+    expect(monMorningPeak.timeWindows[0]?.inWindow).toBe(true)
+    expect(monMorningPeak.timeWindows[0]?.windowLabel).toBe("peak")
+    expect(monMorningPeak.timeWindows[0]?.secondsToNextTransition).toBe(2 * 3600)
+
+    // 2026-12-14（周一）05:00 UTC（北京时间 13:00）→ 午间低谷，距 06:00 UTC 下午高峰 1h
+    const monLunchOffPeak = evaluateBillingGuard({ now: Date.UTC(2026, 11, 14, 5, 0), model })
+    expect(monLunchOffPeak.timeWindows[0]?.inWindow).toBe(false)
+    expect(monLunchOffPeak.timeWindows[0]?.windowLabel).toBe("off-peak")
+    expect(monLunchOffPeak.timeWindows[0]?.secondsToNextTransition).toBe(3600)
+
+    // 2026-12-14（周一）08:00 UTC（北京时间 16:00）→ 下午高峰，距 10:00 UTC 结束 2h
+    const monAfternoonPeak = evaluateBillingGuard({ now: Date.UTC(2026, 11, 14, 8, 0), model })
+    expect(monAfternoonPeak.timeWindows[0]?.inWindow).toBe(true)
+    expect(monAfternoonPeak.timeWindows[0]?.windowLabel).toBe("peak")
+    expect(monAfternoonPeak.timeWindows[0]?.secondsToNextTransition).toBe(2 * 3600)
+
+    // 2026-12-13（周日）06:48 UTC（北京时间 14:48）→ 周末全天低谷，距周一 01:00 UTC 18h12m
+    const sunOffPeak = evaluateBillingGuard({ now: Date.UTC(2026, 11, 13, 6, 48), model })
+    expect(sunOffPeak.timeWindows[0]?.inWindow).toBe(false)
+    expect(sunOffPeak.timeWindows[0]?.windowLabel).toBe("off-peak")
+    expect(sunOffPeak.timeWindows[0]?.secondsToNextTransition).toBe(18 * 3600 + 12 * 60)
+
+    // 2026-12-18（周五）10:00 UTC（北京时间 18:00）→ 跨整个周末倒计时到下周一 01:00 UTC（63h）
+    const friEvening = evaluateBillingGuard({ now: Date.UTC(2026, 11, 18, 10, 0), model })
+    expect(friEvening.timeWindows[0]?.inWindow).toBe(false)
+    expect(friEvening.timeWindows[0]?.windowLabel).toBe("off-peak")
+    expect(friEvening.timeWindows[0]?.secondsToNextTransition).toBe(63 * 3600)
   })
 
-  it("跨渠道 DeepSeek（如 workbuddy2api）与仅展示名含 DeepSeek 的模型均命中峰谷窗口", () => {
-    const now = Date.UTC(2026, 0, 1, 17, 0)
-    const byId = evaluateBillingGuard({
-      now,
-      model: { providerID: "workbuddy2api", id: "deepseek-v4.1-flash-free" },
-    })
-    expect(byId.timeWindows[0]?.inWindow).toBe(true)
-    expect(byId.timeWindows[0]?.windowLabel).toBe("off-peak")
+  it("结构化模糊匹配：仅 DeepSeek V4 系列各渠道变体命中峰谷，V3/R1/Coder 等旧模型严格排除", () => {
+    const now = Date.UTC(2026, 11, 14, 2, 0) // 周一高峰
+    const shouldMatch = [
+      { providerID: "deepseek", id: "deepseek-flash" },
+      { providerID: "deepseek", id: "deepseek-v4.1-flash" },
+      { providerID: "deepseek", id: "deepseek-v4.1-flash-1017" },
+      { providerID: "workbuddy2api", id: "deepseek-v4-1-flash-free" },
+      { providerID: "workbuddy2api", id: "deepseek-v41-flash" },
+      { providerID: "openrouter", id: "deepseek/deepseek-v4.1-flash:free" },
+      { providerID: "workbuddy2api", id: "wb-free-flash", name: "DeepSeek V4.1 Flash Free" },
+      { providerID: "deepseek", id: "deepseek-v4-flash-vision-exp" },
+      { providerID: "deepseek", id: "deepseek-v4-pro" },
+      { providerID: "deepseek", id: "deepseek-v4-pro-0813" },
+      { providerID: "custom", id: "DeepSeek_V4_Pro_Free" },
+      { providerID: "custom", id: "deepsek-v4-flash-free" },
+    ]
+    for (const model of shouldMatch) {
+      const state = evaluateBillingGuard({ now, model })
+      expect(state.timeWindows[0]?.ruleId).toBe("deepseek-v4-peak-off-peak")
+      expect(state.timeWindows[0]?.windowLabel).toBe("peak")
+    }
 
-    const byName = evaluateBillingGuard({
-      now,
-      model: { providerID: "workbuddy2api", id: "wb-free-flash", name: "DeepSeek V4.1 Flash Free" },
-    })
-    expect(byName.timeWindows[0]?.inWindow).toBe(true)
-    expect(byName.timeWindows[0]?.windowLabel).toBe("off-peak")
+    const shouldNotMatch = [
+      { providerID: "deepseek", id: "deepseek-chat" },
+      { providerID: "deepseek", id: "deepseek-reasoner" },
+      { providerID: "deepseek", id: "deepseek-v3" },
+      { providerID: "deepseek", id: "deepseek-v3.2" },
+      { providerID: "deepseek", id: "deepseek-v3-flash" },
+      { providerID: "deepseek", id: "deepseek-r1" },
+      { providerID: "deepseek", id: "deepseek-coder" },
+      { providerID: "workbuddy2api", id: "other-free", name: "Other Flash" },
+      { providerID: "google", id: "gemini-2.5-flash" },
+    ]
+    for (const model of shouldNotMatch) {
+      const state = evaluateBillingGuard({ now, model })
+      expect(state.timeWindows).toEqual([])
+    }
 
-    const unrelated = evaluateBillingGuard({
-      now,
-      model: { providerID: "workbuddy2api", id: "other-free", name: "Other Flash" },
-    })
-    expect(unrelated.timeWindows).toEqual([])
+    expect(fuzzyMatchCanonicalModel("deepseek-v4.1-flash", "deepseek-v4.1-flash")).toBe(true)
+    expect(fuzzyMatchCanonicalModel("deepseek-v3", "deepseek-v4-pro")).toBe(false)
   })
 
   it("时长与时钟格式化", () => {
@@ -228,11 +268,11 @@ describe("布局、设置与显示宽度", () => {
   it("响应式布局与设置归一化", () => {
     expect(resolveBillingLayout("auto", 120, true)).toEqual({ sidebar: true, footer: false, tier: "full" })
     expect(resolveBillingLayout("auto", 99, true)).toEqual({ sidebar: false, footer: true, tier: "compact" })
-    expect(DEFAULT_SETTINGS.billingGuard).toEqual({ enabled: true, placement: "auto" })
+    expect(DEFAULT_SETTINGS.billingGuard).toEqual({ enabled: true, placement: "both" })
     const normalized = normalizeSettings({ billingGuard: { enabled: false, placement: "footer" } })
     expect(normalized.billingGuard).toEqual({ enabled: false, placement: "footer" })
     const fallback = normalizeSettings({ billingGuard: { enabled: "yes", placement: "invalid" } })
-    expect(fallback.billingGuard).toEqual({ enabled: true, placement: "auto" })
+    expect(fallback.billingGuard).toEqual({ enabled: true, placement: "both" })
   })
 
   it("显示宽度按 CJK 2 列计数与截断", () => {
