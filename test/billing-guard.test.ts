@@ -10,11 +10,11 @@ import { join } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
 
 import {
+  billingLayoutTier,
   evaluateBillingGuard,
   formatBillingClock,
   formatBillingDuration,
   isInBillingWindow,
-  resolveBillingLayout,
 } from "../src/shared/billing-guard.ts"
 import {
   BUILTIN_BILLING_RULES,
@@ -265,14 +265,17 @@ describe("规则校验、合并与用户文件加载", () => {
 })
 
 describe("布局、设置与显示宽度", () => {
-  it("响应式布局与设置归一化", () => {
-    expect(resolveBillingLayout("auto", 120, true)).toEqual({ sidebar: true, footer: false, tier: "full" })
-    expect(resolveBillingLayout("auto", 99, true)).toEqual({ sidebar: false, footer: true, tier: "compact" })
-    expect(DEFAULT_SETTINGS.billingGuard).toEqual({ enabled: true, placement: "both" })
-    const normalized = normalizeSettings({ billingGuard: { enabled: false, placement: "footer" } })
-    expect(normalized.billingGuard).toEqual({ enabled: false, placement: "footer" })
-    const fallback = normalizeSettings({ billingGuard: { enabled: "yes", placement: "invalid" } })
-    expect(fallback.billingGuard).toEqual({ enabled: true, placement: "both" })
+  it("底栏响应式档位与设置归一化（只保留开关，旧 placement 字段忽略）", () => {
+    expect(billingLayoutTier(120)).toBe("full")
+    expect(billingLayoutTier(99)).toBe("compact")
+    expect(billingLayoutTier(50)).toBe("minimal")
+    expect(billingLayoutTier(10)).toBe("micro")
+    expect(billingLayoutTier(Number.NaN)).toBe("full")
+    expect(DEFAULT_SETTINGS.billingGuard).toEqual({ enabled: true })
+    const normalized = normalizeSettings({ billingGuard: { enabled: false } })
+    expect(normalized.billingGuard).toEqual({ enabled: false })
+    const fallback = normalizeSettings({ billingGuard: { enabled: "yes", placement: "sidebar" } })
+    expect(fallback.billingGuard).toEqual({ enabled: true })
   })
 
   it("显示宽度按 CJK 2 列计数与截断", () => {

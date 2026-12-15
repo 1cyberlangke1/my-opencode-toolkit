@@ -355,45 +355,17 @@ export function evaluateBillingGuard(input: BillingGuardInput): BillingGuardStat
   }
 }
 
-/** 计费守护的摆放设置。 */
-export type BillingGuardPlacement = "auto" | "sidebar" | "footer" | "both"
-
 /** 响应式档位：宽屏全卡、常规紧凑、窄屏极简、极窄单 token。 */
 export type BillingLayoutTier = "full" | "compact" | "minimal" | "micro"
 
-/** 布局决议：侧栏卡与页脚条是否展示、走哪个降级档位。 */
-export type BillingLayout = {
-  readonly sidebar: boolean
-  readonly footer: boolean
-  readonly tier: BillingLayoutTier
-}
-
 /**
- * 输入：摆放设置、终端列宽、侧栏当前是否挂载（宿主未给出时按 false）。
- * 输出：`BillingLayout`。
- * 预期：`auto` 时宽屏（≥100 列）且侧栏已挂载走侧栏，否则回退页脚紧凑条；
- *       `sidebar` / `footer` 固定一处，`both` 两处都展示；
- *       档位按列宽降级：≥100 full、≥60 compact、≥40 minimal、其余 micro，
- *       列宽非法/缺失按 100 列（full）处理，窄宽下两处都不溢出。
+ * 输入：终端列宽。
+ * 输出：底栏计费符号使用的响应式档位。
+ * 预期：≥100 full、≥60 compact、≥40 minimal、其余 micro；
+ *       列宽非法/缺失按 100 列（full）处理。
  */
-export function resolveBillingLayout(
-  placement: BillingGuardPlacement,
-  terminalWidth: number | undefined,
-  sidebarMounted = false,
-): BillingLayout {
+export function billingLayoutTier(terminalWidth: number | undefined): BillingLayoutTier {
   const width =
     terminalWidth !== undefined && Number.isFinite(terminalWidth) && terminalWidth > 0 ? terminalWidth : 100
-  const tier: BillingLayoutTier = width >= 100 ? "full" : width >= 60 ? "compact" : width >= 40 ? "minimal" : "micro"
-  switch (placement) {
-    case "sidebar":
-      return { sidebar: true, footer: false, tier }
-    case "footer":
-      return { sidebar: false, footer: true, tier }
-    case "both":
-      return { sidebar: true, footer: true, tier }
-    case "auto":
-      return width >= 100 && sidebarMounted
-        ? { sidebar: true, footer: false, tier }
-        : { sidebar: false, footer: true, tier }
-  }
+  return width >= 100 ? "full" : width >= 60 ? "compact" : width >= 40 ? "minimal" : "micro"
 }

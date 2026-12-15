@@ -1,12 +1,8 @@
 import { asRecord } from "./json.ts"
-import type { BillingGuardPlacement } from "./billing-guard.ts"
 
-export type { BillingGuardPlacement }
-
-/** 计费守护设置：总开关与摆放位置（自动 / 仅侧栏 / 仅底栏 / 双槽）。 */
+/** 计费守护设置：总开关（只显示在底栏）。 */
 export type BillingGuardSettings = {
   readonly enabled: boolean
-  readonly placement: BillingGuardPlacement
 }
 
 /** 界面语言；`auto` 跟随系统。 */
@@ -153,7 +149,6 @@ export const DEFAULT_SETTINGS: Settings = {
   },
   billingGuard: {
     enabled: true,
-    placement: "both",
   },
 }
 
@@ -224,7 +219,6 @@ export function normalizeSettings(raw: unknown): Settings {
     },
     billingGuard: {
       enabled: readBoolean(billingGuard["enabled"], DEFAULT_SETTINGS.billingGuard.enabled),
-      placement: readBillingPlacement(billingGuard["placement"], DEFAULT_SETTINGS.billingGuard.placement),
     },
   }
 }
@@ -297,7 +291,3 @@ function readString(value: unknown, fallback: string): string {
   return typeof value === "string" ? value : fallback
 }
 
-/** 输入：任意值 + 默认摆放；输出：合法的 BillingGuardPlacement，非法回退默认。 */
-function readBillingPlacement(value: unknown, fallback: BillingGuardPlacement): BillingGuardPlacement {
-  return value === "auto" || value === "sidebar" || value === "footer" || value === "both" ? value : fallback
-}

@@ -140,7 +140,6 @@ describe("tui plugin setup", () => {
       "sidebar.content",
       "sidebar.content",
       "sidebar.content",
-      "sidebar.content",
       "prompt.footer",
       "prompt.footer",
     ])

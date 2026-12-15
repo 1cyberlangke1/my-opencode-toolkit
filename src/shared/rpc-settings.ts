@@ -84,9 +84,8 @@ const SettingsFields = {
     type: "object",
     properties: {
       enabled: { type: "boolean" },
-      placement: { type: "string", enum: ["auto", "sidebar", "footer", "both"] },
     },
-    required: ["enabled", "placement"],
+    required: ["enabled"],
     additionalProperties: false,
   },
 } as const

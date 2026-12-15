@@ -1,6 +1,6 @@
 /**
- * 计费守护双槽 TUI 测试：宽屏侧栏纯符号行、窄屏自动回退底栏、超窄截断、
- * 固定摆放（sidebar/footer/both）、开关关闭、未知模型不显示虚构 TTL、模型切换警告。
+ * 计费守护底栏 TUI 测试：宽屏/窄屏底栏纯符号行、超窄截断、
+ * 开关关闭、未知模型不显示虚构 TTL、模型切换警告；侧栏不再显示计费守护。
  */
 
 import { testRender } from "@opentui/solid"
@@ -17,7 +17,7 @@ import { resolveMessages } from "../src/i18n/index.ts"
 import { displayWidth, truncateDisplayWidth } from "../src/shared/display-width.ts"
 import type { PanelData } from "../src/shared/rpc.ts"
 import { DEFAULT_SETTINGS, type Settings } from "../src/shared/settings.ts"
-import { BillingFooter, BillingPanel } from "../src/tui/billing.tsx"
+import { BillingFooter } from "../src/tui/billing.tsx"
 import { ContextStats } from "../src/tui/context-stats.tsx"
 import type { TuiRuntime } from "../src/tui/panel-cache.ts"
 
@@ -114,14 +114,13 @@ function Fixture(props: {
   })
   return (
     <box flexDirection="column">
-      <BillingPanel context={context} sessionID="ses_a" settings={settings} copy={() => copy} runtime={runtime} />
       <BillingFooter context={context} sessionID="ses_a" settings={settings} copy={() => copy} runtime={runtime} />
     </box>
   )
 }
 
 describe("BillingGuard", () => {
-  test("宽屏 auto：跨渠道 Claude 显示紧凑符号（悬崖 + 5 分钟缓存倒计时），底栏让位", async () => {
+  test("宽屏底栏：跨渠道 Claude 显示最严重状态符号且只显示一次", async () => {
     const [model] = createSignal<FakeModel | undefined>({
       providerID: "openrouter",
       modelID: "anthropic/claude-sonnet-4",
@@ -133,25 +132,23 @@ describe("BillingGuard", () => {
           lastInput={190_000}
           lastCachedAt={Date.now() - 100_000}
           model={model}
-          billingGuard={{ placement: "auto" }}
         />
       ),
       { width: 120, height: 24 },
     )
     app.renderer.start()
     try {
-      const frame = await app.waitForFrame((value) => value.includes(approaching) && value.includes(icons.cache))
+      const frame = await app.waitForFrame((value) => value.includes(approaching))
       expect(occurrences(frame, approaching)).toBe(1)
-      expect(occurrences(frame, icons.cache)).toBe(1)
     } finally {
       app.renderer.destroy()
     }
   })
 
-  test("50 列 auto：侧栏让位，底栏显示最严重状态符号", async () => {
+  test("50 列：底栏显示最严重状态符号", async () => {
     const [model] = createSignal<FakeModel | undefined>({ providerID: "anthropic", modelID: "claude-test" })
     const app = await testRender(
-      () => <Fixture width={50} lastInput={190_000} model={model} billingGuard={{ placement: "auto" }} />,
+      () => <Fixture width={50} lastInput={190_000} model={model} />,
       { width: 50, height: 24 },
     )
     app.renderer.start()
@@ -166,7 +163,7 @@ describe("BillingGuard", () => {
     }
   })
 
-  test("默认双槽：DeepSeek V4.1 Flash 周末在侧栏与底栏同时显示低谷月亮与倒计时，V3 不显示", async () => {
+  test("默认只显示底栏：DeepSeek V4.1 Flash 周末显示低谷月亮与倒计时一次，V3 不显示", async () => {
     const [model, setModel] = createSignal<FakeModel | undefined>({
       providerID: "workbuddy2api",
       modelID: "deepseek-v4.1-flash",
@@ -178,8 +175,8 @@ describe("BillingGuard", () => {
     )
     app.renderer.start()
     try {
-      const frame = await app.waitForFrame((value) => occurrences(value, `${icons.offPeak} 18h12m`) === 2)
-      expect(occurrences(frame, `${icons.offPeak} 18h12m`)).toBe(2)
+      const frame = await app.waitForFrame((value) => value.includes(`${icons.offPeak} 18h12m`))
+      expect(occurrences(frame, `${icons.offPeak} 18h12m`)).toBe(1)
 
       setModel({ providerID: "deepseek", modelID: "deepseek-v3" })
       const next = await app.waitForFrame((value) => !value.includes(icons.offPeak))
@@ -245,16 +242,18 @@ describe("BillingGuard", () => {
     }
   })
 
-  test("固定摆放 both：两处都出同一符号状态", async () => {
+  test("关闭计费守护开关后底栏完全不显示", async () => {
     const [model] = createSignal<FakeModel | undefined>({ providerID: "anthropic", modelID: "claude-test" })
     const app = await testRender(
-      () => <Fixture width={120} lastInput={190_000} model={model} billingGuard={{ placement: "both" }} />,
+      () => <Fixture width={120} lastInput={190_000} model={model} billingGuard={{ enabled: false }} />,
       { width: 120, height: 24 },
     )
     app.renderer.start()
     try {
-      const frame = await app.waitForFrame((value) => occurrences(value, approaching) === 2)
-      expect(occurrences(frame, approaching)).toBe(2)
+      await new Promise((resolve) => setTimeout(resolve, 250))
+      const frame = app.captureCharFrame()
+      expect(frame).not.toContain(icons.cliff)
+      expect(frame).not.toContain(approaching)
     } finally {
       app.renderer.destroy()
     }
