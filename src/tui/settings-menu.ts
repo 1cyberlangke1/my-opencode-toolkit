@@ -2,7 +2,7 @@ import type { Context, DialogSelectOption } from "@opencode/plugin/tui/context"
 
 import type { Messages } from "../i18n/index.ts"
 import { openProviderMenu } from "./provider-menu.ts"
-import type { BillingGuardPlacement, Lang, Settings } from "../shared/settings.ts"
+import type { Lang, Settings } from "../shared/settings.ts"
 import type { RpcCallOptions, ToolkitRpcClient } from "../shared/rpc.ts"
 import type { UpdateCheckResult } from "../shared/update.ts"
 import { updateEntryState } from "./update-entry.ts"
@@ -24,7 +24,7 @@ type FeatureChoice = "goal" | "scheduling" | "time" | "notifications" | "editor"
 type AppearanceChoice = "language" | "sidebar" | "contextStats" | "billingGuard"
 
 /** 计费守护子菜单条目。 */
-type BillingGuardChoice = "enabled" | "placement"
+type BillingGuardChoice = "enabled"
 
 
 /** 侧栏子菜单条目：全部侧栏配置集中在这里（目标已弃用移至最下方）。 */
@@ -299,20 +299,8 @@ export function createSettingsMenu(deps: SettingsMenuDeps): { readonly openMenu:
       }
     }
 
-    /** 计费守护子菜单：开关与摆放位置。 */
+    /** 计费守护子菜单：仅开关（固定显示在底栏）。 */
     const chooseBillingGuard = async (): Promise<void> => {
-      const placementLabel = (placement: BillingGuardPlacement, text: Messages): string => {
-        switch (placement) {
-          case "auto":
-            return text.menu.billingGuardPlacementAuto
-          case "sidebar":
-            return text.menu.billingGuardPlacementSidebar
-          case "footer":
-            return text.menu.billingGuardPlacementFooter
-          case "both":
-            return text.menu.billingGuardPlacementBoth
-        }
-      }
       for (;;) {
         const current = settings()
         const text = copy()
@@ -320,35 +308,12 @@ export function createSettingsMenu(deps: SettingsMenuDeps): { readonly openMenu:
           title: text.menu.billingGuard,
           options: [
             { title: text.menu.function, value: "enabled", footer: onOff(current.billingGuard.enabled) },
-            {
-              title: text.menu.billingGuardPlacement,
-              value: "placement",
-              footer: placementLabel(current.billingGuard.placement, text),
-            },
           ],
         })
         if (choice === undefined) return
-        if (choice === "enabled") {
-          await update({
-            ...current,
-            billingGuard: { ...current.billingGuard, enabled: !current.billingGuard.enabled },
-          })
-          continue
-        }
-        const picked = await context.ui.dialog.select<BillingGuardPlacement>({
-          title: text.menu.billingGuardPlacement,
-          current: current.billingGuard.placement,
-          options: [
-            { title: text.menu.billingGuardPlacementAuto, value: "auto" },
-            { title: text.menu.billingGuardPlacementSidebar, value: "sidebar" },
-            { title: text.menu.billingGuardPlacementFooter, value: "footer" },
-            { title: text.menu.billingGuardPlacementBoth, value: "both" },
-          ],
-        })
-        if (picked === undefined) continue
         await update({
           ...current,
-          billingGuard: { ...current.billingGuard, placement: picked },
+          billingGuard: { ...current.billingGuard, enabled: !current.billingGuard.enabled },
         })
       }
     }

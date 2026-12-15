@@ -75,11 +75,6 @@ export type Messages = {
     readonly timeStepsSuffix: (steps: number) => string
     /** 计费守护子菜单。 */
     readonly billingGuard: string
-    readonly billingGuardPlacement: string
-    readonly billingGuardPlacementAuto: string
-    readonly billingGuardPlacementSidebar: string
-    readonly billingGuardPlacementFooter: string
-    readonly billingGuardPlacementBoth: string
   }
   /** 更新检查与启动更新的文案。 */
   readonly update: {

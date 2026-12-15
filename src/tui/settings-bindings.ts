@@ -72,5 +72,4 @@ export const SETTING_UI_BINDINGS = {
   "editor.command": { kind: "menu", menu: "editor" },
   "editor.showHint": { kind: "menu", menu: "editor" },
   "billingGuard.enabled": { kind: "menu", menu: "billingGuard" },
-  "billingGuard.placement": { kind: "menu", menu: "billingGuard" },
 } as const satisfies Record<SettingLeafPath, SettingUiBinding>

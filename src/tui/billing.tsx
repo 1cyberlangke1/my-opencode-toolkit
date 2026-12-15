@@ -1,23 +1,22 @@
 /**
- * 计费守护双槽界面：侧栏顶部紧凑符号行（prepend 到 sidebar.content）+
- * 输入框下方紧凑符号条（append 到 prompt.footer）。
+ * 计费守护底栏界面：输入框下方紧凑符号条（拼入 prompt.footer 单一文本流）。
  *
  * 输入：TUI 上下文 + 会话 ID + 设置访问器 + 文案访问器 + 共享 TuiRuntime。
- * 输出：按 `resolveBillingLayout` 决议展示的纯符号状态块（与 ContextStats 风格一致）。
+ * 输出：纯符号状态块（与 ContextStats 风格一致）；侧栏不再显示计费守护。
  * 预期：复用 `runtime.panel()`（最近一步输入 token 与最近缓存命中时刻）与 `runtime.now()`（每秒走字）；
  *       只对官方 5 分钟 TTL 表（或用户 `billing-rules.json`）命中的模型算缓存倒计时；
  *       无任何命中规则或警告时不渲染占位。
  */
 
 import type { Context } from "@opencode/plugin/tui/context"
-import { createEffect, createMemo, createSignal, For, Index, onCleanup, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, Index, onCleanup, Show } from "solid-js"
 
 import type { Messages } from "../i18n/index.ts"
 import {
+  billingLayoutTier,
   evaluateBillingGuard,
   formatBillingClock,
   formatBillingDuration,
-  resolveBillingLayout,
   type BillingGuardState,
 } from "../shared/billing-guard.ts"
 import {
@@ -40,12 +39,6 @@ export type BillingSegment = {
   readonly text: string
   readonly fg: Theme["text"]["base"]
 }
-
-/**
- * 侧栏槽是否已挂载的进程内计数（同文件两个槽共享）。
- * 预期：`auto` 宽屏时底栏据此让位；侧栏被宿主收起时计数归零，底栏自动接管。
- */
-const [sidebarCards, setSidebarCards] = createSignal(0)
 
 /** 输入：评估状态 + 文案 + 主题；输出：时间窗符号片段（如 `🌙 3h20m`、`☀️ 2h00m`）。 */
 function timeSegments(state: BillingGuardState, copy: BillingCopy, theme: Theme): readonly BillingSegment[] {
@@ -265,86 +258,24 @@ function useBillingGuard(props: BillingGuardProps): {
 }
 
 /**
- * 输入：TUI 上下文 + 会话 + 设置 + 文案 + 可选运行时。
- * 输出：侧栏顶部紧凑符号行；无命中规则、布局不含侧栏或开关关时不渲染。
- */
-export function BillingPanel(props: BillingGuardProps) {
-  const guard = useBillingGuard(props)
-
-  createEffect(() => {
-    setSidebarCards((value) => value + 1)
-    onCleanup(() => {
-      setSidebarCards((value) => Math.max(0, value - 1))
-    })
-  })
-
-  const layout = createMemo(() =>
-    resolveBillingLayout(props.settings().billingGuard.placement, guard.terminalWidth(), true),
-  )
-  const segments = createMemo<readonly BillingSegment[]>(() => {
-    const state = guard.state()
-    if (state === undefined) return []
-    return allSegments(state, guard.copy(), guard.theme)
-  })
-  const summary = createMemo<BillingSegment | undefined>(() => {
-    const state = guard.state()
-    if (state === undefined) return undefined
-    return worstSummary(state, guard.copy(), guard.theme)
-  })
-  const visible = createMemo(
-    () =>
-      props.settings().enabled &&
-      props.settings().billingGuard.enabled &&
-      layout().sidebar &&
-      segments().length > 0,
-  )
-
-  return (
-    <Show when={visible()}>
-      <Show
-        when={layout().tier === "minimal" || layout().tier === "micro"}
-        fallback={
-          <box width="100%" flexDirection="row" flexWrap="wrap" columnGap={1}>
-            <For each={segments()}>{(segment) => <text fg={segment.fg}>{segment.text}</text>}</For>
-          </box>
-        }
-      >
-        <Show when={summary()}>
-          {(item) => (
-            <box width="100%" flexDirection="row" height={1}>
-              <text fg={item().fg} wrapMode="none">
-                {truncateDisplayWidth(item().text, Math.max(6, guard.terminalWidth() - 4))}
-              </text>
-            </box>
-          )}
-        </Show>
-      </Show>
-    </Show>
-  )
-}
-
-/**
  * 输入：计费守护组件入参。
- * 输出：可直接拼入底栏单一 `<text>` 流的符号片段访问器（关闭或让位时返回空数组）。
+ * 输出：可直接拼入底栏单一 `<text>` 流的符号片段访问器（关闭时返回空数组）。
  * 预期：供 `ContextStats` 与 `BillingFooter` 共用，让底栏统计与计费符号同属一段文本流、
  *       间距一致且窄屏一起自然换行，不再拆成左右两栏。
  */
 export function useBillingFooterParts(props: BillingGuardProps): () => readonly BillingSegment[] {
   const guard = useBillingGuard(props)
-  const layout = createMemo(() =>
-    resolveBillingLayout(props.settings().billingGuard.placement, guard.terminalWidth(), sidebarCards() > 0),
-  )
+  const tier = createMemo(() => billingLayoutTier(guard.terminalWidth()))
   return createMemo<readonly BillingSegment[]>(() => {
     const currentSettings = props.settings()
-    if (!currentSettings.enabled || !currentSettings.billingGuard.enabled || !layout().footer) return []
+    if (!currentSettings.enabled || !currentSettings.billingGuard.enabled) return []
     const state = guard.state()
     if (state === undefined) return []
     const copy = guard.copy()
     const theme = guard.theme
     const worst = worstSummary(state, copy, theme)
     if (worst === undefined) return []
-    const tier = layout().tier
-    if (tier === "minimal" || tier === "micro") {
+    if (tier() === "minimal" || tier() === "micro") {
       return [
         {
           text: truncateDisplayWidth(worst.text, Math.max(6, guard.terminalWidth() - 2)),
@@ -363,7 +294,7 @@ export function useBillingFooterParts(props: BillingGuardProps): () => readonly 
 
 /**
  * 输入：TUI 上下文 + 会话 + 设置 + 文案 + 可选运行时。
- * 输出：输入框下方紧凑符号状态条；无命中规则、布局不含底栏或开关关时不渲染。
+ * 输出：输入框下方紧凑符号状态条；无命中规则或开关关时不渲染。
  */
 export function BillingFooter(props: BillingGuardProps) {
   const segments = useBillingFooterParts(props)

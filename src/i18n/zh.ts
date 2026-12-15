@@ -65,11 +65,6 @@ export const zh: Messages = {
     timeInvalidTimezone: "时区名无效",
     timeStepsSuffix: (steps) => `${steps.toString()} 步`,
     billingGuard: "计费守护",
-    billingGuardPlacement: "显示位置",
-    billingGuardPlacementAuto: "自动（宽屏侧栏 / 窄屏底栏）",
-    billingGuardPlacementSidebar: "仅侧栏",
-    billingGuardPlacementFooter: "仅底栏",
-    billingGuardPlacementBoth: "侧栏 + 底栏",
   },
   update: {
     title: "插件更新",

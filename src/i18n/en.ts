@@ -65,11 +65,6 @@ export const en: Messages = {
     timeInvalidTimezone: "Invalid timezone name",
     timeStepsSuffix: (steps) => (steps === 1 ? "1 step" : `${steps.toString()} steps`),
     billingGuard: "Billing guard",
-    billingGuardPlacement: "Placement",
-    billingGuardPlacementAuto: "Auto (sidebar / footer)",
-    billingGuardPlacementSidebar: "Sidebar only",
-    billingGuardPlacementFooter: "Footer only",
-    billingGuardPlacementBoth: "Sidebar + footer",
   },
   update: {
     title: "Plugin update",
