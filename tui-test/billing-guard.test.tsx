@@ -100,6 +100,7 @@ function Fixture(props: {
   readonly now?: number
   readonly model: Accessor<FakeModel | undefined>
   readonly billingGuard?: Partial<Settings["billingGuard"]>
+  readonly runtime?: TuiRuntime
 }) {
   const settings = (): Settings => ({
     ...DEFAULT_SETTINGS,
@@ -107,11 +108,13 @@ function Fixture(props: {
     billingGuard: { ...DEFAULT_SETTINGS.billingGuard, ...props.billingGuard },
   })
   const context = fakeContext({ width: props.width, model: props.model })
-  const runtime = fakeRuntime({
-    ...(props.lastInput === undefined ? {} : { lastInput: props.lastInput }),
-    ...(props.lastCachedAt === undefined ? {} : { lastCachedAt: props.lastCachedAt }),
-    ...(props.now === undefined ? {} : { now: props.now }),
-  })
+  const runtime =
+    props.runtime ??
+    fakeRuntime({
+      ...(props.lastInput === undefined ? {} : { lastInput: props.lastInput }),
+      ...(props.lastCachedAt === undefined ? {} : { lastCachedAt: props.lastCachedAt }),
+      ...(props.now === undefined ? {} : { now: props.now }),
+    })
   return (
     <box flexDirection="column">
       <BillingFooter context={context} sessionID="ses_a" settings={settings} copy={() => copy} runtime={runtime} />
@@ -291,6 +294,74 @@ describe("BillingGuard", () => {
       setModel({ providerID: "openai", modelID: "gpt-5" })
       const frame = await app.waitForFrame((value) => value.includes(icons.modelSwitched))
       expect(frame).toContain(icons.modelSwitched)
+    } finally {
+      app.renderer.destroy()
+    }
+  })
+
+  test("切换模型后新一步完成即清除缓存丢失警告", async () => {
+    const [model, setModel] = createSignal<FakeModel | undefined>({
+      providerID: "anthropic",
+      modelID: "claude-test",
+    })
+    const [panel, setPanel] = createSignal<PanelData | null>({
+      goal: null,
+      loops: [],
+      jobs: [],
+      stats: {
+        steps: 1,
+        input: 10_000,
+        output: 100,
+        cached: 5_000,
+        lastInput: 10_000,
+        lastCachedAt: Date.now() - 60_000,
+        hitRate: 50,
+        subagents: 0,
+        lastTool: null,
+        tools: [],
+      },
+      subagents: [],
+    })
+    const [now] = createSignal(Date.now())
+    const [pulse] = createSignal(0)
+    const runtime: TuiRuntime = { panel, now, pulse, dispose: () => {} }
+    const app = await testRender(
+      () => <Fixture width={120} model={model} runtime={runtime} />,
+      { width: 120, height: 24 },
+    )
+    app.renderer.start()
+    try {
+      setModel({ providerID: "openai", modelID: "gpt-5" })
+      const warned = await app.waitForFrame((value) => value.includes(icons.modelSwitched))
+      expect(warned).toContain(icons.modelSwitched)
+
+      const current = panel()
+      if (current === null) return
+      setPanel({ ...current, stats: { ...current.stats, steps: current.stats.steps + 1 } })
+      const cleared = await app.waitForFrame((value) => !value.includes(icons.modelSwitched))
+      expect(cleared).not.toContain(icons.modelSwitched)
+    } finally {
+      app.renderer.destroy()
+    }
+  })
+
+  test("切回原模型即清除缓存丢失警告", async () => {
+    const [model, setModel] = createSignal<FakeModel | undefined>({
+      providerID: "anthropic",
+      modelID: "claude-test",
+    })
+    const app = await testRender(
+      () => <Fixture width={120} lastInput={10_000} lastCachedAt={Date.now() - 60_000} model={model} />,
+      { width: 120, height: 24 },
+    )
+    app.renderer.start()
+    try {
+      await app.waitForFrame((value) => value.includes(`${icons.cliff} 10K/200K`))
+      setModel({ providerID: "openai", modelID: "gpt-5" })
+      await app.waitForFrame((value) => value.includes(icons.modelSwitched))
+      setModel({ providerID: "anthropic", modelID: "claude-test" })
+      const cleared = await app.waitForFrame((value) => !value.includes(icons.modelSwitched))
+      expect(cleared).not.toContain(icons.modelSwitched)
     } finally {
       app.renderer.destroy()
     }

@@ -185,8 +185,8 @@ export const zh: Messages = {
       cliff: "⛰️",
       cache: "⏳",
       cacheExpired: "⌛",
-      modelSwitched: "🔀❄️",
-      prefixChanged: "✂️❄️",
+      modelSwitched: "🔄",
+      prefixChanged: "✂️",
     },
   },
 }

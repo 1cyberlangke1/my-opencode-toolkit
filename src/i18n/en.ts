@@ -185,8 +185,8 @@ export const en: Messages = {
       cliff: "⛰️",
       cache: "⏳",
       cacheExpired: "⌛",
-      modelSwitched: "🔀❄️",
-      prefixChanged: "✂️❄️",
+      modelSwitched: "🔄",
+      prefixChanged: "✂️",
     },
   },
 }

@@ -86,7 +86,7 @@ function cacheSegments(state: BillingGuardState, copy: BillingCopy, theme: Theme
   return [{ text: `${copy.icons.cache} ${formatBillingClock(cache.remainingSeconds)}`, fg }]
 }
 
-/** 输入：评估状态 + 文案 + 主题；输出：缓存丢失符号片段（`🔀❄️` / `✂️❄️`）。 */
+/** 输入：评估状态 + 文案 + 主题；输出：缓存丢失单 emoji 片段（模型切换 `🔄` / 前缀变化 `✂️`）。 */
 function lossSegments(state: BillingGuardState, copy: BillingCopy, theme: Theme): readonly BillingSegment[] {
   if (state.cacheLoss === "model-switch") {
     return [{ text: copy.icons.modelSwitched, fg: theme.text.feedback.warning.base }]
@@ -182,7 +182,12 @@ function useBillingGuard(props: BillingGuardProps): {
   const theme = props.context.theme
   const [rules, setRules] = createSignal<readonly BillingRule[]>(BUILTIN_BILLING_RULES)
   const [modelSwitch, setModelSwitch] = createSignal<{ readonly from: BillingModelIdentity } | undefined>(undefined)
-  let lastModel: BillingModelIdentity | undefined
+  // 基准模型 = 最近一步使用的模型；切回它时缓存仍有效，不应报警喵。
+  let anchorModel: BillingModelIdentity | undefined
+  let latestModel: BillingModelIdentity | undefined
+  let lastPanelSteps: number | undefined
+  const sameModel = (left: BillingModelIdentity, right: BillingModelIdentity): boolean =>
+    left.providerID === right.providerID && left.id === right.id
 
   createEffect(() => {
     let cancelled = false
@@ -220,16 +225,34 @@ function useBillingGuard(props: BillingGuardProps): {
     }
   })
 
+  /** 输入：无；输出：无。预期：选择器切模型时按基准模型记录缓存丢失；切回基准模型则清除。 */
   createEffect(() => {
     const current = currentModel()
     if (current === undefined) return
-    if (
-      lastModel !== undefined &&
-      (lastModel.id !== current.id || lastModel.providerID !== current.providerID)
-    ) {
-      setModelSwitch({ from: lastModel })
+    latestModel = current
+    if (anchorModel === undefined) {
+      anchorModel = current
+      return
     }
-    lastModel = current
+    if (sameModel(anchorModel, current)) {
+      setModelSwitch(undefined)
+      return
+    }
+    setModelSwitch({ from: anchorModel })
+  })
+
+  /** 输入：无；输出：无。预期：观察到新一步完成（steps 变化）即清除警告，并把当前模型记为新的基准喵。 */
+  createEffect(() => {
+    const steps = runtime.panel()?.stats.steps
+    if (steps === undefined) return
+    if (lastPanelSteps === undefined) {
+      lastPanelSteps = steps
+      return
+    }
+    if (steps === lastPanelSteps) return
+    lastPanelSteps = steps
+    setModelSwitch(undefined)
+    if (latestModel !== undefined) anchorModel = latestModel
   })
 
   const state = createMemo((): BillingGuardState | undefined => {
