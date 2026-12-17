@@ -2,7 +2,7 @@ import type { Plugin } from "@opencode/plugin"
 import { describe, expect, it } from "vitest"
 
 import { MemoryStore, captureTimers, flushMicrotasks } from "./helpers.ts"
-import { createSchedulingContinuation } from "../src/scheduling/continuation.ts"
+import { createSchedulingContinuation, LOCATION_KEEPALIVE_MS } from "../src/scheduling/continuation.ts"
 import { createSchedulingStore } from "../src/scheduling/store.ts"
 import { scheduleKey } from "../src/shared/keys.ts"
 
@@ -778,5 +778,160 @@ describe("scheduling continuation", () => {
     expect(store.getJob(added.job.id)).toBeDefined()
     expect(store.getJob(added.job.id)?.lastFiredAt).toBeUndefined()
     continuation.dispose()
+  })
+})
+
+type KeepAliveRecord = {
+  readonly created: { readonly location?: { readonly directory?: string } }[]
+  readonly removed: string[]
+}
+
+/** 输入：保活记录 + 是否让 create 失败；输出：支持临时 session 建删的假上下文。预期：记录调用参数。 */
+function fakeKeepAliveCtx(record: KeepAliveRecord, failCreate = false): Plugin.Context {
+  return {
+    location: { directory: "/work" },
+    session: {
+      create: (input: { readonly location?: { readonly directory?: string } }) => {
+        if (failCreate) return Promise.reject(new Error("create failed"))
+        record.created.push(input)
+        return Promise.resolve({ id: "ses_keepalive" })
+      },
+      remove: (input: { readonly sessionID: string }) => {
+        record.removed.push(input.sessionID)
+        return Promise.resolve()
+      },
+      get: () => Promise.resolve({ agent: "build" }),
+      context: () => Promise.resolve([]),
+      synthetic: () => Promise.resolve(),
+    },
+  } as unknown as Plugin.Context
+}
+
+describe("location keepalive", () => {
+  it("保持间隔低于宿主默认 60 分钟卸载阈值", () => {
+    expect(LOCATION_KEEPALIVE_MS).toBeGreaterThan(0)
+    expect(LOCATION_KEEPALIVE_MS).toBeLessThan(60 * 60_000)
+  })
+
+  it("有待触发任务时按间隔保活并清理临时 session", async () => {
+    const captured = captureTimers()
+    try {
+      const store = makeStore()
+      const added = await store.addJob({
+        sessionID: SESSION,
+        cron: "0 * * * *",
+        prompt: "future",
+        recurring: true,
+      })
+      expect(added.ok).toBe(true)
+      if (!added.ok) return
+
+      const record: KeepAliveRecord = { created: [], removed: [] }
+      const continuation = createSchedulingContinuation({
+        ctx: fakeKeepAliveCtx(record),
+        store,
+        roles,
+        shouldDefer: () => Promise.resolve(false),
+        enabled: () => Promise.resolve(true),
+        now: () => NOW,
+      })
+      continuation.armTimers()
+      // 重复武装不应叠加多个保活 timer。
+      continuation.armTimers()
+      const keepAlive = captured.timers.filter((timer) => timer.delay === LOCATION_KEEPALIVE_MS)
+      expect(keepAlive).toHaveLength(1)
+
+      keepAlive[0]?.run()
+      await flushMicrotasks()
+      expect(record.created).toHaveLength(1)
+      expect(record.created[0]?.location?.directory).toBe("/work")
+      expect(record.removed).toEqual(["ses_keepalive"])
+
+      const rearmed = captured.timers.at(-1)
+      expect(rearmed?.delay).toBe(LOCATION_KEEPALIVE_MS)
+      continuation.dispose()
+      if (rearmed !== undefined) expect(captured.timers.includes(rearmed)).toBe(false)
+    } finally {
+      captured.restore()
+    }
+  })
+
+  it("没有待触发任务时不武装保活，任务清空后下一拍不再建删 session", async () => {
+    const captured = captureTimers()
+    try {
+      const store = makeStore()
+      const record: KeepAliveRecord = { created: [], removed: [] }
+      const continuation = createSchedulingContinuation({
+        ctx: fakeKeepAliveCtx(record),
+        store,
+        roles,
+        shouldDefer: () => Promise.resolve(false),
+        enabled: () => Promise.resolve(true),
+        now: () => NOW,
+      })
+
+      continuation.armTimers()
+      expect(captured.timers).toHaveLength(0)
+
+      const added = await store.addJob({
+        sessionID: SESSION,
+        cron: "0 * * * *",
+        prompt: "future",
+        recurring: true,
+      })
+      expect(added.ok).toBe(true)
+      if (!added.ok) return
+      continuation.armTimers()
+      const keepAlive = captured.timers.find((timer) => timer.delay === LOCATION_KEEPALIVE_MS)
+      expect(keepAlive).toBeDefined()
+
+      await store.removeJobs([added.job.id])
+      const before = captured.timers.length
+      keepAlive?.run()
+      await flushMicrotasks()
+      expect(record.created).toHaveLength(0)
+      expect(record.removed).toHaveLength(0)
+      expect(captured.timers).toHaveLength(before)
+      continuation.dispose()
+    } finally {
+      captured.restore()
+    }
+  })
+
+  it("保活失败静默忽略并继续下一拍", async () => {
+    const captured = captureTimers()
+    try {
+      const store = makeStore()
+      const added = await store.addJob({
+        sessionID: SESSION,
+        cron: "0 * * * *",
+        prompt: "future",
+        recurring: true,
+      })
+      expect(added.ok).toBe(true)
+      if (!added.ok) return
+
+      const record: KeepAliveRecord = { created: [], removed: [] }
+      const continuation = createSchedulingContinuation({
+        ctx: fakeKeepAliveCtx(record, true),
+        store,
+        roles,
+        shouldDefer: () => Promise.resolve(false),
+        enabled: () => Promise.resolve(true),
+        now: () => NOW,
+      })
+      continuation.armTimers()
+      const before = captured.timers.length
+      captured.timers.find((timer) => timer.delay === LOCATION_KEEPALIVE_MS)?.run()
+      await flushMicrotasks()
+
+      expect(record.created).toHaveLength(0)
+      expect(record.removed).toHaveLength(0)
+      expect(captured.timers.length).toBe(before + 1)
+      expect(captured.timers.at(-1)?.delay).toBe(LOCATION_KEEPALIVE_MS)
+      continuation.dispose()
+    } finally {
+      captured.restore()
+    }
   })
 })

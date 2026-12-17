@@ -27,6 +27,13 @@ const DELIVERY_RETRY_MS = 60_000
 /** 同一次触发已被别的实例认领后的退避间隔。 */
 const CLAIM_LOST_RETRY_MS = 60_000
 
+/**
+ * location 保活间隔：小于 OpenCode 默认 60 分钟空闲卸载阈值。
+ * 宿主的 LocationActivity 只认 durable 会话活动；插件实例随 location 卸载会被 dispose、清掉内存 timer。
+ * 因此只要还有待触发任务，就按此间隔创建并立即删除一个空 session 刷新活跃时间，保证任务准点触发。
+ */
+export const LOCATION_KEEPALIVE_MS = 20 * 60_000
+
 /** 定时任务触发控制器。 */
 export type SchedulingContinuation = {
   /** 输入：会话事件；输出：无。预期：idle 兜底触发，删除会话清任务。 */
@@ -87,6 +94,7 @@ export function createSchedulingContinuation(args: {
   const { ctx, store, roles, shouldDefer, enabled, notifySkipped, locateSession } = args
   const now = args.now ?? Date.now
   const timers = new Map<string, ReturnType<typeof setTimeout>>()
+  let keepAliveTimer: ReturnType<typeof setTimeout> | undefined
   const { inject, pending, inFlight } = createSyntheticInjector({
     ctx,
     roles,
@@ -99,6 +107,51 @@ export function createSchedulingContinuation(args: {
 
   /** 输入：无；输出：插件是否已卸载。预期：await 之后用它再确认，避免继续注入或武装。 */
   const isDisposed = (): boolean => lifecycle.disposed
+
+  /** 输入：无；输出：本 location 是否还有待触发任务。预期：任一任务带 nextRunAt 即需要保活。 */
+  const hasScheduledJobs = (): boolean => store.listJobs().some((job) => job.nextRunAt !== undefined)
+
+  /**
+   * 输入：无。
+   * 输出：无。
+   * 预期：在本插件 location 创建空 session 后立刻删除，用 durable 会话活动刷新宿主 location 空闲计时；
+   *       不启动模型，失败静默（下一拍再试），不影响主调度。
+   */
+  const beatLocationKeepAlive = async (): Promise<void> => {
+    try {
+      const created = await ctx.session.create({ location: { directory: ctx.location.directory } })
+      await ctx.session.remove({ sessionID: created.id })
+    } catch {
+      // 保活是尽力而为，失败不打断任务触发。
+    }
+  }
+
+  /**
+   * 输入：无。
+   * 输出：无。
+   * 预期：有待触发任务且尚未武装保活 timer 时，按 LOCATION_KEEPALIVE_MS 武装下一拍；
+   *       已有 timer 不重置；任务清空或插件卸载时取消，避免无意义的建删临时 session。
+   */
+  const syncKeepAlive = (): void => {
+    if (isDisposed()) return
+    if (!hasScheduledJobs()) {
+      if (keepAliveTimer !== undefined) {
+        clearTimeout(keepAliveTimer)
+        keepAliveTimer = undefined
+      }
+      return
+    }
+    if (keepAliveTimer !== undefined) return
+    const handle = setTimeout(() => {
+      keepAliveTimer = undefined
+      if (isDisposed() || !hasScheduledJobs()) return
+      void beatLocationKeepAlive().finally(() => {
+        syncKeepAlive()
+      })
+    }, capTimerDelay(LOCATION_KEEPALIVE_MS))
+    handle.unref()
+    keepAliveTimer = handle
+  }
 
   /**
    * 输入：任务 + 触发时刻。
@@ -145,6 +198,8 @@ export function createSchedulingContinuation(args: {
       // 超过 24 小时的延迟分段等待，避免 32 位溢出导致立即触发。
       armJob(job, job.nextRunAt - at)
     }
+    // 长时间等待的任务需要保活 location，防止插件实例被宿主空闲回收后 timer 消失。
+    syncKeepAlive()
   }
 
   /**
@@ -327,6 +382,10 @@ export function createSchedulingContinuation(args: {
 
     dispose() {
       lifecycle.disposed = true
+      if (keepAliveTimer !== undefined) {
+        clearTimeout(keepAliveTimer)
+        keepAliveTimer = undefined
+      }
       for (const timer of timers.values()) clearTimeout(timer)
       timers.clear()
       inFlight.clear()
