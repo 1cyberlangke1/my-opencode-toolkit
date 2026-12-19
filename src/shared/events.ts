@@ -20,6 +20,7 @@ export const HANDLED_EVENT_TYPES = [
   "session.deleted",
   "session.idle",
   "session.status",
+  "session.compaction.ended",
   "session.execution.succeeded",
   "session.execution.failed",
   "session.execution.interrupted",

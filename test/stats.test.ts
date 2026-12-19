@@ -6,7 +6,9 @@ import type { JsonStore } from "../src/shared/json.ts"
 import { statsKey } from "../src/shared/keys.ts"
 import type { SessionStats } from "../src/stats.ts"
 import { loadStats, removeStats, saveStats } from "../src/stats-store.ts"
+import { createStatsTracker } from "../src/stats-tracker.ts"
 import { buildStats, buildSubagentDetail, hitRatePercent, listSubagents, tokenParts } from "../src/stats.ts"
+import { isOwnSessionEvent } from "../src/tui/panel-cache.ts"
 
 const SESSION = "ses_test"
 
@@ -280,5 +282,54 @@ describe("stats store", () => {
     await removeStats(store, "ses_a")
     expect(await loadStats(store, "ses_a")).toBeNull()
     expect((await loadStats(store, "ses_b"))?.input).toBe(20)
+  })
+
+  it("压缩后 buildStats 与 recordCompaction 保留累计统计但清除过期的 lastInput，且 TUI 订阅压缩完成事件", async () => {
+    const compactedCtx = {
+      session: {
+        context: () =>
+          Promise.resolve([
+            {
+              type: "assistant",
+              tokens: { input: 180_000, output: 1_000, reasoning: 200, cache: { read: 20_000, write: 0 } },
+              content: [{ type: "tool", name: "read" }],
+            },
+            { type: "compaction", status: "completed", summary: "compressed" },
+          ]),
+      },
+    } as unknown as Plugin.Context
+
+    const rebuilt = await buildStats(compactedCtx, SESSION)
+    expect(rebuilt).toEqual({
+      steps: 1,
+      input: 200_000,
+      output: 1_200,
+      cached: 20_000,
+      lastTool: "read",
+      tools: { read: 1 },
+    })
+    expect(rebuilt?.lastInput).toBeUndefined()
+
+    const store = memoryStore()
+    const trackerCtx = {
+      storage: store,
+      location: { directory: "/repo" },
+      session: {
+        get: () => Promise.resolve({ id: SESSION, location: { directory: "/repo" } }),
+        context: () => Promise.resolve([]),
+      },
+    } as unknown as Plugin.Context
+    const tracker = createStatsTracker(trackerCtx)
+    await tracker.recordStep(SESSION, { input: 200_000, output: 500, cached: 50_000 })
+    await tracker.recordCompaction(SESSION)
+    const saved = await loadStats(store, SESSION)
+    expect(saved?.steps).toBe(1)
+    expect(saved?.input).toBe(200_000)
+    expect(saved?.lastInput).toBeUndefined()
+    await tracker.dispose()
+
+    expect(isOwnSessionEvent({ type: "session.compaction.ended", data: { sessionID: SESSION } }, SESSION)).toBe(true)
+    expect(isOwnSessionEvent({ type: "session.execution.succeeded", data: { sessionID: SESSION } }, SESSION)).toBe(true)
+    expect(isOwnSessionEvent({ type: "session.compaction.ended", data: { sessionID: "other" } }, SESSION)).toBe(false)
   })
 })

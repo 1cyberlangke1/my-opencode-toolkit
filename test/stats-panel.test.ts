@@ -744,4 +744,104 @@ describe("统计合并刷盘与面板刷新", () => {
       await harness.close()
     }
   })
+
+  it("连续 3 轮压缩交替 step 与工具：每次压缩清过期 lastInput 且累计统计持续准确", async () => {
+    const harness = await createHarness(OWNER)
+    try {
+      const sessionID = "ses_multi_compaction_stats"
+      harness.sessions.set(sessionID, { location: OWNER })
+      // 模拟会话打开时 TUI 面板首次挂载完成初始化
+      expect((await harness.panelGet({ sessionID })).stats.steps).toBe(0)
+
+      // 第 1 轮：2 个 step + 1 次工具调用
+      await harness.push({
+        type: "session.step.ended",
+        data: { sessionID, tokens: { input: 20_000, output: 500, reasoning: 0, cache: { read: 10_000, write: 0 } } },
+      })
+      await harness.toolAfter({ tool: "read", sessionID })
+      await harness.push({
+        type: "session.step.ended",
+        data: { sessionID, tokens: { input: 35_000, output: 800, reasoning: 0, cache: { read: 15_000, write: 0 } } },
+      })
+      await vi.waitFor(
+        async () => {
+          expect((await harness.panelGet({ sessionID })).stats).toMatchObject({
+            steps: 2,
+            input: 80_000,
+            output: 1_300,
+            cached: 25_000,
+            lastInput: 50_000,
+            tools: [{ name: "read", count: 1 }],
+          })
+        },
+        { timeout: 2000, interval: 50 },
+      )
+
+      // 第 1 次压缩完成：清掉过期 lastInput，累计值完整保留，并推送面板更新
+      await harness.push({ type: "session.compaction.ended", data: { sessionID, status: "completed" } })
+      await vi.waitFor(
+        async () => {
+          const panel = await harness.panelGet({ sessionID })
+          expect(panel.stats.lastInput).toBeUndefined()
+          expect(panel.stats.steps).toBe(2)
+          expect(panel.stats.input).toBe(80_000)
+          expect(panel.stats.output).toBe(1_300)
+          expect(panel.stats.cached).toBe(25_000)
+          expect(panel.stats.tools).toEqual([{ name: "read", count: 1 }])
+        },
+        { timeout: 2000, interval: 50 },
+      )
+
+      // 第 2 轮：压缩后新 step（小上下文）+ edit 工具，随后第 2 次压缩
+      await harness.push({
+        type: "session.step.ended",
+        data: { sessionID, tokens: { input: 4_000, output: 300, reasoning: 0, cache: { read: 1_000, write: 0 } } },
+      })
+      await harness.toolAfter({ tool: "edit", sessionID })
+      await vi.waitFor(
+        async () => {
+          expect((await harness.panelGet({ sessionID })).stats).toMatchObject({
+            steps: 3,
+            input: 85_000,
+            output: 1_600,
+            cached: 26_000,
+            lastInput: 5_000,
+          })
+          const names = (await harness.panelGet({ sessionID })).stats.tools.map((t) => `${t.name}:${String(t.count)}`)
+          expect(names.sort()).toEqual(["edit:1", "read:1"])
+        },
+        { timeout: 2000, interval: 50 },
+      )
+      await harness.push({ type: "session.compaction.ended", data: { sessionID, status: "completed" } })
+      await vi.waitFor(
+        async () => {
+          expect((await harness.panelGet({ sessionID })).stats.lastInput).toBeUndefined()
+        },
+        { timeout: 2000, interval: 50 },
+      )
+
+      // 第 3 轮：再次压缩前的新 step + 正常结束，落盘统计完全一致
+      await harness.push({
+        type: "session.step.ended",
+        data: { sessionID, tokens: { input: 3_000, output: 200, reasoning: 0, cache: { read: 500, write: 0 } } },
+      })
+      await harness.push({ type: "session.execution.succeeded", data: { sessionID } })
+      await vi.waitFor(
+        async () => {
+          expect(await loadStats(harness.storage, sessionID)).toMatchObject({
+            steps: 4,
+            input: 88_500,
+            output: 1_800,
+            cached: 26_500,
+            lastInput: 3_500,
+            tools: { read: 1, edit: 1 },
+          })
+        },
+        { timeout: 2000, interval: 50 },
+      )
+      expect(harness.panelEmits().length).toBeGreaterThanOrEqual(1)
+    } finally {
+      await harness.close()
+    }
+  })
 })

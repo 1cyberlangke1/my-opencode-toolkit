@@ -206,6 +206,13 @@ export default Plugin.define({
           await stats.recordStep(sessionID, step)
           return
         }
+        if (event.type === "session.compaction.ended") {
+          const sessionID = readEventSessionID(event)
+          if (sessionID === undefined) return
+          await stats.recordCompaction(sessionID)
+          emitPanelUpdated(sessionID)
+          return
+        }
         if (event.type === "session.deleted") {
           const sessionID = readEventSessionID(event)
           if (sessionID === undefined) return

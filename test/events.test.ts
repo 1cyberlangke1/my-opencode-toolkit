@@ -24,6 +24,7 @@ describe("HANDLED_EVENT_TYPES", () => {
       "session.step.ended",
       "session.step.failed",
       "session.usage.updated",
+      "session.compaction.ended",
       "session.moved",
       "permission.asked",
     ]

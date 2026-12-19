@@ -214,6 +214,12 @@ export async function buildStats(
   const tools: Record<string, number> = {}
 
   for (const message of messages) {
+    // 已完成的压缩会缩减当前上下文：累计统计保持纯加法不变，但压缩前的 lastInput 已过期。
+    if (message.type === "compaction") {
+      const status = (message as { readonly status?: unknown }).status
+      if (status === undefined || status === "completed") lastInput = undefined
+      continue
+    }
     if (message.type !== "assistant") continue
     steps += 1
     const tokens = message.tokens

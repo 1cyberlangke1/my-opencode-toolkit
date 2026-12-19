@@ -61,6 +61,10 @@ export function isOwnSessionEvent(
 ): boolean {
   if (
     event.type !== "session.idle" &&
+    event.type !== "session.compaction.ended" &&
+    event.type !== "session.execution.succeeded" &&
+    event.type !== "session.execution.failed" &&
+    event.type !== "session.execution.interrupted" &&
     event.type !== "session.step.ended" &&
     event.type !== "session.step.failed" &&
     event.type !== "session.usage.updated"

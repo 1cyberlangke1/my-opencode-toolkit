@@ -37,6 +37,8 @@ export type StatsTracker = {
   recordTool(sessionID: string, tool: string): Promise<void>
   /** 输入：会话 + token 增量；输出：无。预期：步数 +1，token 累加，只改内存工作副本。 */
   recordStep(sessionID: string, delta: StatsStepDelta): Promise<void>
+  /** 输入：会话；输出：无。预期：压缩完成后清除过期的 lastInput 并刷盘，保留累计统计不变。 */
+  recordCompaction(sessionID: string): Promise<void>
   /** 输入：会话；输出：面板用的统计快照。预期：先刷盘；首次读取从完整历史重建并落盘。 */
   statsForPanel(sessionID: string): Promise<SessionStats>
   /** 输入：会话；输出：无。预期：把该会话的脏工作副本合并写入 storage。 */
@@ -242,6 +244,19 @@ export function createStatsTracker(ctx: Plugin.Context): StatsTracker {
         stats.cached += delta.cached
         if (delta.input > 0) stats.lastInput = delta.input
         if (delta.cached > 0) stats.lastCachedAt = Date.now()
+      })
+    },
+    recordCompaction(sessionID) {
+      return runSerial(STATS_CHAINS, sessionID, async () => {
+        if (deleted.has(sessionID)) return
+        if (!(await ownsSession(ctx, sessionID))) return
+        const entry = await ensureBuffer(sessionID)
+        if (entry.stats.lastInput !== undefined) {
+          delete entry.stats.lastInput
+          entry.dirty = true
+          dirty.add(sessionID)
+        }
+        if (entry.dirty) await persist(sessionID, entry)
       })
     },
     statsForPanel,
