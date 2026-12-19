@@ -44,9 +44,8 @@ jobs:
       - run: pnpm test:tui
       - run: pnpm check:package
 
-  # 用真的 opencode 按 npm 安装形态加载插件：插件加载失败就让 CI 红，发布也被 needs 挡住。
+  # 与 check 并行起跑：公开仓库并发免费，不再干等三平台 check 结束才验插件加载。
   plugin-load:
-    needs: check
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -81,11 +80,33 @@ jobs:
       # prepack 会跑 build:tui，产物口径与发布一致。
       - run: bun scripts/ci-plugin-load.mjs
 
-  # 真实 opencode + 假 provider 的端到端链路，外加真实 TUI（PTY）交互。
+  # 真实 opencode + 假 provider 的端到端链路：拆成 3 路并行分片并与 check 同时起跑。
   e2e:
-    needs: check
+    name: e2e (${{ matrix.shard }})
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - shard: server
+            run: |
+              bun scripts/e2e-load.mjs
+              bun scripts/e2e-tool-visibility.mjs
+              bun scripts/e2e-synthetic.mjs
+              bun scripts/e2e-synthetic.mjs --compact
+              bun scripts/e2e-time.mjs
+              bun scripts/e2e-settings-sync.mjs
+              bun scripts/e2e-sessions.mjs
+          - shard: tui
+            run: |
+              pnpm build:tui
+              bun scripts/e2e-provider.mjs
+              bun scripts/e2e-tui.mjs
+          - shard: update
+            run: |
+              pnpm build:tui
+              bun scripts/e2e-update.mjs
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -116,19 +137,5 @@ jobs:
       - run: opencode --version
 
       - run: pnpm install --frozen-lockfile
-      - run: pnpm build:tui
-      - run: bun scripts/e2e-load.mjs
-      - run: bun scripts/e2e-tool-visibility.mjs
-      - run: bun scripts/e2e-synthetic.mjs
-      - run: bun scripts/e2e-synthetic.mjs --compact
-      - run: bun scripts/e2e-time.mjs
-      # 外部文件修改与项目层配置实时自动同步。
-      - run: bun scripts/e2e-settings-sync.mjs
-      # 自定义提供商拉取、模糊匹配、128k 兜底与 AST 写入。
-      - run: bun scripts/e2e-provider.mjs
-      # 会话管理与定时清理：真实 OpenCode 服务端创建、列表、单删与按保留天数批量清理。
-      - run: bun scripts/e2e-sessions.mjs
-      # 真实 TUI（PTY）：设置菜单必须能在实际客户端里打开并交互。
-      - run: bun scripts/e2e-tui.mjs
-      # 更新菜单：本地假 registry + 假 opencode，验证确认/进度/失败三条界面路径。
-      - run: bun scripts/e2e-update.mjs
+      - name: Run ${{ matrix.shard }} e2e
+        run: ${{ matrix.run }}
