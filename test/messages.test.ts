@@ -12,10 +12,6 @@ describe("isSyntheticUserMessage", () => {
   it("真实用户消息不算", () => {
     expect(isSyntheticUserMessage({ type: "user", metadata: {} })).toBe(false)
     expect(isSyntheticUserMessage({ type: "user" })).toBe(false)
-    expect(isSyntheticUserMessage({ type: "user", metadata: { goalContinuation: false } })).toBe(false)
   })
 
-  it("助手消息即使带标记也不算", () => {
-    expect(isSyntheticUserMessage({ type: "assistant", metadata: { goalContinuation: true } })).toBe(false)
-  })
 })

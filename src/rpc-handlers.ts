@@ -1,6 +1,5 @@
 import type { Plugin } from "@opencode/plugin"
 
-import type { GoalController } from "./goal/controller.ts"
 import type { ProviderService } from "./provider/service.ts"
 import type { CustomProviderConfig, KnownModelRef } from "./provider/types.ts"
 import type { SchedulingHandle } from "./scheduling/index.ts"
@@ -32,7 +31,6 @@ function readLayers(input: unknown): readonly string[] | undefined {
 /** 输入：无；输出：空面板。预期：会话不属于本实例时返回它，而不是别的目录的数据。 */
 function emptyPanel(): PanelData {
   return {
-    goal: null,
     loops: [],
     jobs: [],
     stats: { steps: 0, input: 0, output: 0, cached: 0, hitRate: 0, subagents: 0, lastTool: null, tools: [] },
@@ -103,7 +101,6 @@ export async function listKnownModels(ctx: Plugin.Context): Promise<readonly Kno
 /** RPC 注册参数。 */
 export type ToolkitRpcArgs = {
   readonly ctx: Plugin.Context
-  readonly goalController: GoalController
   readonly scheduling: SchedulingHandle
   readonly stats: StatsTracker
   /** 子代理列表短缓存；TTL 内复用，会话事件/面板刷新时由 setup 失效。 */
@@ -120,7 +117,7 @@ export type ToolkitRpcArgs = {
  *       再按会话返回目标/循环/任务/统计/子代理。
  */
 export async function registerToolkitRpc(args: ToolkitRpcArgs) {
-  const { ctx, goalController, scheduling, stats, subagents: subagentCache, providerService } = args
+  const { ctx, scheduling, stats, subagents: subagentCache, providerService } = args
 
   return ctx.rpc.register(ToolkitRpc, {
     settingsGet: async (input) => {
@@ -145,32 +142,13 @@ export async function registerToolkitRpc(args: ToolkitRpcArgs) {
       // RPC 可能被任意实例接收；不属于本实例的会话读不到数据，直接返回空面板。
       if (sessionID.length > 0 && !(await ownsSession(ctx, sessionID))) return emptyPanel()
 
-      // 面板是自然刷盘点；统计、目标、子代理三路互不依赖，并行取数不改变任一路的先后语义。
-      // 预期：`hasNoGoal` 否定缓存命中时连 `getGoal` 的存储读都省掉；子代理列表只翻一次页（另有 1.5s TTL）。
-      const [currentStats, current, subagents] = await Promise.all([
+      const [currentStats, subagents] = await Promise.all([
         sessionID.length > 0 ? stats.statsForPanel(sessionID) : Promise.resolve(undefined),
-        sessionID.length > 0 && goalController.hasNoGoal?.(sessionID) === true
-          ? Promise.resolve(null)
-          : goalController.getGoal(sessionID),
         subagentCache.list(sessionID),
       ])
       const statsValue = currentStats ?? emptyStats()
 
       return {
-        goal:
-          current === null
-            ? null
-            : {
-                objective: current.objective,
-                status: current.status,
-                tokensUsed: current.tokensUsed,
-                timeUsedSeconds: current.timeUsedSeconds,
-                updatedAt: current.updatedAt,
-                ...(current.inputTokens === undefined ? {} : { inputTokens: current.inputTokens }),
-                ...(current.outputTokens === undefined ? {} : { outputTokens: current.outputTokens }),
-                ...(current.cachedTokens === undefined ? {} : { cachedTokens: current.cachedTokens }),
-                ...(current.tokenBudget === undefined ? {} : { tokenBudget: current.tokenBudget }),
-              },
         loops: scheduling.scheduler.listLoops(sessionID).map((loop) => ({
           id: loop.id,
           mode: loop.mode,

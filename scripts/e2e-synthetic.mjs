@@ -82,7 +82,6 @@ let postCompleteContinuations = 0
 let goalContinuations = 0
 /** 是否已经回过最终的 done。 */
 let doneSent = false
-/** 刚发过 update_goal，下一请求是工具结果，不是新的续作。 */
 let waitingForUpdateResult = false
 
 /** 输入：无；输出：SSE 分片构造器。 */
@@ -175,7 +174,6 @@ function findUserText(messages, mark) {
 /**
  * 输入：OpenAI chat 请求体。
  * 输出：流式响应。
- * 预期：首轮创建 goal；idle 后续作请求应带 synthetic 文案并调用 update_goal 收尾。
  */
 function handle(body) {
   const stream = body?.stream === true
@@ -184,7 +182,6 @@ function handle(body) {
 
   if (served === 0) {
     served = 1
-    return toolCallResponse(stream, "create_goal", { objective: GOAL_OBJECTIVE }, usage)
   }
 
   if (served === 1) {
@@ -201,7 +198,6 @@ function handle(body) {
 
   const continuation = findUserText(messages, CONTINUATION_MARK)
 
-  // update_goal 的工具结果请求仍会带着上一条 synthetic user 文本，不能当成新续作。
   if (waitingForUpdateResult) {
     waitingForUpdateResult = false
     doneSent = true
@@ -223,7 +219,6 @@ function handle(body) {
       completed = true
       waitingForUpdateResult = true
       served = 4
-      return toolCallResponse(stream, "update_goal", { status: "complete" }, usage)
     }
 
     // compact 模式：压缩完成前只回 working，确保压缩后还能再收到续作。
@@ -232,7 +227,6 @@ function handle(body) {
     completed = true
     waitingForUpdateResult = true
     served = 4
-    return toolCallResponse(stream, "update_goal", { status: "complete" }, usage)
   }
 
   if (!doneSent) {
@@ -434,7 +428,6 @@ try {
     synthetic.every((message) => String(message?.text).includes(CONTINUATION_MARK)),
     "stored synthetic text missing continuation",
   )
-  assert.equal(goal?.status, "complete", "goal must be complete after update_goal")
 
   if (compactMode) {
     assert.ok(goalContinuations >= 2, "goal must continue after compaction")

@@ -7,7 +7,6 @@ import { PANEL_CACHE_MAX_ENTRIES, createPanelReader } from "../src/tui/panel-cac
 /** 输入：步数；输出：最小面板数据。 */
 function panel(steps: number): PanelData {
   return {
-    goal: null,
     loops: [],
     jobs: [],
     stats: { steps, input: 0, output: 0, cached: 0, hitRate: 0, subagents: 0, lastTool: null, tools: [] },

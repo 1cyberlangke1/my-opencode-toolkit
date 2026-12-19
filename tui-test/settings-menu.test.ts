@@ -89,14 +89,14 @@ describe("buildSettingsTabs (single-window two-pane)", () => {
   test("父功能关闭时侧栏子项置灰但仍可切换写回", async () => {
     const h = makeTabsHarness({
       ...DEFAULT_SETTINGS,
-      goal: { ...DEFAULT_SETTINGS.goal, enabled: false, showInSidebar: true },
+      scheduling: { ...DEFAULT_SETTINGS.scheduling, enabled: false, showInSidebar: true },
     })
-    const row = h.findRow("goal.showInSidebar")
+    const row = h.findRow("scheduling.showInSidebar")
     expect(row.kind).toBe("toggle")
     if (row.kind !== "toggle") return
     expect(row.dimmed).toBe(true)
     await row.onToggle()
-    expect(h.getCurrent().goal.showInSidebar).toBe(false)
+    expect(h.getCurrent().scheduling.showInSidebar).toBe(false)
   })
 
   test("时间感知：步进、模式切换与非法间隔/时区校验", async () => {

@@ -2,7 +2,7 @@ import type { Plugin } from "@opencode/plugin"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { MemoryStore } from "./helpers.ts"
-import { createSessionRoles } from "../src/goal/session-role.ts"
+import { createSessionRoles } from "../src/shared/session-role.ts"
 import { ownsSession } from "../src/shared/session.ts"
 import { clearTimeFormatterCache, formatTime, formatTimeSafe, isValidTimezone, createTimePulse } from "../src/time/index.ts"
 

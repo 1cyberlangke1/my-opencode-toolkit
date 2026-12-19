@@ -18,23 +18,6 @@ const ToolCountsJson = {
 } as const
 
 /** 面板里的目标摘要。 */
-const PanelGoalJson = {
-  type: "object",
-  properties: {
-    objective: { type: "string" },
-    status: { type: "string", enum: ["active", "paused", "blocked", "budget_limited", "complete"] },
-    tokensUsed: { type: "number" },
-    inputTokens: { type: "number" },
-    outputTokens: { type: "number" },
-    cachedTokens: { type: "number" },
-    tokenBudget: { type: "number" },
-    timeUsedSeconds: { type: "number" },
-    updatedAt: { type: "number" },
-  },
-  required: ["objective", "status", "tokensUsed", "timeUsedSeconds", "updatedAt"],
-  additionalProperties: false,
-} as const
-
 /** 面板里的循环摘要。 */
 const PanelLoopJson = {
   type: "object",
@@ -119,13 +102,12 @@ export const PanelSubagentDetailJson = {
 export const PanelOutputJson = {
   type: "object",
   properties: {
-    goal: { anyOf: [PanelGoalJson, { type: "null" }] },
     loops: { type: "array", items: PanelLoopJson },
     jobs: { type: "array", items: PanelJobJson },
     stats: PanelStatsJson,
     subagents: { type: "array", items: PanelSubagentJson },
   },
-  required: ["goal", "loops", "jobs", "stats", "subagents"],
+  required: ["loops", "jobs", "stats", "subagents"],
   additionalProperties: false,
 } as const
 

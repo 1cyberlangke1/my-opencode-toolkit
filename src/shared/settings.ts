@@ -28,12 +28,6 @@ export type NotificationSettings = {
 }
 
 /** 持久目标开关。 */
-export type GoalSettings = {
-  readonly enabled: boolean
-  /** 是否在侧栏显示目标分区；关闭不影响功能。 */
-  readonly showInSidebar: boolean
-}
-
 /** 定时任务开关。 */
 export type SchedulingSettings = {
   readonly enabled: boolean
@@ -114,7 +108,6 @@ export type Settings = {
   /** 插件总开关；关掉后不注册工具、不注入、不通知。 */
   readonly enabled: boolean
   readonly notification: NotificationSettings
-  readonly goal: GoalSettings
   readonly scheduling: SchedulingSettings
   readonly sidebar: SidebarSettings
   readonly contextStats: ContextStatsSettings
@@ -143,7 +136,6 @@ export const DEFAULT_SETTINGS: Settings = {
     onPermission: true,
     onlyMainSession: true,
   },
-  goal: { enabled: false, showInSidebar: true },
   scheduling: { enabled: true, showInSidebar: true },
   sidebar: {
     showTools: false,
@@ -187,7 +179,6 @@ export const DEFAULT_SETTINGS: Settings = {
 export function normalizeSettings(raw: unknown): Settings {
   const record = asRecord(raw) ?? {}
   const notification = asRecord(record["notification"]) ?? {}
-  const goal = asRecord(record["goal"]) ?? {}
   const scheduling = asRecord(record["scheduling"]) ?? {}
   const sidebar = asRecord(record["sidebar"]) ?? {}
   const contextStats = asRecord(record["contextStats"]) ?? {}
@@ -210,10 +201,6 @@ export function normalizeSettings(raw: unknown): Settings {
         notification["onlyMainSession"],
         DEFAULT_SETTINGS.notification.onlyMainSession,
       ),
-    },
-    goal: {
-      enabled: readBoolean(goal["enabled"], DEFAULT_SETTINGS.goal.enabled),
-      showInSidebar: readBoolean(goal["showInSidebar"], DEFAULT_SETTINGS.goal.showInSidebar),
     },
     scheduling: {
       enabled: readBoolean(scheduling["enabled"], DEFAULT_SETTINGS.scheduling.enabled),

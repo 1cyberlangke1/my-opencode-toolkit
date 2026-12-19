@@ -31,8 +31,6 @@ describe("loadSettings", () => {
     writeFileSync(path, '{ "lang": "zh", "goal": { "enabled": false } }', "utf8")
     const got = await loadSettings(ctx)
     expect(got.lang).toBe("zh")
-    expect(got.goal.enabled).toBe(false)
-    expect(got.goal.showInSidebar).toBe(DEFAULT_SETTINGS.goal.showInSidebar)
   })
 
   it("短 TTL 内命中缓存，清空后重新读盘", async () => {

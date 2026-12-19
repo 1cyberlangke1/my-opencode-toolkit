@@ -4,7 +4,7 @@ import { isIdleEvent, readEventData, readEventSessionID } from "../shared/events
 import { asRecord } from "../shared/json.ts"
 import { sameLocation, type SessionIdentity, type SessionLocation } from "../shared/session.ts"
 import { capTimerDelay } from "../shared/timer.ts"
-import type { SessionRoles } from "../goal/session-role.ts"
+import type { SessionRoles } from "../shared/session-role.ts"
 import { claimCronMessage, releaseCronMessage, releaseSessionClaims } from "./fire-lock.ts"
 import { createSyntheticInjector } from "./inject.ts"
 import { isPlanSession } from "./plan.ts"

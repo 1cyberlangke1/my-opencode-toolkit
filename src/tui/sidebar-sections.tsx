@@ -9,7 +9,7 @@ import { formatAgo, formatCountdown, formatTokens, truncate } from "./format.ts"
 import { MAX_VISIBLE_DETAIL_TOOLS, MAX_VISIBLE_SCHEDULES, MAX_VISIBLE_SUBAGENTS, MAX_VISIBLE_TOOLS, capList, moreLabel } from "./layout.ts"
 
 /** 侧栏分区；每个分区注册成独立 slot，由宿主 gap 产生空行。 */
-export type SidebarSection = "goal" | "scheduling" | "tools" | "subagents"
+export type SidebarSection = "scheduling" | "tools" | "subagents"
 
 /**
  * 输入：侧栏主体算好的状态与格式化函数。
@@ -21,9 +21,6 @@ export type SidebarSectionView = {
   readonly copy: () => Messages
   readonly now: () => number
   readonly panel: Accessor<PanelData | null>
-  readonly goal: () => PanelData["goal"]
-  readonly goalOpen: () => boolean
-  readonly toggleGoal: () => void
   readonly schedulingOpen: () => boolean
   readonly toggleScheduling: () => void
   readonly toolsOpen: () => boolean
@@ -32,8 +29,6 @@ export type SidebarSectionView = {
   readonly toggleSubagents: () => void
   readonly expanded: () => ReadonlySet<string>
   readonly details: () => Readonly<Record<string, PanelSubagentDetail | "loading" | "error">>
-  readonly goalTimeMs: () => number
-  readonly goalUsageText: () => string
   readonly jobSchedule: (job: PanelJob) => string
   readonly subagents: () => readonly PanelSubagent[]
   readonly visibleTools: () => readonly { readonly name: string; readonly count: number }[]
@@ -44,52 +39,10 @@ export type SidebarSectionView = {
   readonly success: () => RGBA
   readonly error: () => RGBA
   readonly lampColor: (color: RGBA, breathing: boolean) => string | RGBA
-  readonly goalStatusColor: (status: string) => RGBA
   readonly subagentStatusColor: (outcome: PanelSubagent["outcome"]) => RGBA
-  readonly statusLabel: (text: Messages, status: string) => string
   readonly labelRow: (label: string, value: string, color?: string | RGBA) => JSX.Element
   readonly sectionHeader: (label: string, open: boolean, toggle: () => void, trailing?: JSX.Element) => JSX.Element
   readonly toggleSubagent: (subagent: PanelSubagent) => void
-}
-
-/** 输入：侧栏视图；输出：目标分区。预期：仅 section 为 goal 且开关开启且有目标时渲染。 */
-export function GoalSection(props: { readonly view: SidebarSectionView }) {
-  const { settings, copy, goal, goalOpen, toggleGoal, lampColor, goalStatusColor, statusLabel, labelRow, sectionHeader, goalUsageText, goalTimeMs } = props.view
-  return (
-          <Show
-            when={
-              settings().goal.enabled &&
-              settings().goal.showInSidebar &&
-              goal() !== null
-            }
-          >
-            <box flexDirection="column" gap={0}>
-              {sectionHeader(
-                // 官方已内置 /goal，本插件的目标功能已弃用；标题标记提示用户迁移。
-                `${copy().panel.goal}${copy().menu.deprecatedSuffix}`,
-                goalOpen(),
-                () => {
-                  toggleGoal()
-                },
-                (
-                  <text fg={lampColor(goalStatusColor(goal()?.status ?? ""), goal()?.status === "active")}>●</text>
-                ),
-              )}
-              <Show when={goalOpen()}>
-                <box paddingLeft={2} flexDirection="column" gap={0}>
-                  {labelRow(copy().panel.goal, truncate(goal()?.objective ?? "", 22))}
-                  {labelRow(
-                    copy().panel.state,
-                    statusLabel(copy(), goal()?.status ?? ""),
-                    goalStatusColor(goal()?.status ?? ""),
-                  )}
-                  {labelRow(copy().panel.usage, goalUsageText())}
-                  {labelRow(copy().panel.time, formatCountdown(goalTimeMs()))}
-                </box>
-              </Show>
-            </box>
-          </Show>
-  )
 }
 
 /** 输入：侧栏视图；输出：定时任务分区。预期：仅 section 为 scheduling 且开关开启且有任务时渲染。 */

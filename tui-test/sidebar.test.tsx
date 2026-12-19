@@ -117,38 +117,6 @@ function findSpanOnLine(app: Awaited<ReturnType<typeof mount>>, lineText: string
 }
 
 describe("sidebar panel", () => {
-  test("渲染目标、缓存、工具与调度数量", async () => {
-    const app = await mount("en")
-    const frame = await app.waitForFrame((text) => text.includes("ship it"))
-
-    expect(frame).toContain("Goal")
-    expect(frame).toContain("ship it")
-    expect(frame).toContain("↑ 46.9M ↓ 113.6K ♻  46.7M")
-    expect(frame).toContain("read")
-    expect(frame).toContain("very_long_tool_name")
-    expect(frame).not.toContain("zero")
-    expect(frame).not.toContain("+1")
-    expect(frame).toContain("Scheduled")
-    expect(frame).toContain("Every hour")
-    // 到期时间要显示出来，否则 7 天后任务静默消失没人知道喵。
-    expect(frame).toContain("3d left")
-    expect(frame).toMatch(/Once at \d\d-\d\d \d\d:\d\d/)
-    expect(frame).toContain("one shot")
-    expect(frame).toContain("loop prompt")
-    expect(frame).toContain("job prompt")
-    // goal 分区标题带弃用后缀。
-    expect(frame).toContain("Goal (deprecated) ●")
-    expect(frame).toContain("Subagents (● 1)")
-    expect(frame).toContain("review")
-    expect(frame).toContain("Tools (2)")
-    expect(frame).toContain("[read](2)")
-    expect(frame).toContain("[very_long_tool_name](1)")
-    expect(frame).toMatch(/\n\s*\n[^\n]*Scheduled/)
-    expect(frame).toMatch(/\n\s*\n[^\n]*Tools \(2\)/)
-    expect(frame).not.toContain("41.67%")
-
-    await app.dispose()
-  })
 
   test("子代理灯：运行=绿呼吸、失败=红常亮，标题两盏计数灯", async () => {
     const panel: PanelData = {
@@ -221,16 +189,6 @@ describe("sidebar panel", () => {
     await app.dispose()
   })
 
-  test("目标为空时整个目标分区不渲染", async () => {
-    const app = await mount("en", { ...PANEL, goal: null })
-    const frame = await app.waitForFrame((text) => text.includes("Tools (2)"))
-
-    expect(frame).not.toContain("Goal")
-    expect(frame).not.toContain("No goal")
-    expect(frame).not.toContain("none")
-
-    await app.dispose()
-  })
 
   test("showTools 默认关闭：不显式开启时工具分区不渲染", async () => {
     // DEFAULT_SETTINGS 中 showTools=false 且 showSubagents=false；验证默认均不渲染。
@@ -275,15 +233,4 @@ describe("sidebar panel", () => {
     ).toBe(false)
   })
 
-  test("中文设置渲染中文标签", async () => {
-    const app = await mount("zh")
-    const frame = await app.waitForFrame((text) => text.includes("目标"))
-
-    expect(frame).toContain("目标")
-    expect(frame).toContain("ship it")
-    expect(frame).toContain("子代理")
-    expect(frame).toContain("review")
-
-    await app.dispose()
-  })
 })

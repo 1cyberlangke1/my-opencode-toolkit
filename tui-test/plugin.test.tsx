@@ -73,7 +73,6 @@ function fakeContext(options: {
         providersGet: () => Promise.resolve({ ok: true, providers: [] }),
         panelGet: () =>
           Promise.resolve({
-            goal: null,
             loops: [],
             jobs: [],
             stats: { steps: 0, input: 0, output: 0, cached: 0, hitRate: 0, subagents: 0, lastTool: null, tools: [] },

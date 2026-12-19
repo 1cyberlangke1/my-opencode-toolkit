@@ -31,7 +31,6 @@ import type { ToolkitRpcClient } from "./rpc-types.ts"
 
 export type {
   PanelData,
-  PanelGoal,
   PanelJob,
   PanelLoop,
   PanelStats,

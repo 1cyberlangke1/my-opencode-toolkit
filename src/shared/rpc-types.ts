@@ -6,18 +6,6 @@ import type {
 } from "../provider/types.ts"
 
 /** 面板目标摘要。 */
-export type PanelGoal = {
-  readonly objective: string
-  readonly status: string
-  readonly tokensUsed: number
-  readonly inputTokens?: number
-  readonly outputTokens?: number
-  readonly cachedTokens?: number
-  readonly tokenBudget?: number
-  readonly timeUsedSeconds: number
-  readonly updatedAt: number
-}
-
 /** 面板循环摘要。 */
 export type PanelLoop = {
   readonly id: string
@@ -81,7 +69,6 @@ export type PanelSubagentDetail = {
 
 /** 面板数据。 */
 export type PanelData = {
-  readonly goal: PanelGoal | null
   readonly loops: readonly PanelLoop[]
   readonly jobs: readonly PanelJob[]
   readonly stats: PanelStats

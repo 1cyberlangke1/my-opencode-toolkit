@@ -47,8 +47,6 @@ export const SETTING_UI_BINDINGS = {
   "notification.onQuestion": { kind: "menu", menu: "features" },
   "notification.onPermission": { kind: "menu", menu: "features" },
   "notification.onlyMainSession": { kind: "menu", menu: "features" },
-  "goal.enabled": { kind: "menu", menu: "features" },
-  "goal.showInSidebar": { kind: "menu", menu: "ui" },
   "scheduling.enabled": { kind: "menu", menu: "features" },
   "scheduling.showInSidebar": { kind: "menu", menu: "ui" },
   "sidebar.showTools": { kind: "menu", menu: "ui" },

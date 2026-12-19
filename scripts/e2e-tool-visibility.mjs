@@ -189,7 +189,6 @@ async function prompt(sessionID, text) {
 /** 输入：无；输出：最后一次请求的工具名。 */
 const lastTools = () => requests.at(-1)?.names ?? []
 
-const goalTools = ["create_goal", "get_goal", "update_goal"]
 const schedulingTools = ["cron_create", "cron_list", "cron_delete", "schedule_wakeup"]
 
 try {

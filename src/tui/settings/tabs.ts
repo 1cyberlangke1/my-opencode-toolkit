@@ -307,17 +307,6 @@ export function buildSettingsTabs(input: BuildToolkitTabsInput): readonly Settin
           editor: { ...settings.editor, showHint: !settings.editor.showHint },
         }),
     },
-    "goal.enabled": {
-      kind: "toggle",
-      id: "goal.enabled",
-      label: `${copy.menu.goal}${copy.menu.deprecatedSuffix}`,
-      value: settings.goal.enabled,
-      onToggle: () =>
-        update({
-          ...settings,
-          goal: { ...settings.goal, enabled: !settings.goal.enabled },
-        }),
-    },
     lang: {
       kind: "select",
       id: "lang",
@@ -362,18 +351,6 @@ export function buildSettingsTabs(input: BuildToolkitTabsInput): readonly Settin
         update({
           ...settings,
           sidebar: { ...settings.sidebar, showSubagents: !settings.sidebar.showSubagents },
-        }),
-    },
-    "goal.showInSidebar": {
-      kind: "toggle",
-      id: "goal.showInSidebar",
-      label: `${copy.menu.goal}${copy.menu.deprecatedSuffix}`,
-      dimmed: !settings.goal.enabled,
-      value: settings.goal.showInSidebar,
-      onToggle: () =>
-        update({
-          ...settings,
-          goal: { ...settings.goal, showInSidebar: !settings.goal.showInSidebar },
         }),
     },
     "contextStats.enabled": {
@@ -681,7 +658,6 @@ export function buildSettingsTabs(input: BuildToolkitTabsInput): readonly Settin
           isLastChild: true,
           onRun: () => input.onManageSessions?.(),
         },
-        rowByPath["goal.enabled"],
       ],
     },
     {
@@ -693,7 +669,6 @@ export function buildSettingsTabs(input: BuildToolkitTabsInput): readonly Settin
         rowByPath["scheduling.showInSidebar"],
         rowByPath["sidebar.showTools"],
         rowByPath["sidebar.showSubagents"],
-        rowByPath["goal.showInSidebar"],
         { kind: "header", id: "header-footer", label: copy.menu.footerHeader },
         rowByPath["contextStats.enabled"],
         rowByPath["contextStats.showInput"],

@@ -47,7 +47,6 @@ function assertSettingsInvariants(settings: Settings): void {
   expect(typeof settings.enabled).toBe("boolean")
   expect(typeof settings.notification.enabled).toBe("boolean")
   expect(typeof settings.notification.onComplete).toBe("boolean")
-  expect(typeof settings.goal.enabled).toBe("boolean")
   expect(typeof settings.scheduling.showInSidebar).toBe("boolean")
   expect(typeof settings.sidebar.showTools).toBe("boolean")
   expect(typeof settings.contextStats.showHitRate).toBe("boolean")

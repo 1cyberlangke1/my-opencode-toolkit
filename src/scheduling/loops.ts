@@ -8,7 +8,7 @@ import { capTimerDelay, MAX_TIMER_DELAY_MS } from "../shared/timer.ts"
 import { DEFAULT_MAX_AGE_DAYS, type Loop } from "./types.ts"
 import { createSyntheticInjector } from "./inject.ts"
 import { isPlanSession } from "./plan.ts"
-import type { SessionRoles } from "../goal/session-role.ts"
+import type { SessionRoles } from "../shared/session-role.ts"
 
 /** 注入消息的 metadata 标记。 */
 const LOOP_MARKER = "loopContinuation"

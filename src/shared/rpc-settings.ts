@@ -27,12 +27,6 @@ const SettingsFields = {
     required: ["enabled", "onComplete", "onQuestion", "onPermission", "onlyMainSession"],
     additionalProperties: false,
   },
-  goal: {
-    type: "object",
-    properties: { enabled: { type: "boolean" }, showInSidebar: { type: "boolean" } },
-    required: ["enabled", "showInSidebar"],
-    additionalProperties: false,
-  },
   scheduling: {
     type: "object",
     properties: { enabled: { type: "boolean" }, showInSidebar: { type: "boolean" } },
@@ -136,7 +130,6 @@ const SettingsRequired = [
   "lang",
   "enabled",
   "notification",
-  "goal",
   "scheduling",
   "sidebar",
   "contextStats",

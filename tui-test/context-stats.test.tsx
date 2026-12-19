@@ -11,7 +11,6 @@ import { ContextStats } from "../src/tui/main.tsx"
 /** 输入：无；输出：ContextStats 需要的最小假上下文。 */
 function fakeContext(): Context {
   const panel: PanelData = {
-    goal: null,
     loops: [],
     jobs: [],
     stats: {

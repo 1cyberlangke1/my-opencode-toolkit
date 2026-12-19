@@ -4,7 +4,7 @@ import { join } from "node:path"
 import type { Plugin } from "@opencode/plugin"
 
 import { localeOf, resolveMessages } from "../i18n/index.ts"
-import type { SessionRoles } from "../goal/session-role.ts"
+import type { SessionRoles } from "../shared/session-role.ts"
 import type { Lang } from "../shared/settings.ts"
 import { loadSettings } from "../shared/settings-store.ts"
 import type { LoopScheduler } from "./loops.ts"

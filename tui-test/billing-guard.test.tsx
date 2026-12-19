@@ -67,7 +67,6 @@ function fakeRuntime(input: {
   readonly now?: number
 }): TuiRuntime {
   const [panel] = createSignal<PanelData | null>({
-    goal: null,
     loops: [],
     jobs: [],
     stats: {
@@ -305,7 +304,6 @@ describe("BillingGuard", () => {
       modelID: "claude-test",
     })
     const [panel, setPanel] = createSignal<PanelData | null>({
-      goal: null,
       loops: [],
       jobs: [],
       stats: {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import type { Plugin } from "@opencode/plugin"
 
-import type { SessionRoles } from "../src/goal/session-role.ts"
+import type { SessionRoles } from "../src/shared/session-role.ts"
 import { createSyntheticInjector } from "../src/scheduling/inject.ts"
 
 /** 输入：无；输出：永远不是子代理的角色查询。 */

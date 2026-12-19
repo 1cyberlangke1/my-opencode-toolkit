@@ -1,6 +1,6 @@
 import type { Plugin } from "@opencode/plugin"
 
-import type { SessionRoles } from "../goal/session-role.ts"
+import type { SessionRoles } from "../shared/session-role.ts"
 import type { PluginEvent } from "../shared/events.ts"
 import type { ScannableStore } from "../shared/json.ts"
 import type { Lang } from "../shared/settings.ts"

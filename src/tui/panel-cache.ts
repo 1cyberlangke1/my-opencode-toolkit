@@ -126,9 +126,7 @@ export function createTuiRuntime(input: {
   const syncPulseTimer = (): void => {
     if (disposed) return
     const data = panel()
-    const active =
-      data !== null &&
-      (data.goal?.status === "active" || data.subagents.some((item) => item.outcome === undefined))
+    const active = data?.subagents.some((item) => item.outcome === undefined) ?? false
     if (active) {
       if (pulseTimer === undefined) {
         pulseTimer = setInterval(() => setPulse(Date.now() % PULSE_PERIOD_MS), PULSE_MS)

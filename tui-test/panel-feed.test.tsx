@@ -10,7 +10,6 @@ import { createPanelFeed, createTuiRuntime } from "../src/tui/panel-cache.ts"
 /** 输入：步数；输出：最小面板数据。 */
 function panel(steps: number): PanelData {
   return {
-    goal: null,
     loops: [],
     jobs: [],
     stats: {

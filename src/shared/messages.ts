@@ -1,7 +1,7 @@
 import type { Plugin } from "@opencode/plugin"
 
 /** 兼容 user 类型注入的标记；当前自动注入走 synthetic，不再依赖这些标记。 */
-export const SYNTHETIC_MARKERS = ["goalContinuation", "cronContinuation", "loopContinuation"] as const
+export const SYNTHETIC_MARKERS = ["cronContinuation", "loopContinuation"] as const
 
 /**
  * 输入：一条消息。

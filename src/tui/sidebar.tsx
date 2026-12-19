@@ -2,14 +2,13 @@ import type { Context } from "@opencode/plugin/tui/context"
 import { Match, Switch, createMemo, createSignal, onCleanup, type JSX } from "solid-js"
 
 import type { Messages } from "../i18n/index.ts"
-import { formatTokens } from "./format.ts"
 import type { Settings } from "../shared/settings.ts"
 import { toolkitRpc, type PanelData, type PanelJob, type PanelSubagent, type PanelSubagentDetail } from "../shared/rpc.ts"
 import { dim } from "./color.ts"
 import { formatDateTime, padRight } from "./format.ts"
 import { PULSE_PERIOD_MS, createTuiRuntime, panelRpcOptions as rpcOptions, type TuiRuntime } from "./panel-cache.ts"
 import { formatCronHuman } from "../scheduling/cron.ts"
-import { GoalSection, SchedulingSection, SubagentsSection, ToolsSection, type SidebarSection, type SidebarSectionView } from "./sidebar-sections.tsx"
+import { SchedulingSection, SubagentsSection, ToolsSection, type SidebarSection, type SidebarSectionView } from "./sidebar-sections.tsx"
 
 export type { SidebarSection } from "./sidebar-sections.tsx"
 
@@ -56,7 +55,6 @@ export function Sidebar(props: {
   const panel = runtime.panel
   const now = runtime.now
   const pulse = runtime.pulse
-  const [goalOpen, setGoalOpen] = createSignal(true)
   const [schedulingOpen, setSchedulingOpen] = createSignal(true)
   const [toolsOpen, setToolsOpen] = createSignal(true)
   const [subagentsOpen, setSubagentsOpen] = createSignal(true)
@@ -85,16 +83,6 @@ export function Sidebar(props: {
   }
 
   /** 输入：状态字符串；输出：本地化状态名。 */
-  const statusLabel = (text: Messages, status: string): string => text.panel.status[status] ?? status
-
-  /** 输入：状态字符串；输出：目标状态颜色。 */
-  const goalStatusColor = (status: string) => {
-    if (status === "active") return success()
-    if (status === "complete") return info()
-    if (status === "paused" || status === "budget_limited") return warning()
-    if (status === "blocked") return error()
-    return base()
-  }
 
   /** 输入：子代理 outcome；输出：状态颜色。预期：跑=绿呼吸，成功=青，失败=红，中断=黄。 */
   const subagentStatusColor = (outcome: PanelSubagent["outcome"]) => {
@@ -192,29 +180,8 @@ export function Sidebar(props: {
     }
   }
 
-  const goal = (): PanelData["goal"] => panel()?.goal ?? null
   /** 输入：无；输出：目标已用毫秒。预期：active 时按 updatedAt 每秒递增。 */
-  const goalTimeMs = (): number => {
-    const current = goal()
-    if (current === null) return 0
-    const baseMs = current.timeUsedSeconds * 1000
-    const extra = current.status === "active" ? Math.max(0, now() - current.updatedAt * 1000) : 0
-    return baseMs + extra
-  }
   /** 输入：无；输出：目标用量文本。预期：有拆分时用 ↑/↓/♻ 紧凑格式；♻ 后两个空格。 */
-  const goalUsageText = (): string => {
-    const current = goal()
-    if (current === null) return ""
-    const budget = current.tokenBudget === undefined ? "" : ` / ${formatTokens(current.tokenBudget)}`
-    if (
-      current.inputTokens === undefined ||
-      current.outputTokens === undefined ||
-      current.cachedTokens === undefined
-    ) {
-      return `${formatTokens(current.tokensUsed)}${budget}`
-    }
-    return `↑ ${formatTokens(current.inputTokens)} ↓ ${formatTokens(current.outputTokens)} ♻  ${formatTokens(current.cachedTokens)}${budget}`
-  }
   const subagents = (): readonly PanelSubagent[] => panel()?.subagents ?? []
   /** 输入：无；输出：按状态单趟统计的子代理计数。
    * 预期：面板变化时只扫一遍列表，四盏灯共用同一份结果喵。 */
@@ -276,9 +243,6 @@ export function Sidebar(props: {
     copy: props.copy,
     now,
     panel,
-    goal,
-    goalOpen,
-    toggleGoal: () => setGoalOpen(!goalOpen()),
     schedulingOpen,
     toggleScheduling: () => setSchedulingOpen(!schedulingOpen()),
     toolsOpen,
@@ -287,8 +251,6 @@ export function Sidebar(props: {
     toggleSubagents: () => setSubagentsOpen(!subagentsOpen()),
     expanded,
     details,
-    goalTimeMs,
-    goalUsageText,
     jobSchedule,
     subagents,
     visibleTools,
@@ -299,9 +261,7 @@ export function Sidebar(props: {
     success,
     error,
     lampColor,
-    goalStatusColor,
     subagentStatusColor,
-    statusLabel,
     labelRow,
     sectionHeader,
     toggleSubagent,
@@ -311,9 +271,6 @@ export function Sidebar(props: {
   // 预期：Switch 保证同一时刻只有一个分区挂载，不再靠每个分区自查编号喵。
   return (
     <Switch>
-      <Match when={props.section === "goal"}>
-        <GoalSection view={view} />
-      </Match>
       <Match when={props.section === "scheduling"}>
         <SchedulingSection view={view} />
       </Match>

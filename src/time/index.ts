@@ -1,6 +1,6 @@
 import type { Plugin } from "@opencode/plugin"
 
-import type { SessionRoles } from "../goal/session-role.ts"
+import type { SessionRoles } from "../shared/session-role.ts"
 import { addBounded, setBounded } from "../shared/bounded.ts"
 import { readEventSessionID, type PluginEvent } from "../shared/events.ts"
 import { globalRegistry } from "../shared/serial.ts"

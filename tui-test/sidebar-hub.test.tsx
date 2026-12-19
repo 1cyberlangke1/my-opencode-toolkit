@@ -42,7 +42,7 @@ describe("sidebar-hub 跨插件优先级调度中心", () => {
     // 故意乱序注册：先注册 toolkit，再注册 compressed-context
     const dGoal = registerSidebarItem(ctxB, {
       id: "toolkit:goal",
-      priority: SIDEBAR_PRIORITY.GOAL,
+      priority: SIDEBAR_PRIORITY.SCHEDULING,
       render: () => <text>[B] 目标 Goal</text>,
     })
     const dTools = registerSidebarItem(ctxB, {

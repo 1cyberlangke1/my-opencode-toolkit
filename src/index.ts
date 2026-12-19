@@ -1,9 +1,7 @@
 import { Plugin } from "@opencode/plugin"
 
 import { createCommitAttribution } from "./commit-attribution/index.ts"
-import { createGoalController } from "./goal/controller.ts"
-import { registerGoal } from "./goal/index.ts"
-import { createSessionRoles } from "./goal/session-role.ts"
+import { createSessionRoles } from "./shared/session-role.ts"
 import { createNotifier } from "./notification/index.ts"
 import { ProviderService } from "./provider/service.ts"
 import { listKnownModels, registerToolkitRpc } from "./rpc-handlers.ts"
@@ -34,26 +32,18 @@ export default Plugin.define({
    */
   async setup(ctx) {
     const roles = createSessionRoles(ctx)
-    const goalController = createGoalController(ctx.storage)
     const stats = createStatsTracker(ctx)
     // 子代理列表短缓存（1.5s）：面板连续刷新复用一页结果；只在会话生命周期事件（移动/删除/一轮终结）显式失效。
     const subagentCache = createSubagentListCache(ctx)
 
-    // RPC 在 goal 之后注册；先用可替换发射器，命令执行时已指向真实的合并发射器。
     let emitPanelUpdated: (sessionID: string) => void = () => undefined
-    const goal = await registerGoal(ctx, roles, goalController, (sessionID) => {
-      emitPanelUpdated(sessionID)
-    })
     // RPC 注册在后面；先用一个可替换的发射器，避免定时器回调早于 rpc 就绪。
     let emitToast: (kind: "cron" | "loop", sessionID: string) => void = () => undefined
     const scheduling = await registerScheduling(
       ctx,
       ctx.storage,
       roles,
-      async (sessionID) => {
-        const current = await goalController.getGoal(sessionID)
-        return current?.status === "active"
-      },
+      () => Promise.resolve(false),
       (kind, sessionID) => {
         emitToast(kind, sessionID)
       },
@@ -76,20 +66,14 @@ export default Plugin.define({
 
     const rpc = await registerToolkitRpc({
       ctx,
-      goalController,
       scheduling,
       stats,
       subagents: subagentCache,
       providerService,
       async onSettingsSaved(next, target) {
         if (target !== undefined) selfSaveRef.mark?.(target)
-        // 命令描述在注册时生成；语言变了必须重注册，否则 /goal /cron /loop 一直显示旧语言。
-        // goal 开关变化要动态注册/注销命令与工具：关 = 命令面板、工具表、续作全部消失。
-        await Promise.all([
-          goal.setEnabled(next.goal.enabled),
-          goal.refreshCommands(next.lang),
-          scheduling.refreshCommands(next.lang),
-        ]).catch(() => undefined)
+        // 命令描述在注册时生成；语言变了必须重注册，否则 /cron /loop 一直显示旧语言。
+        await scheduling.refreshCommands(next.lang).catch(() => undefined)
       },
     })
 
@@ -112,11 +96,7 @@ export default Plugin.define({
           clearSettingsCache()
           const next = await loadSettings(ctx)
           applyEditorEnvironment(next.editor)
-          await Promise.all([
-            goal.setEnabled(next.goal.enabled),
-            goal.refreshCommands(next.lang),
-            scheduling.refreshCommands(next.lang),
-          ]).catch(() => undefined)
+          await scheduling.refreshCommands(next.lang).catch(() => undefined)
           void rpc.events.emit("settingsUpdated", next).catch(() => undefined)
         } catch {
           // ignore
@@ -203,7 +183,6 @@ export default Plugin.define({
         void notifier.handle(event).catch(() => undefined)
         return Promise.resolve()
       },
-      (event) => goal.handle(event),
       (event) => timePulse.handle(event),
       (event) => {
         // goal 记账发生在 step.ended；记账后再刷新，避免 TUI 读到旧 tokensUsed。
@@ -296,7 +275,6 @@ export default Plugin.define({
       await compactionHook.dispose()
       await contextHook.dispose()
       await scheduling.dispose()
-      await goal.dispose()
       watcher.dispose()
       await rpc.dispose()
     }

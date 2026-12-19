@@ -1,4 +1,3 @@
-import { hideGoalTools } from "./goal/filter.ts"
 import { hideSchedulingTools } from "./scheduling/filter.ts"
 import type { Settings } from "./shared/settings.ts"
 
@@ -24,12 +23,10 @@ export function createToolVisibility(args: {
   return async (sessionID, tools) => {
     const settings = await args.readSettings()
     if (!settings.enabled) {
-      hideGoalTools(tools)
       hideSchedulingTools(tools)
       return
     }
     const subagent = await args.isSubagent(sessionID)
-    if (subagent || !settings.goal.enabled) hideGoalTools(tools)
     if (subagent || !settings.scheduling.enabled) hideSchedulingTools(tools)
   }
 }

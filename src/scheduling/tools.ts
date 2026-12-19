@@ -2,7 +2,7 @@ import type { Plugin } from "@opencode/plugin"
 import { Schema } from "effect"
 
 import { diagnostic, diagnosticResult, type Diagnostic } from "../shared/diagnostic.ts"
-import type { SessionRoles } from "../goal/session-role.ts"
+import type { SessionRoles } from "../shared/session-role.ts"
 import { loadSettings } from "../shared/settings-store.ts"
 import { ToolOutput } from "../shared/tool-output.ts"
 import { cronToHuman, explainCronError } from "./cron.ts"

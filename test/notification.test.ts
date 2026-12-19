@@ -151,7 +151,7 @@ describe("notifier", () => {
       {
         type: "user",
         text: "Continue working toward the active thread goal.",
-        metadata: { goalContinuation: true },
+        metadata: { cronContinuation: true },
       },
     ]
     const notifier = createNotifier({ ctx: fakeCtx("会话", messages), settings: makeStore(), roles: mainRoles, send })

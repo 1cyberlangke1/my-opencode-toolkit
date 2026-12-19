@@ -596,9 +596,8 @@ describe("工具可见性与事件订阅", () => {
       const keySets: string[] = []
       for (const name of ["context", "compaction", "generate"]) {
         const tools: Record<string, unknown> = {
-          create_goal: {},
-          get_goal: {},
-          update_goal: {},
+
+
           cron_create: {},
           cron_list: {},
           cron_delete: {},

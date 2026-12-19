@@ -1,6 +1,6 @@
 import type { Plugin } from "@opencode/plugin"
 
-import type { SessionRoles } from "../goal/session-role.ts"
+import type { SessionRoles } from "../shared/session-role.ts"
 import { localeOf, resolveMessages, type Messages } from "../i18n/index.ts"
 import { readEventSessionID } from "../shared/events.ts"
 import { isSyntheticUserMessage } from "../shared/messages.ts"
