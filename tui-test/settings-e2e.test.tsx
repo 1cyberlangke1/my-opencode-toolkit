@@ -266,6 +266,8 @@ describe("SettingsPanel 单窗设置中心 E2E", () => {
       expect(defaultEmailLine).toContain("默认邮箱")
       expect(defaultEmailLine).toContain("…")
       expect(frame).not.toContain("默认邮 ")
+      expect(frame).toContain("{model}")
+      expect(frame).toContain("{provider}")
 
       const baichuanLine = lines.find((line) => line.includes("1. baichuan")) ?? ""
       expect(baichuanLine).toContain("1. baichuan")

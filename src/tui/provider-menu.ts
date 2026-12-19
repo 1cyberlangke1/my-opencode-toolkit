@@ -6,6 +6,7 @@ import { defaultProviderIdFromName, defaultProviderNameFromUrl } from "../provid
 import type { CustomModelConfig, CustomProviderConfig } from "../provider/types.ts"
 import { editProviderDialog } from "./provider-edit-dialog.ts"
 import type { ProviderMenuOptions } from "./provider-menu-types.ts"
+import { showUnifiedPrompt, showUnifiedSelect } from "./settings/sub-dialogs.tsx"
 
 export type { ProviderMenuOptions }
 
@@ -32,17 +33,19 @@ export async function openProviderMenu(opts: ProviderMenuOptions): Promise<void>
         {
           title: text.provider.addProvider,
           value: "__add__",
+          tone: "add" as const,
         },
         ...providers.map((p) => ({
           title: p.name && p.name.length > 0 ? p.name : p.id,
           value: p.id,
-          footer: text.provider.modelsCount(Object.keys(p.models).length),
+          detail: text.provider.modelsCount(Object.keys(p.models).length),
         })),
       ]
 
-      const choice = await context.ui.dialog.select<string>({
+      const choice = await showUnifiedSelect<string>(context, {
         title: text.provider.menuTitle,
         options,
+        hint: text.menu.footerHintPicker,
       })
 
       if (choice === undefined) return
@@ -71,16 +74,18 @@ export async function startAddProviderWizard(opts: ProviderMenuOptions): Promise
   const { context, client, copy, rpcOptions } = opts
   const text = copy()
 
-  const rawUrl = await context.ui.dialog.prompt({
+  const rawUrl = await showUnifiedPrompt(context, {
     title: text.provider.promptBaseUrl,
     placeholder: "https://api.example.com/v1",
+    hint: text.menu.footerHintEditing,
   })
   if (rawUrl === undefined || rawUrl.trim().length === 0) return
 
   const baseURL = rawUrl.trim()
-  const apiKey = await context.ui.dialog.prompt({
+  const apiKey = await showUnifiedPrompt(context, {
     title: text.provider.promptApiKey,
     placeholder: "sk-...",
+    hint: text.menu.footerHintEditing,
   })
 
   const derivedName = defaultProviderNameFromUrl(baseURL)

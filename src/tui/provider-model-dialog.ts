@@ -5,6 +5,7 @@
 import { formatCapabilitiesEmoji, toggleInputModality } from "../provider/matcher.ts"
 import type { CustomModelConfig } from "../provider/types.ts"
 import type { MutableProviderDraft, ProviderMenuOptions } from "./provider-menu-types.ts"
+import { showUnifiedPrompt, showUnifiedSelect } from "./settings/sub-dialogs.tsx"
 
 /**
  * 模型清单列表与微调入口。
@@ -23,26 +24,29 @@ export async function manageModelsDialog(
       {
         title: text.provider.addModelManual,
         value: "__add_manual__",
+        tone: "add" as const,
       },
       ...modelList.map((m) => ({
         title: `[${m.enabled !== false ? "✓" : " "}] ${m.id}`,
         ...(m.name && m.name !== m.id ? { description: m.name } : {}),
-        footer: formatCapabilitiesEmoji(m),
+        detail: formatCapabilitiesEmoji(m),
         value: m.id,
       })),
     ]
 
-    const choice = await context.ui.dialog.select<string>({
+    const choice = await showUnifiedSelect<string>(context, {
       title: `${text.provider.modelsTitle} (${modelList.length.toString()})`,
       options,
+      hint: text.menu.footerHintPicker,
     })
 
     if (choice === undefined) return
 
     if (choice === "__add_manual__") {
-      const modelID = await context.ui.dialog.prompt({
+      const modelID = await showUnifiedPrompt(context, {
         title: text.provider.promptModelId,
         placeholder: "custom-chat-v1",
+        hint: text.menu.footerHintEditing,
       })
       if (modelID !== undefined && modelID.trim().length > 0) {
         const cleanID = modelID.trim()
@@ -143,12 +147,14 @@ async function editSingleModelDialog(
       {
         title: `🗑️ ${text.provider.deleteModel}`,
         value: "delete",
+        tone: "danger" as const,
       },
     ]
 
-    const choice = await context.ui.dialog.select<string>({
+    const choice = await showUnifiedSelect<string>(context, {
       title: `${text.provider.modelEditTitle}: ${current.id}`,
       options,
+      hint: text.menu.footerHintPicker,
     })
 
     if (choice === undefined) {
@@ -160,18 +166,20 @@ async function editSingleModelDialog(
       current = { ...current, enabled: current.enabled === false }
       onUpdate(current)
     } else if (choice === "name") {
-      const newName = await context.ui.dialog.prompt({
+      const newName = await showUnifiedPrompt(context, {
         title: text.provider.modelName,
         ...(current.name !== undefined ? { value: current.name } : {}),
+        hint: text.menu.footerHintEditing,
       })
       if (newName !== undefined) {
         current = { ...current, name: newName.trim() }
         onUpdate(current)
       }
     } else if (choice === "context") {
-      const rawNum = await context.ui.dialog.prompt({
+      const rawNum = await showUnifiedPrompt(context, {
         title: text.provider.modelContextWindow,
         value: (current.limit?.context ?? 128000).toString(),
+        hint: text.menu.footerHintEditing,
       })
       if (rawNum !== undefined && /^\d+$/.test(rawNum.trim())) {
         const num = Number.parseInt(rawNum.trim(), 10)
@@ -185,9 +193,10 @@ async function editSingleModelDialog(
         onUpdate(current)
       }
     } else if (choice === "output") {
-      const rawNum = await context.ui.dialog.prompt({
+      const rawNum = await showUnifiedPrompt(context, {
         title: text.provider.modelMaxOutput,
         value: (current.limit?.output ?? 4096).toString(),
+        hint: text.menu.footerHintEditing,
       })
       if (rawNum !== undefined && /^\d+$/.test(rawNum.trim())) {
         const num = Number.parseInt(rawNum.trim(), 10)

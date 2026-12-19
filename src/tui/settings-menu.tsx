@@ -18,6 +18,12 @@ import { PLUGIN_VERSION } from "../shared/version.ts"
 import { editProviderDialog } from "./provider-edit-dialog.ts"
 import { startAddProviderWizard } from "./provider-menu.ts"
 import type { HeaderUpdateBadge } from "./settings/kit-types.ts"
+import {
+  showUnifiedConfirm,
+  showUnifiedPrompt,
+  showUnifiedSelect,
+  type UnifiedSelectOption,
+} from "./settings/sub-dialogs.tsx"
 import { buildSettingsTabs, parseRuleKeywords } from "./settings/tabs.ts"
 import { SettingsPanel } from "./settings/ui-kit.tsx"
 import { createUpdateMenu, type UpdateDeps } from "./update-menu.tsx"
@@ -75,8 +81,10 @@ export function createSettingsMenu(deps: SettingsMenuDeps): {
 
     const onAddRule = async (): Promise<void> => {
       const text = copy()
-      const rawKeywords = await context.ui.dialog.prompt({
-        title: text.menu.commitAttributionRulePromptKeywords,
+      const rawKeywords = await showUnifiedPrompt(context, {
+        title: text.menu.commitAttributionRuleAdd,
+        description: text.menu.commitAttributionRulePromptKeywords,
+        hint: text.menu.footerHintEditing,
       })
       if (rawKeywords === undefined) {
         openPanel("commitAttribution")
@@ -91,8 +99,11 @@ export function createSettingsMenu(deps: SettingsMenuDeps): {
         openPanel("commitAttribution")
         return
       }
-      const rawEmail = await context.ui.dialog.prompt({
-        title: text.menu.commitAttributionRulePromptEmail,
+      const rawEmail = await showUnifiedPrompt(context, {
+        title: text.menu.commitAttributionRuleAdd,
+        description: text.menu.commitAttributionRulePromptEmail,
+        placeholder: "bot@users.noreply.github.com",
+        hint: text.menu.footerHintEditing,
       })
       if (rawEmail === undefined) {
         openPanel("commitAttribution")
@@ -123,7 +134,7 @@ export function createSettingsMenu(deps: SettingsMenuDeps): {
       const current = settings()
       const rules = current.commitAttribution.rules
       type RuleAction = "move_up" | "move_down" | "keywords" | "email" | "delete"
-      const options: { title: string; value: RuleAction }[] = []
+      const options: UnifiedSelectOption<RuleAction>[] = []
       if (index > 0) {
         options.push({ title: text.menu.commitAttributionRuleMoveUp, value: "move_up" })
       }
@@ -133,11 +144,12 @@ export function createSettingsMenu(deps: SettingsMenuDeps): {
       options.push(
         { title: text.menu.commitAttributionRuleEditKeywords, value: "keywords" },
         { title: text.menu.commitAttributionRuleEditEmail, value: "email" },
-        { title: text.menu.commitAttributionRuleDelete, value: "delete" },
+        { title: text.menu.commitAttributionRuleDelete, value: "delete", tone: "danger" },
       )
-      const action = await context.ui.dialog.select<RuleAction>({
+      const action = await showUnifiedSelect<RuleAction>(context, {
         title: `${(index + 1).toString()}. ${rule.keywords.join(", ")} → ${rule.email}`,
         options,
+        hint: text.menu.footerHintPicker,
       })
       if (action === "move_up" || action === "move_down") {
         const target = action === "move_up" ? index - 1 : index + 1
@@ -164,9 +176,11 @@ export function createSettingsMenu(deps: SettingsMenuDeps): {
           },
         })
       } else if (action === "keywords") {
-        const raw = await context.ui.dialog.prompt({
-          title: text.menu.commitAttributionRulePromptKeywords,
+        const raw = await showUnifiedPrompt(context, {
+          title: text.menu.commitAttributionRuleEditKeywords,
+          description: text.menu.commitAttributionRulePromptKeywords,
           value: rule.keywords.join(", "),
+          hint: text.menu.footerHintEditing,
         })
         if (raw !== undefined) {
           const keywords = parseRuleKeywords(raw)
@@ -188,9 +202,11 @@ export function createSettingsMenu(deps: SettingsMenuDeps): {
           }
         }
       } else if (action === "email") {
-        const raw = await context.ui.dialog.prompt({
-          title: text.menu.commitAttributionRulePromptEmail,
+        const raw = await showUnifiedPrompt(context, {
+          title: text.menu.commitAttributionRuleEditEmail,
+          description: text.menu.commitAttributionRulePromptEmail,
           value: rule.email,
+          hint: text.menu.footerHintEditing,
         })
         if (raw !== undefined) {
           const email = raw.trim()
@@ -217,15 +233,15 @@ export function createSettingsMenu(deps: SettingsMenuDeps): {
 
     const onRestoreAttribution = async (): Promise<void> => {
       const text = copy()
-      const confirmed = await context.ui.dialog.confirm({
+      const confirmed = await showUnifiedConfirm(context, {
         title: text.menu.commitAttributionRestoreDefaults,
         message: text.menu.commitAttributionRestoreConfirm,
-        label: {
-          confirm: text.menu.commitAttributionRestoreYes,
-          cancel: text.menu.commitAttributionRestoreCancel,
-        },
+        confirmLabel: text.menu.commitAttributionRestoreYes,
+        cancelLabel: text.menu.commitAttributionRestoreCancel,
+        danger: true,
+        hint: text.menu.footerHintEditing,
       })
-      if (confirmed === true) {
+      if (confirmed) {
         const current = settings()
         await update({
           ...current,

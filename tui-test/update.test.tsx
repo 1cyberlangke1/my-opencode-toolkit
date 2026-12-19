@@ -1,10 +1,8 @@
 import { describe, expect, test } from "bun:test"
-import type {
-  Context,
-  DialogAlertOptions,
-  DialogConfirmOptions,
-} from "@opencode/plugin/tui/context"
+import type { Context } from "@opencode/plugin/tui/context"
 import { RGBA } from "@opentui/core"
+import { testRender } from "@opentui/solid"
+import { createSignal, Show, type JSX } from "solid-js"
 
 import { resolveMessages } from "../src/i18n/index.ts"
 import { DEFAULT_SETTINGS, type Settings } from "../src/shared/settings.ts"
@@ -17,18 +15,17 @@ import {
 } from "../src/shared/update.ts"
 import plugin, { createUpdateMenu, type UpdateDeps } from "../src/tui/main.tsx"
 
-type SelectOption = {
-  readonly title: string
-  readonly value: unknown
-  readonly footer?: string
-  readonly footerColor?: RGBA
-  readonly description?: string
-  readonly disabled?: boolean
+type KeybindCommand = {
+  readonly bind: string
+  readonly run: () => void | Promise<void>
 }
 
-type SelectCall = {
-  readonly title: string
-  readonly options: readonly SelectOption[]
+type KeymapLayerDef = {
+  readonly enabled?: boolean
+  readonly priority?: number
+  readonly commands?: readonly (KeybindCommand & {
+    readonly slash?: { readonly name: string }
+  })[]
 }
 
 type ToastCall = {
@@ -38,30 +35,24 @@ type ToastCall = {
   readonly duration?: number
 }
 
-type RegisteredLayer = {
-  readonly commands?: readonly {
-    readonly slash?: { readonly name: string }
-    readonly run: () => void | Promise<void>
-  }[]
-}
-
 type UpdateCapture = {
-  readonly picks: (string | undefined)[]
-  readonly confirmAnswers: (boolean | undefined)[]
-  readonly selects: SelectCall[]
-  readonly confirms: DialogConfirmOptions[]
-  readonly alerts: DialogAlertOptions[]
+  readonly layers: (() => KeymapLayerDef)[]
   readonly toasts: ToastCall[]
   shows: number
   clears: number
 }
 
 const COLORS = {
+  base: RGBA.fromInts(240, 240, 240, 255),
+  muted: RGBA.fromInts(136, 136, 136, 255),
+  raised: RGBA.fromInts(40, 40, 40, 255),
+  bg: RGBA.fromInts(18, 18, 18, 255),
+  info: RGBA.fromInts(51, 153, 255, 255),
+  success: RGBA.fromInts(0, 204, 102, 255),
   warning: RGBA.fromInts(255, 193, 7, 255),
   error: RGBA.fromInts(255, 0, 0, 255),
 }
 
-/** 输入：状态判定；输出：是否在超时前满足。预期：按状态推进，不依赖固定等待。 */
 async function waitFor(predicate: () => boolean): Promise<void> {
   const started = Date.now()
   while (Date.now() - started < 2_000) {
@@ -71,27 +62,56 @@ async function waitFor(predicate: () => boolean): Promise<void> {
   throw new Error("condition was not met")
 }
 
-/** 输入：选择与确认序列；输出：更新菜单测试上下文与捕获对象。 */
-function menuContext(
-  picks: readonly (string | undefined)[],
-  confirmAnswers: readonly (boolean | undefined)[] = [],
-): { readonly context: Context; readonly captured: UpdateCapture } {
+function pressKey(captured: UpdateCapture, bind: string): boolean {
+  const active = captured.layers
+    .map((factory) => factory())
+    .filter((layer) => layer.enabled !== false)
+    .sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0))
+  for (const layer of active) {
+    const cmd = layer.commands?.find((c) => c.bind === bind)
+    if (cmd !== undefined) {
+      void cmd.run()
+      return true
+    }
+  }
+  return false
+}
+
+async function mountUpdateContext() {
+  const [content, setContent] = createSignal<(() => JSX.Element) | undefined>(undefined)
   const captured: UpdateCapture = {
-    picks: [...picks],
-    confirmAnswers: [...confirmAnswers],
-    selects: [],
-    confirms: [],
-    alerts: [],
+    layers: [],
     toasts: [],
     shows: 0,
     clears: 0,
   }
+  const app = await testRender(
+    () => (
+      <box width="100%" height="100%">
+        <Show when={content()} keyed>
+          {(factory) => factory()}
+        </Show>
+      </box>
+    ),
+    { width: 80, height: 24 },
+  )
   const context = {
+    renderer: {
+      width: 80,
+      height: 24,
+    },
     theme: {
+      background: {
+        base: COLORS.bg,
+        raised: { high: COLORS.raised },
+      },
       text: {
-        base: COLORS.warning,
-        muted: COLORS.error,
+        base: COLORS.base,
+        muted: COLORS.muted,
+        formfield: { base: COLORS.base },
         feedback: {
+          info: { base: COLORS.info },
+          success: { base: COLORS.success },
           warning: { base: COLORS.warning },
           error: { base: COLORS.error },
         },
@@ -99,24 +119,14 @@ function menuContext(
     },
     ui: {
       dialog: {
-        alert: (call: DialogAlertOptions) => {
-          captured.alerts.push(call)
-          return Promise.resolve()
-        },
-        confirm: (call: DialogConfirmOptions) => {
-          captured.confirms.push(call)
-          return Promise.resolve(captured.confirmAnswers.shift())
-        },
-        select: (call: SelectCall) => {
-          captured.selects.push(call)
-          return Promise.resolve(captured.picks.shift())
-        },
-        show: () => {
+        show: (factory: () => JSX.Element) => {
           captured.shows += 1
+          setContent(() => factory)
         },
         set: () => undefined,
         clear: () => {
           captured.clears += 1
+          setContent(undefined)
         },
       },
       toast: {
@@ -125,32 +135,38 @@ function menuContext(
         },
       },
     },
+    keymap: {
+      layer: (factory: () => KeymapLayerDef) => {
+        captured.layers.push(factory)
+      },
+    },
   } as unknown as Context
-  return { context, captured }
+
+  const waitForFrame = async (predicate: (frame: string) => boolean): Promise<string> => {
+    const started = Date.now()
+    while (Date.now() - started < 2_000) {
+      await app.renderOnce()
+      const text = app.captureCharFrame()
+      if (predicate(text)) return text
+      await Bun.sleep(10)
+    }
+    throw new Error(`frame condition was not met; last frame:\n${app.captureCharFrame()}`)
+  }
+
+  return { app, context, captured, waitForFrame }
 }
 
-/** 输入：菜单选择、确认序列与语言；输出：真实 TUI setup 所需的假上下文。 */
-function setupContext(options: {
-  readonly picks: readonly (string | undefined)[]
-  readonly confirms?: readonly (boolean | undefined)[]
-  readonly lang: "zh" | "en"
-}): {
+function setupContext(lang: "zh" | "en"): {
   readonly context: Context
-  readonly layers: RegisteredLayer[]
   readonly captured: UpdateCapture
 } {
-  const layers: RegisteredLayer[] = []
   const captured: UpdateCapture = {
-    picks: [...options.picks],
-    confirmAnswers: [...(options.confirms ?? [])],
-    selects: [],
-    confirms: [],
-    alerts: [],
+    layers: [],
     toasts: [],
     shows: 0,
     clears: 0,
   }
-  const initial: Settings = { ...DEFAULT_SETTINGS, lang: options.lang }
+  const initial: Settings = { ...DEFAULT_SETTINGS, lang }
   const context = {
     theme: {
       text: {
@@ -180,18 +196,6 @@ function setupContext(options: {
     },
     ui: {
       dialog: {
-        alert: (call: DialogAlertOptions) => {
-          captured.alerts.push(call)
-          return Promise.resolve()
-        },
-        confirm: (call: DialogConfirmOptions) => {
-          captured.confirms.push(call)
-          return Promise.resolve(captured.confirmAnswers.shift())
-        },
-        select: (call: SelectCall) => {
-          captured.selects.push(call)
-          return Promise.resolve(captured.picks.shift())
-        },
         show: () => {
           captured.shows += 1
         },
@@ -208,8 +212,8 @@ function setupContext(options: {
       slot: () => () => undefined,
     },
     keymap: {
-      layer: (factory: () => RegisteredLayer) => {
-        layers.push(factory())
+      layer: (factory: () => KeymapLayerDef) => {
+        captured.layers.push(factory)
       },
     },
     data: {
@@ -217,10 +221,9 @@ function setupContext(options: {
       session: { get: () => undefined },
     },
   } as unknown as Context
-  return { context, layers, captured }
+  return { context, captured }
 }
 
-/** 输入：检查结果与运行函数；输出：更新依赖。 */
 function depsFor(
   check: UpdateCheckResult | (() => Promise<UpdateCheckResult>),
   run: UpdateDeps["run"] = () => Promise.resolve({ ok: true, command: updateCommandLine() }),
@@ -245,36 +248,41 @@ const UP_TO_DATE: UpdateCheckResult = {
 
 describe("更新入口", () => {
   test("执行设置命令通过 dialog.show 打开单窗双栏设置面板", async () => {
-    const { context, layers, captured } = setupContext({ picks: [undefined], lang: "en" })
+    const { context, captured } = setupContext("en")
     const cleanup = await plugin.setup(context)
 
-    layers[0]?.commands?.[0]?.run()
+    captured.layers[0]?.().commands?.[0]?.run()
     await waitFor(() => captured.shows >= 1)
 
     expect(captured.shows).toBe(1)
     await cleanup?.()
   })
 
-  test("新版确认框显示版本，取消后通过 onResult 保留新版本状态供顶栏徽章展示", async () => {
+  test("新版确认框使用统一弹窗显示版本，取消后通过 onResult 保留新版本状态", async () => {
     const text = resolveMessages("zh")
-    const { context, captured } = menuContext([], [false])
-    const results: UpdateCheckResult[] = []
+    const { app, context, captured, waitForFrame } = await mountUpdateContext()
+    try {
+      const results: UpdateCheckResult[] = []
+      const pending = createUpdateMenu(context, () => resolveMessages("zh"), {
+        deps: depsFor(NEW_VERSION),
+        onResult: (result) => {
+          results.push(result)
+        },
+      })()
 
-    await createUpdateMenu(context, () => resolveMessages("zh"), {
-      deps: depsFor(NEW_VERSION),
-      onResult: (result) => {
-        results.push(result)
-      },
-    })()
-
-    expect(captured.confirms[0]).toMatchObject({
-      title: text.update.title,
-      message: text.update.confirm(PLUGIN_VERSION, "9.9.9"),
-    })
-    expect(results).toEqual([NEW_VERSION])
+      const frame = await waitForFrame((rendered) =>
+        rendered.includes(text.update.confirm(PLUGIN_VERSION, "9.9.9")),
+      )
+      expect(frame).toContain("esc")
+      expect(pressKey(captured, "escape")).toBe(true)
+      await expect(pending).resolves.toBe(false)
+      expect(results).toEqual([NEW_VERSION])
+    } finally {
+      app.renderer.destroy()
+    }
   })
 
-  test("确认后原地显示进度，成功时关闭进度框并发成功 toast", async () => {
+  test("确认后原地显示统一进度框，成功时关闭进度框并发成功 toast", async () => {
     const text = resolveMessages("en")
     let report: UpdateProgress | undefined
     let finish: ((result: UpdateStartResult) => void) | undefined
@@ -282,79 +290,99 @@ describe("更新入口", () => {
     const runStarted = new Promise<void>((resolve) => {
       started = resolve
     })
-    const { context, captured } = menuContext([], [true])
-    const deps = depsFor(
-      NEW_VERSION,
-      (onProgress) =>
-        new Promise((resolve) => {
-          report = onProgress
-          finish = resolve
-          started?.()
-        }),
-    )
+    const { app, context, captured, waitForFrame } = await mountUpdateContext()
+    try {
+      const deps = depsFor(
+        NEW_VERSION,
+        (onProgress) =>
+          new Promise((resolve) => {
+            report = onProgress
+            finish = resolve
+            started?.()
+          }),
+      )
 
-    const running = createUpdateMenu(context, () => resolveMessages("en"), { deps })()
-    await runStarted
+      const running = createUpdateMenu(context, () => resolveMessages("en"), { deps })()
+      await waitForFrame((rendered) => rendered.includes(text.update.updateNow))
+      expect(pressKey(captured, "left")).toBe(true)
+      expect(pressKey(captured, "enter")).toBe(true)
+      await runStarted
 
-    expect(captured.confirms[0]?.message).toBe(text.update.confirm(PLUGIN_VERSION, "9.9.9"))
-    expect(captured.shows).toBe(1)
-    report?.("Downloading my-opencode-toolkit")
-    finish?.({ ok: true, command: updateCommandLine() })
-    await running
+      await waitForFrame((rendered) => rendered.includes(text.update.running))
+      report?.("Downloading my-opencode-toolkit")
+      await waitForFrame((rendered) => rendered.includes("Downloading my-opencode-toolkit"))
 
-    expect(captured.toasts[0]).toMatchObject({
-      title: text.update.title,
-      message: text.update.succeeded,
-      variant: "success",
-    })
-    expect(captured.clears).toBe(1)
-    expect(captured.alerts).toHaveLength(0)
+      finish?.({ ok: true, command: updateCommandLine() })
+      await running
+
+      expect(captured.toasts[0]).toMatchObject({
+        title: text.update.title,
+        message: text.update.succeeded,
+        variant: "success",
+      })
+      expect(captured.clears).toBeGreaterThanOrEqual(1)
+    } finally {
+      app.renderer.destroy()
+    }
   })
 
   test("更新失败时以 error toast 给出可执行命令", async () => {
     const text = resolveMessages("en")
-    const { context, captured } = menuContext([], [true])
-    const deps = depsFor(NEW_VERSION, async (onProgress) => {
-      onProgress("npm exited with code 1")
-      return { ok: false, command: updateCommandLine() }
-    })
+    const { app, context, captured, waitForFrame } = await mountUpdateContext()
+    try {
+      const deps = depsFor(NEW_VERSION, async (onProgress) => {
+        onProgress("npm exited with code 1")
+        return { ok: false, command: updateCommandLine() }
+      })
 
-    await createUpdateMenu(context, () => resolveMessages("en"), { deps })()
+      const running = createUpdateMenu(context, () => resolveMessages("en"), { deps })()
+      await waitForFrame((rendered) => rendered.includes(text.update.updateNow))
+      expect(pressKey(captured, "left")).toBe(true)
+      expect(pressKey(captured, "enter")).toBe(true)
+      await running
 
-    expect(captured.toasts[0]).toMatchObject({
-      title: text.update.title,
-      message: `${text.update.runFailed} ${updateCommandLine()}`,
-      variant: "error",
-    })
-    expect(captured.clears).toBe(1)
-    expect(captured.alerts).toHaveLength(0)
+      expect(captured.toasts[0]).toMatchObject({
+        title: text.update.title,
+        message: `${text.update.runFailed} ${updateCommandLine()}`,
+        variant: "error",
+      })
+    } finally {
+      app.renderer.destroy()
+    }
   })
 
-  test("已是最新版本时直接 alert，不弹确认也不运行更新", async () => {
+  test("已是最新版本时弹出统一提示框，不运行更新", async () => {
     const text = resolveMessages("zh")
     let starts = 0
-    const { context, captured } = menuContext([])
-    const deps = depsFor(UP_TO_DATE, () => {
-      starts += 1
-      return Promise.resolve({ ok: true, command: updateCommandLine() })
-    })
+    const { app, context, captured, waitForFrame } = await mountUpdateContext()
+    try {
+      const deps = depsFor(UP_TO_DATE, () => {
+        starts += 1
+        return Promise.resolve({ ok: true, command: updateCommandLine() })
+      })
 
-    await createUpdateMenu(context, () => resolveMessages("zh"), { deps })()
-
-    expect(captured.alerts).toEqual([{ title: text.update.title, message: text.update.upToDate }])
-    expect(captured.confirms).toHaveLength(0)
-    expect(starts).toBe(0)
+      const pending = createUpdateMenu(context, () => resolveMessages("zh"), { deps })()
+      const frame = await waitForFrame((rendered) => rendered.includes(text.update.upToDate))
+      expect(frame).toContain("esc")
+      expect(pressKey(captured, "enter")).toBe(true)
+      await expect(pending).resolves.toBe(false)
+      expect(starts).toBe(0)
+    } finally {
+      app.renderer.destroy()
+    }
   })
 
-  test("检查函数 reject 时兜底为失败 alert", async () => {
+  test("检查函数 reject 时兜底为统一失败提示框", async () => {
     const text = resolveMessages("en")
-    const { context, captured } = menuContext([])
-    const deps = depsFor(() => Promise.reject(new Error("offline")))
-
-    await expect(
-      createUpdateMenu(context, () => resolveMessages("en"), { deps })(),
-    ).resolves.toBe(false)
-
-    expect(captured.alerts).toEqual([{ title: text.update.title, message: text.update.failed }])
+    const { app, context, captured, waitForFrame } = await mountUpdateContext()
+    try {
+      const deps = depsFor(() => Promise.reject(new Error("offline")))
+      const pending = createUpdateMenu(context, () => resolveMessages("en"), { deps })()
+      await waitForFrame((rendered) => rendered.includes(text.update.failed))
+      expect(pressKey(captured, "escape")).toBe(true)
+      await expect(pending).resolves.toBe(false)
+    } finally {
+      app.renderer.destroy()
+    }
   })
 })

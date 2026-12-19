@@ -102,11 +102,9 @@ export type Messages = {
     readonly commitAttributionRestoreCancel: string
     readonly commitAttributionRestored: string
     readonly commitAttributionMainTemplate: string
-    readonly commitAttributionMainTemplatePrompt: string
     readonly commitAttributionSubagentTemplate: string
-    readonly commitAttributionSubagentTemplatePrompt: string
+    readonly commitAttributionTemplateHint: string
     readonly commitAttributionDefaultEmail: string
-    readonly commitAttributionDefaultEmailPrompt: string
     readonly commitAttributionRules: string
     readonly commitAttributionRuleAdd: string
     readonly commitAttributionRuleMoveUp: string

@@ -666,6 +666,13 @@ export function buildSettingsTabs(input: BuildToolkitTabsInput): readonly Settin
         rowByPath["commitAttribution.defaultEmail"],
         rowByPath["commitAttribution.mainTemplate"],
         rowByPath["commitAttribution.subagentTemplate"],
+        {
+          kind: "note",
+          id: "note-commit-template-hint",
+          text: copy.menu.commitAttributionTemplateHint,
+          indent: 1,
+          dimmed: !settings.commitAttribution.enabled,
+        },
         { kind: "header", id: "header-rules", label: copy.menu.commitAttributionRules },
         ...ruleRows,
         rowByPath["commitAttribution.rules"],
