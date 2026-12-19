@@ -120,16 +120,42 @@ export function createSettingsMenu(deps: SettingsMenuDeps): {
 
     const onEditRule = async (index: number, rule: CoauthorRule): Promise<void> => {
       const text = copy()
-      const action = await context.ui.dialog.select<"keywords" | "email" | "delete">({
-        title: `${(index + 1).toString()}. ${rule.keywords.join(", ")} → ${rule.email}`,
-        options: [
-          { title: text.menu.commitAttributionRuleEditKeywords, value: "keywords" },
-          { title: text.menu.commitAttributionRuleEditEmail, value: "email" },
-          { title: text.menu.commitAttributionRuleDelete, value: "delete" },
-        ],
-      })
       const current = settings()
-      if (action === "delete") {
+      const rules = current.commitAttribution.rules
+      type RuleAction = "move_up" | "move_down" | "keywords" | "email" | "delete"
+      const options: { title: string; value: RuleAction }[] = []
+      if (index > 0) {
+        options.push({ title: text.menu.commitAttributionRuleMoveUp, value: "move_up" })
+      }
+      if (index < rules.length - 1) {
+        options.push({ title: text.menu.commitAttributionRuleMoveDown, value: "move_down" })
+      }
+      options.push(
+        { title: text.menu.commitAttributionRuleEditKeywords, value: "keywords" },
+        { title: text.menu.commitAttributionRuleEditEmail, value: "email" },
+        { title: text.menu.commitAttributionRuleDelete, value: "delete" },
+      )
+      const action = await context.ui.dialog.select<RuleAction>({
+        title: `${(index + 1).toString()}. ${rule.keywords.join(", ")} → ${rule.email}`,
+        options,
+      })
+      if (action === "move_up" || action === "move_down") {
+        const target = action === "move_up" ? index - 1 : index + 1
+        const currentRule = rules[index]
+        const targetRule = rules[target]
+        if (currentRule !== undefined && targetRule !== undefined) {
+          const next = [...rules]
+          next[index] = targetRule
+          next[target] = currentRule
+          await update({
+            ...current,
+            commitAttribution: {
+              ...current.commitAttribution,
+              rules: next,
+            },
+          })
+        }
+      } else if (action === "delete") {
         await update({
           ...current,
           commitAttribution: {

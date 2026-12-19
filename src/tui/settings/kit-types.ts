@@ -6,7 +6,7 @@
  * 预期：
  *   1. `segment` 编译期锁死 2~3 项元组，防止语言等可增长枚举误用横排挤爆；
  *   2. 静态审计禁止空标签、重复 ID、交互行/分组头前导 emoji 与过宽 `segment`；
- *   3. `ActionRow` 支持可选 `onMove`，便于规则列表原地上下调序。
+ *   3. 关键词规则列表保持纯关键词展示，排序在编辑弹窗内完成。
  */
 
 /** 固定 2~3 项分段选项。 */
@@ -96,8 +96,6 @@ export type ActionRow = RowBase & {
   readonly kind: "action"
   readonly detail?: string
   readonly onRun: () => void | Promise<void>
-  /** 可选原地排序回调（支持 `K`/`J` 或 `Shift+Up`/`Shift+Down` 调整优先级）。 */
-  readonly onMove?: (delta: -1 | 1) => void | Promise<void>
 }
 
 export type SettingsRow =

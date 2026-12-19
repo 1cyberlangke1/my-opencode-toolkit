@@ -34,7 +34,7 @@ export type SettingsUiCopy = {
 }
 
 const DEFAULT_UI_COPY: SettingsUiCopy = {
-  footerHint: "↑↓ move · ←→/space adjust · Tab section · K/J reorder · Enter edit · Esc close",
+  footerHint: "↑↓ move · ←→/space adjust · Tab section · Enter edit · Esc close",
   footerHintEditing: "Enter save · Esc cancel",
   footerHintPicker: "↑↓ select · Enter confirm · Esc back",
   searchPlaceholder: "Search…",
@@ -321,14 +321,6 @@ export function SettingsPanel(props: SettingsPanelProps) {
     }
   }
 
-  const reorderFocusedRow = (delta: -1 | 1): void => {
-    const row = focusedRow()
-    if (row?.kind === "action" && row.onMove !== undefined) {
-      void row.onMove(delta)
-      moveCursor(delta)
-    }
-  }
-
   props.context.keymap.layer(() => ({
     mode: "modal",
     enabled: editing() === undefined && picker() === undefined,
@@ -364,38 +356,6 @@ export function SettingsPanel(props: SettingsPanelProps) {
         group: "Settings",
         run: () => {
           moveCursor(1)
-        },
-      },
-      {
-        bind: "shift+up",
-        title: "Move up",
-        group: "Settings",
-        run: () => {
-          reorderFocusedRow(-1)
-        },
-      },
-      {
-        bind: "K",
-        title: "Move up",
-        group: "Settings",
-        run: () => {
-          reorderFocusedRow(-1)
-        },
-      },
-      {
-        bind: "shift+down",
-        title: "Move down",
-        group: "Settings",
-        run: () => {
-          reorderFocusedRow(1)
-        },
-      },
-      {
-        bind: "J",
-        title: "Move down",
-        group: "Settings",
-        run: () => {
-          reorderFocusedRow(1)
         },
       },
       {

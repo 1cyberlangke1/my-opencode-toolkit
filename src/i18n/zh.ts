@@ -73,7 +73,7 @@ export const zh: Messages = {
     footerHeader: "底栏",
     timeSecondsLabel: "时间间隔",
     timeStepsLabel: "步数间隔",
-    footerHint: "↑↓ 移动 · ←→/空格 调整 · Tab 切页 · K/J 排序 · Enter 编辑 · Esc 关闭",
+    footerHint: "↑↓ 移动 · ←→/空格 调整 · Tab 切页 · Enter 编辑 · Esc 关闭",
     footerHintEditing: "Enter 保存 · Esc 取消",
     footerHintPicker: "↑↓ 选择 · Enter 确认 · Esc 返回",
     searchPlaceholder: "搜索…",

@@ -73,7 +73,7 @@ export const en: Messages = {
     footerHeader: "Footer",
     timeSecondsLabel: "Time interval",
     timeStepsLabel: "Step interval",
-    footerHint: "↑↓ move · ←→/space adjust · Tab section · K/J reorder · Enter edit · Esc close",
+    footerHint: "↑↓ move · ←→/space adjust · Tab section · Enter edit · Esc close",
     footerHintEditing: "Enter save · Esc cancel",
     footerHintPicker: "↑↓ select · Enter confirm · Esc back",
     searchPlaceholder: "Search…",

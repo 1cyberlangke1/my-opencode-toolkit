@@ -269,10 +269,12 @@ describe("SettingsPanel 单窗设置中心 E2E", () => {
 
       const baichuanLine = lines.find((line) => line.includes("1. baichuan")) ?? ""
       expect(baichuanLine).toContain("1. baichuan")
+      expect(baichuanLine).not.toContain("@")
       expect(baichuanLine).toContain("›")
 
       const claudeLine = lines.find((line) => line.includes("2. claude")) ?? ""
-      expect(claudeLine).toContain("2. claude  ")
+      expect(claudeLine).toContain("2. claude")
+      expect(claudeLine).not.toContain("@")
       expect(claudeLine).toContain("›")
     } finally {
       app.renderer.destroy()
@@ -328,26 +330,13 @@ describe("SettingsPanel 单窗设置中心 E2E", () => {
       await app.mockMouse.click(enPos.col + 1, enPos.row)
       await app.waitFor(() => settings().lang === "en")
 
-      // 3. 切到共同提交页：K/J 重排规则 + 点击规则行只触发一次（延迟派发）
+      // 3. 切到共同提交页：列表不显示邮箱，点击规则行只触发一次（延迟派发）
       expect(press(captured, "tab")).toBe(true)
-      await app.waitForFrame((text) => text.includes("1. baichuan"))
-      const firstRuleEmail = settings().commitAttribution.rules[0]?.email
-      const secondRuleEmail = settings().commitAttribution.rules[1]?.email
-      // 共同提交页前 6 个可聚焦项之后即是 1. baichuan
-      for (let i = 0; i < 6; i += 1) {
-        expect(press(captured, "down")).toBe(true)
-      }
-      await app.waitForFrame((text) =>
-        text.split("\n").some((l) => l.includes("▸") && l.includes("1. baichuan")),
-      )
-      expect(press(captured, "shift+down")).toBe(true)
-      await app.waitFor(() => settings().commitAttribution.rules[0]?.email === secondRuleEmail)
-      expect(settings().commitAttribution.rules[1]?.email).toBe(firstRuleEmail)
-
-      // 点击 1. claude 规则行，延迟触发 onEditRule 恰好 1 次
+      const attrFrame = await app.waitForFrame((text) => text.includes("1. baichuan"))
+      const baichuanRow = attrFrame.split("\n").find((line) => line.includes("1. baichuan")) ?? ""
+      expect(baichuanRow).not.toContain("@")
       await Bun.sleep(40)
-      const attrFrame = await app.waitForFrame((text) => text.includes("1. claude"))
-      const rulePos = findPosition(attrFrame, "1. claude")
+      const rulePos = findPosition(attrFrame, "1. baichuan")
       await app.mockMouse.click(rulePos.col + 2, rulePos.row)
       await app.waitFor(() => captured.editRuleCalls === 1)
       await Bun.sleep(40)

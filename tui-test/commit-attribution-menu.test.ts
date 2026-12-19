@@ -104,7 +104,7 @@ describe("共同提交作者设置分页", () => {
     }
   })
 
-  test("关键词规则平铺展示并支持原地上下移动排序与编辑回调", async () => {
+  test("关键词规则纯关键词展示并触发编辑回调", async () => {
     const base: Settings = {
       ...DEFAULT_SETTINGS,
       commitAttribution: {
@@ -121,25 +121,12 @@ describe("共同提交作者设置分页", () => {
     expect(firstRule.kind).toBe("action")
     if (firstRule.kind !== "action") return
     expect(firstRule.label).toBe("1. deepseek")
-    expect(firstRule.detail).toBe("d@example.com")
+    expect(firstRule.detail).toBeUndefined()
 
     await firstRule.onRun()
     expect(h.editedRules).toEqual([
       { index: 0, rule: { keywords: ["deepseek"], email: "d@example.com" } },
     ])
-
-    // 向下移动第 0 条 -> 与第 1 条互换
-    await firstRule.onMove?.(1)
-    expect(h.getCurrent().commitAttribution.rules).toEqual([
-      { keywords: ["hunyuan", "hy"], email: "h@example.com" },
-      { keywords: ["deepseek"], email: "d@example.com" },
-    ])
-
-    // 边界检查：第 0 条再向上移动不应产生更新
-    const beforeCount = h.updates.length
-    const newFirst = h.findRow("commitAttribution-rule-0")
-    if (newFirst.kind === "action") await newFirst.onMove?.(-1)
-    expect(h.updates.length).toBe(beforeCount)
 
     const addRow = h.findRow("commitAttribution.rules")
     if (addRow.kind === "action") await addRow.onRun()

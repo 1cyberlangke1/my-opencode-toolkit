@@ -85,21 +85,6 @@ export function buildSettingsTabs(input: BuildToolkitTabsInput): readonly Settin
   const { settings, copy, providers, update } = input
   const rules = settings.commitAttribution.rules
 
-  const moveRule = async (index: number, delta: -1 | 1): Promise<void> => {
-    const target = index + delta
-    if (target < 0 || target >= rules.length) return
-    const currentRule = rules[index]
-    const targetRule = rules[target]
-    if (currentRule === undefined || targetRule === undefined) return
-    const next = [...rules]
-    next[index] = targetRule
-    next[target] = currentRule
-    await update({
-      ...settings,
-      commitAttribution: { ...settings.commitAttribution, rules: next },
-    })
-  }
-
   // 编译期穷举映射：Settings 新增功能字段并认领为 menu 后，若此处漏写直接编译失败。
   const rowByPath: Record<BoundSettingPath, SettingsRow> = {
     "scheduling.enabled": {
@@ -593,10 +578,8 @@ export function buildSettingsTabs(input: BuildToolkitTabsInput): readonly Settin
     kind: "action",
     id: `commitAttribution-rule-${index.toString()}`,
     label: `${(index + 1).toString()}. ${rule.keywords.join(", ")}`,
-    detail: rule.email,
     dimmed: !settings.commitAttribution.enabled,
     onRun: () => input.onEditRule(index, rule),
-    onMove: (delta) => moveRule(index, delta),
   }))
 
   const providerRows: readonly SettingsRow[] = [
