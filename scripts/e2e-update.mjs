@@ -240,6 +240,9 @@ async function runScenario({ locale, version, status, updateAvailable }) {
         ),
         "update confirmation did not open",
       )
+      // 统一确认框默认焦点在「取消」以防误触，先按左方向键切到「确认」再回车。
+      proc.terminal?.write("\u001b[D")
+      await Bun.sleep(150)
       proc.terminal?.write("\r")
       assert.ok(
         await waitFor((text) => hasText(text, "Downloading package..."), plain, 8_000),
