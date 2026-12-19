@@ -7,7 +7,6 @@ export const en: Messages = {
     title: "Toolkit settings",
     description: `Open ${PLUGIN_ID} settings`,
     group: "Plugins",
-    goal: "Set or inspect the goal: /goal [<objective>|pause|resume|clear|edit]",
     loop: "Start or stop a loop: /loop [interval] [prompt] | /loop stop",
     cron: "Manage scheduled prompts: /cron <expr> <prompt> | /cron once <expr> <prompt> | /cron list | /cron delete <id>",
   },
@@ -15,7 +14,6 @@ export const en: Messages = {
     title: PLUGIN_ID,
     language: "Language",
     notifications: "Notifications",
-    goal: "Goal",
     scheduling: "Scheduling",
     sidebar: "Sidebar",
   deprecatedSuffix: " (deprecated)",
@@ -122,7 +120,6 @@ export const en: Messages = {
     runFailed: "Update failed. Run manually:",
   },
   panel: {
-    goal: "Goal",
     noTools: "No tool calls",
     scheduling: "Scheduled",
     next: "next",

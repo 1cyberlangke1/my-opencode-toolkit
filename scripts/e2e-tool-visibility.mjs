@@ -2,8 +2,8 @@
 /**
  * 输入：无（需要本机 opencode 2.x 与 bun）。
  * 输出：在隔离的临时 HOME/DB/config 里启动 opencode，用假 provider 捕获三个会话的工具表：
- *       主会话、子代理会话、关闭 goal/scheduling 后的主会话。
- * 预期：主会话有 goal/scheduling 工具；子代理和关闭功能后都没有。
+ *       主会话、子代理会话、关闭 scheduling 后的主会话。
+ * 预期：主会话有 scheduling 工具；子代理和关闭功能后都没有。
  *       不会读写日常使用的 OpenCode 数据。
  *
  * 用法：bun scripts/e2e-tool-visibility.mjs
@@ -23,7 +23,7 @@ for (const dir of ["config", "data", "state", "cache", "xdg-config"]) {
 // 默认 goal 已关闭；用例第一段要验证「开启时父会话可见」，先显式打开，第二段再写回关闭。
 await writeFile(
   join(root, "config", "my-opencode-toolkit.json"),
-  `${JSON.stringify({ goal: { enabled: true }, scheduling: { enabled: true } }, null, 2)}\n`,
+  `${JSON.stringify({ scheduling: { enabled: true } }, null, 2)}\n`,
   "utf8",
 )
 
@@ -195,34 +195,34 @@ try {
   const parent = await newSession("tool-visibility-parent")
   await prompt(parent, "hello")
   const parentTools = lastTools()
-  for (const name of [...goalTools, ...schedulingTools]) {
+  for (const name of [...schedulingTools]) {
     assert.ok(parentTools.includes(name), `parent must see ${name}, got ${parentTools.join(",")}`)
   }
 
   const child = await newSession("tool-visibility-child", parent)
   await prompt(child, "hello from child")
   const childTools = lastTools()
-  for (const name of [...goalTools, ...schedulingTools]) {
+  for (const name of [...schedulingTools]) {
     assert.ok(!childTools.includes(name), `subagent must not see ${name}, got ${childTools.join(",")}`)
   }
 
-  // 关闭 goal/scheduling 后，新的主会话也应隐藏对应工具。
+  // 关闭 scheduling 后，新的主会话也应隐藏对应工具。
   // 插件设置只读自己的 JSONC；写 DB 的旧 seed 已失效。
   await writeFile(
     join(root, "config", "my-opencode-toolkit.json"),
-    `${JSON.stringify({ goal: { enabled: false }, scheduling: { enabled: false } }, null, 2)}\n`,
+    `${JSON.stringify({ scheduling: { enabled: false } }, null, 2)}\n`,
     "utf8",
   )
 
   const disabled = await newSession("tool-visibility-disabled")
   await prompt(disabled, "hello disabled")
   const disabledTools = lastTools()
-  for (const name of [...goalTools, ...schedulingTools]) {
+  for (const name of [...schedulingTools]) {
     assert.ok(!disabledTools.includes(name), `disabled feature must not see ${name}, got ${disabledTools.join(",")}`)
   }
 
   console.log("parent tools:", parentTools.length, "child tools:", childTools.length, "disabled tools:", disabledTools.length)
-  console.log("case passed: goal/scheduling tools are hidden in subagents and when disabled")
+  console.log("case passed: scheduling tools are hidden in subagents and when disabled")
 } catch (error) {
   await Bun.write(join(root, "stdout.log"), stdoutText)
   console.log("logs saved to:", root)

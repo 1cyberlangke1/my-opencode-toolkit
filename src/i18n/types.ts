@@ -8,7 +8,6 @@ export type Messages = {
     readonly title: string
     readonly description: string
     readonly group: string
-    readonly goal: string
     readonly loop: string
     readonly cron: string
   }
@@ -16,7 +15,6 @@ export type Messages = {
     readonly title: string
     readonly language: string
     readonly notifications: string
-    readonly goal: string
     readonly scheduling: string
     readonly sidebar: string
     /** 标记弃用功能的后缀（如 goal）。 */
@@ -136,7 +134,6 @@ export type Messages = {
     readonly runFailed: string
   }
   readonly panel: {
-    readonly goal: string
     readonly noTools: string
     readonly scheduling: string
     readonly next: string

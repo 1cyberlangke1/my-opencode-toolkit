@@ -14,9 +14,7 @@ import { join, resolve } from "node:path"
 import { performance } from "node:perf_hooks"
 
 import plugin from "../src/index.ts"
-import { createGoalContinuation } from "../src/goal/continuation.ts"
-import { clearGoalNegativeCache, createGoalController } from "../src/goal/controller.ts"
-import { createSessionRoles } from "../src/goal/session-role.ts"
+import { createSessionRoles } from "../src/shared/session-role.ts"
 import { createNotifier } from "../src/notification/index.ts"
 import { similarityScore } from "../src/provider/matcher.ts"
 import { ProviderService } from "../src/provider/service.ts"
@@ -95,7 +93,6 @@ async function runBench() {
     JSON.stringify({
       enabled: true,
       lang: "zh",
-      goal: { enabled: true, showInSidebar: true },
       scheduling: { enabled: true, showInSidebar: true },
       notification: { enabled: true, onComplete: true, onQuestion: true, onPermission: true, onlyMainSession: true },
     }),
@@ -305,7 +302,7 @@ async function runBench() {
     const ctxStart = performance.now()
     for (let i = 0; i < 50; i += 1) {
       for (const fn of ctxFns) {
-        await fn({ sessionID: "ses_tk", tools: { create_goal: {}, cron_create: {} } })
+        await fn({ sessionID: "ses_tk", tools: { cron_create: {} } })
       }
     }
     const context50Ms = performance.now() - ctxStart
@@ -314,7 +311,6 @@ async function runBench() {
     // 3a2. 工具可见性策略一致性：context / compaction / generate 必须得到同一份工具表。
     const policySettings = {
       ...DEFAULT_SETTINGS,
-      goal: { ...DEFAULT_SETTINGS.goal, enabled: true },
     }
     const policy = createToolVisibility({
       readSettings: () => Promise.resolve(policySettings),
@@ -322,9 +318,6 @@ async function runBench() {
       isSubagent: () => Promise.resolve(true),
     })
     const toolTable = (): Record<string, unknown> => ({
-      create_goal: {},
-      get_goal: {},
-      update_goal: {},
       cron_create: {},
       cron_list: {},
       cron_delete: {},
@@ -459,72 +452,6 @@ async function runBench() {
     const notif200Ms = performance.now() - notifStart
     notifier.dispose()
 
-    // 5. Goal 连续 40 步记账 storage 读写统计
-    const gMap = new Map<string, unknown>()
-    const gCounters = { get: 0, set: 0 }
-    const gStore = {
-      async get(k: string) {
-        gCounters.get += 1
-        return gMap.get(k)
-      },
-      async set(k: string, v: unknown) {
-        gCounters.set += 1
-        gMap.set(k, v)
-      },
-      async remove(k: string) {
-        gMap.delete(k)
-      },
-    }
-    const gCtrl = createGoalController(gStore as never)
-    // 否定缓存：确认无目标后 TTL 内不再查 storage（记账入口 accountUsageWithTransition）
-    clearGoalNegativeCache()
-    await gCtrl.accountUsageWithTransition("ses_negative", { tokens: 0, elapsedSeconds: 0 })
-    gCounters.get = 0
-    const negStart = performance.now()
-    for (let i = 0; i < 500; i += 1) {
-      await gCtrl.accountUsageWithTransition("ses_negative", { tokens: 0, elapsedSeconds: 0 })
-    }
-    const goalNegative500Ms = performance.now() - negStart
-    const goalNegativeGets = gCounters.get
-    await gCtrl.setGoal("ses_g", "Bench objective", 10_000_000)
-    gCounters.get = 0
-    gCounters.set = 0
-    let gNow = 1_000_000
-    const gCont = createGoalContinuation({
-      ctx: {
-        location: { directory: tempDir },
-        session: {
-          async get({ sessionID }: { sessionID: string }) {
-            return { id: sessionID, location: { directory: tempDir } }
-          },
-          async context() {
-            return []
-          },
-          async synthetic() {},
-        },
-      } as never,
-      controller: gCtrl,
-      roles: createSessionRoles({
-        session: { async get() { return { id: "ses_g", location: { directory: tempDir } } } },
-      } as never),
-      now: () => {
-        gNow += 2_000
-        return gNow
-      },
-    })
-    const goalStart = performance.now()
-    for (let i = 0; i < 40; i += 1) {
-      await gCont.handle({
-        type: "session.step.ended",
-        data: {
-          sessionID: "ses_g",
-          assistantMessageID: `gmsg_${i}`,
-          tokens: { input: 200, output: 50, reasoning: 0, cache: { read: 800, write: 0 } },
-        },
-      })
-    }
-    const goal40Ms = performance.now() - goalStart
-
     // 6. 网络请求与已知模型匹配：updateCheck 8 次 + rematchModel 20 次
     let updateFetches = 0
     const fakeUpdateFetch = async () => {
@@ -606,7 +533,6 @@ async function runBench() {
       async panelGet() {
         rpcPanelCalls += 1
         return {
-          goal: null,
           loops: [],
           jobs: [],
           stats: { steps: 0, input: 0, output: 0, cached: 0, hitRate: 0, subagents: 0, lastTool: null, tools: [] },
@@ -766,14 +692,7 @@ async function runBench() {
         totalMs: round(notif200Ms),
         sessionGetCalls: notifSessionGet,
       },
-      goalAccount40Steps: {
-        totalMs: round(goal40Ms),
-        storageGet: gCounters.get,
-        storageSet: gCounters.set,
-      },
       wave2a: {
-        goalNegative500CallsMs: round(goalNegative500Ms),
-        goalNegativeStorageGets: goalNegativeGets,
         statsForPanel50CallsMs: round(statsForPanel50Ms),
         statsForPanelStorageGets: statsForPanelGets,
         subagentCache50CallsMs: round(subagentCache50Ms),

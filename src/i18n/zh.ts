@@ -7,7 +7,6 @@ export const zh: Messages = {
     title: "工具包设置",
     description: `打开 ${PLUGIN_ID} 设置`,
     group: "插件",
-    goal: "设置或查看目标：/goal [<objective>|pause|resume|clear|edit]",
     loop: "启动或停止循环：/loop [interval] [prompt] | /loop stop",
     cron: "管理定时任务：/cron <expr> <prompt> | /cron once <expr> <prompt> | /cron list | /cron delete <id>",
   },
@@ -15,7 +14,6 @@ export const zh: Messages = {
     title: PLUGIN_ID,
     language: "语言",
     notifications: "通知",
-    goal: "目标",
     scheduling: "定时任务",
     sidebar: "侧栏",
   deprecatedSuffix: "（已弃用）",
@@ -122,7 +120,6 @@ export const zh: Messages = {
     runFailed: "更新失败，请手动运行：",
   },
   panel: {
-    goal: "目标",
     noTools: "无工具调用",
     scheduling: "定时",
     next: "下次",

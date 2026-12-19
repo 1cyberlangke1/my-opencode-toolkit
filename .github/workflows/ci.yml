@@ -93,8 +93,6 @@ jobs:
             run: |
               bun scripts/e2e-load.mjs
               bun scripts/e2e-tool-visibility.mjs
-              bun scripts/e2e-synthetic.mjs
-              bun scripts/e2e-synthetic.mjs --compact
               bun scripts/e2e-time.mjs
               bun scripts/e2e-settings-sync.mjs
               bun scripts/e2e-sessions.mjs
