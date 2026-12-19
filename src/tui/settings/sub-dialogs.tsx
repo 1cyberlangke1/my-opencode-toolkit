@@ -7,13 +7,10 @@
  */
 
 import type { Context } from "@opencode/plugin/tui/context"
-import { RGBA, type TextareaRenderable } from "@opentui/core"
+import type { TextareaRenderable } from "@opentui/core"
 import { createSignal, For, Show } from "solid-js"
 
 import { displayWidth, fitSingleLine } from "./ui-kit.tsx"
-
-/** 全透明底色，让未选中行/未悬停按钮直接透出外层弹窗容器背景。 */
-const TRANSPARENT = RGBA.fromInts(0, 0, 0, 0)
 
 export type UnifiedSelectOption<V extends string = string> = {
   readonly title: string
@@ -239,7 +236,9 @@ export function showUnifiedSelect<V extends string>(
                     paddingLeft={1}
                     paddingRight={1}
                     backgroundColor={
-                      active() || hovered() ? theme().background.raised.high : TRANSPARENT
+                      active() || hovered()
+                        ? theme().background.raised.high
+                        : theme().background.base
                     }
                     onMouseOver={() => {
                       setHoveredIdx(idx())
@@ -507,7 +506,7 @@ export function showUnifiedConfirm(
               backgroundColor={
                 selected() === "confirm" || hovered() === "confirm"
                   ? theme().background.raised.high
-                  : TRANSPARENT
+                  : theme().background.base
               }
               onMouseOver={() => {
                 setHovered("confirm")
@@ -537,7 +536,7 @@ export function showUnifiedConfirm(
               backgroundColor={
                 selected() === "cancel" || hovered() === "cancel"
                   ? theme().background.raised.high
-                  : TRANSPARENT
+                  : theme().background.base
               }
               onMouseOver={() => {
                 setHovered("cancel")
@@ -618,7 +617,9 @@ export function showUnifiedAlert(
             <box
               paddingLeft={1}
               paddingRight={1}
-              backgroundColor={hovered() ? theme().background.raised.high : TRANSPARENT}
+              backgroundColor={
+                hovered() ? theme().background.raised.high : theme().background.base
+              }
               onMouseOver={() => {
                 setHovered(true)
               }}
