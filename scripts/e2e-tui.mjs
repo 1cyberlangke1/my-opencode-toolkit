@@ -151,12 +151,11 @@ try {
   await Bun.sleep(1_200)
   proc.terminal?.write("\r")
 
-  // 单窗双栏设置面板：断言标题与「功能」/「界面」分页标签同时可见。
+  // 单窗双栏设置面板：PTY 原始流没有虚拟屏缓冲，按首次挂载必出的底栏提示与分页文案判定。
   const opened = await waitFor(
     (text) =>
-      text.includes("my-opencode-toolkit") &&
-      shows(text, (copy) => copy.menu.title) &&
-      shows(text, (copy) => copy.menu.appearance),
+      shows(text, (copy) => copy.menu.footerHint) ||
+      (shows(text, (copy) => copy.menu.title) && shows(text, (copy) => copy.menu.appearance)),
     12_000,
   )
   if (!opened) {
@@ -176,8 +175,11 @@ try {
     throw new Error("appearance submenu did not open")
   }
 
-  // 顶层标题仍然可见，说明面板没有意外关掉。
-  assert.ok(shows(plain(), (copy) => copy.menu.title), "settings panel title remains visible")
+  // 底栏提示仍在，说明面板没有意外关掉。
+  assert.ok(
+    shows(plain(), (copy) => copy.menu.footerHint),
+    "settings panel footer hint remains visible",
+  )
 
   console.log("case passed: real TUI loads plugin, top menu and appearance submenu")
 } finally {
