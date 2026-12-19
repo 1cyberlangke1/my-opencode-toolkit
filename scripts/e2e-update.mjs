@@ -219,30 +219,17 @@ async function runScenario({ locale, version, status, updateAvailable }) {
     assert.ok(
       await waitFor(
         (text) =>
-          text.includes("Search") &&
-          hasText(text, copy.menu.features) &&
-          hasText(text, copy.menu.checkUpdates),
+          hasText(text, copy.menu.title) &&
+          (hasText(text, `v${PLUGIN_VERSION}`) || hasText(text, "v9.9.9")),
         plain,
         25_000,
       ),
       "settings menu did not finish rendering",
     )
-    // 菜单选择框按标题模糊搜索。版本号是更新项唯一且跨 PTY 稳定的 ASCII 片段，
-    // 避免 CI 的 Linux PTY 对中文输入法的处理差异。
-    proc.terminal?.write(`v${PLUGIN_VERSION}`)
-    const filtered = await waitFor(
-      (text) =>
-        hasText(text, copy.menu.checkUpdates) &&
-        !hasText(text, copy.menu.features) &&
-        !hasText(text, copy.menu.appearance),
-      plain,
-    )
-    if (!filtered) {
-      console.log("=== screen tail ===")
-      console.log(plain().slice(-3000))
-    }
-    assert.ok(filtered, "update menu item was not filtered")
-    proc.terminal?.write("\r")
+    // 单窗设置面板通过顶栏版本徽章展示更新状态；按快捷键 u 触发检查/更新。
+    const expectedBadge = updateAvailable ? "↑ v9.9.9" : `v${PLUGIN_VERSION} !`
+    await waitFor((text) => hasText(text, expectedBadge), plain, 8_000)
+    proc.terminal?.write("u")
 
     if (updateAvailable) {
       assert.ok(

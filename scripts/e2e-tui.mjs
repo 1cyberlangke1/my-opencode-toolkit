@@ -151,12 +151,12 @@ try {
   await Bun.sleep(1_200)
   proc.terminal?.write("\r")
 
-  // 顶层菜单：断言弹窗标题（menu.title）或「界面」项。第一项「功能」的标题会被开关
-  // 摘要行挤掉（英文 Features 显示成 Fea），不能拿它做断言。
+  // 单窗双栏设置面板：断言标题与「功能」/「界面」分页标签同时可见。
   const opened = await waitFor(
     (text) =>
       text.includes("my-opencode-toolkit") &&
-      (shows(text, (copy) => copy.menu.title) || shows(text, (copy) => copy.menu.appearance)),
+      shows(text, (copy) => copy.menu.title) &&
+      shows(text, (copy) => copy.menu.appearance),
     12_000,
   )
   if (!opened) {
@@ -165,17 +165,8 @@ try {
     throw new Error("settings menu did not open")
   }
 
-  // 进「界面」子菜单：语言 / 侧栏 / 上下文统计。
-  // 选中位置可能保留上次状态，先连按上键钉到第一项，再下移一格到「界面」。
-  for (let step = 0; step < 3; step += 1) {
-    proc.terminal?.write("\u001b[A")
-    await Bun.sleep(120)
-  }
-  proc.terminal?.write("\u001b[B")
-  await Bun.sleep(200)
-  proc.terminal?.write("\r")
-  // 只认「语言」项：窄终端会把后面的项挤掉首字母（Context stats → ontext stats），
-  // 断言首项就够证明进了界面子菜单。
+  // 按 Tab 切换到下一个分页（界面 / Appearance）：语言 / 侧栏 / 上下文统计。
+  proc.terminal?.write("\t")
   const appearance = await waitFor((text) => shows(text, (copy) => copy.menu.language), 8_000)
   if (!appearance) {
     console.log("=== screen tail ===")
@@ -185,8 +176,8 @@ try {
     throw new Error("appearance submenu did not open")
   }
 
-  // 顶层命令名仍然可见，说明弹窗没有意外关掉。
-  assert.ok(plain().includes("my-opencode-toolkit"), "slash command name")
+  // 顶层标题仍然可见，说明面板没有意外关掉。
+  assert.ok(shows(plain(), (copy) => copy.menu.title), "settings panel title remains visible")
 
   console.log("case passed: real TUI loads plugin, top menu and appearance submenu")
 } finally {
