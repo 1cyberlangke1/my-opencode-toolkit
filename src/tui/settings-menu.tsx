@@ -287,6 +287,13 @@ export function createSettingsMenu(deps: SettingsMenuDeps): {
         title={copy().menu.title}
         tabs={tabs}
         updateBadge={updateBadge}
+        uiCopy={() => ({
+          footerHint: copy().menu.footerHint,
+          footerHintEditing: copy().menu.footerHintEditing,
+          footerHintPicker: copy().menu.footerHintPicker,
+          searchPlaceholder: copy().menu.searchPlaceholder,
+          invalidInput: copy().menu.invalidInput,
+        })}
         {...(initialTabId !== undefined ? { initialTabId } : {})}
       />
     ))

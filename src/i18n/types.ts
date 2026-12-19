@@ -85,6 +85,11 @@ export type Messages = {
     readonly footerHeader: string
     readonly timeSecondsLabel: string
     readonly timeStepsLabel: string
+    readonly footerHint: string
+    readonly footerHintEditing: string
+    readonly footerHintPicker: string
+    readonly searchPlaceholder: string
+    readonly invalidInput: string
     /** 提交共作者署名子菜单。 */
     readonly commitAttribution: string
     readonly commitAttributionEnabled: string
