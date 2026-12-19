@@ -298,7 +298,7 @@ for (const name of [
 ]) {
   assert.ok(toolNames.includes(name), `tool table must include ${name}, got ${toolNames.join(",")}`)
 }
-assert.ok(toolResultText.includes("*/5 * * * *"), `cron_list result missing cron expression, got ${toolResultText}`)
+assert.ok(toolResultText.includes("e2e cron") && toolResultText.includes("every 5 minutes"), `cron_list result missing schedule summary, got ${toolResultText}`)
 assert.equal(settings, undefined, "settings must not be written to plugin storage (JSONC only)")
 assert.equal(schedule?.jobs?.length, 1, "durable cron job must be persisted")
 assert.equal(schedule?.jobs?.[0]?.cron, "*/5 * * * *", "cron expression must round-trip")
