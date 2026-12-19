@@ -132,9 +132,6 @@ describe("tui plugin setup", () => {
 
     expect(slots).toEqual([
       "sidebar.content",
-      "sidebar.content",
-      "sidebar.content",
-      "sidebar.content",
       "prompt.footer",
       "prompt.footer",
     ])

@@ -143,11 +143,13 @@ export function createTuiRuntime(input: {
     }
   }
 
+  let refreshSeq = 0
   const refresh = (): void => {
     if (disposed) return
+    const seq = ++refreshSeq
     void readPanel(input.context, input.sessionID)
       .then((data) => {
-        if (disposed) return
+        if (disposed || seq !== refreshSeq) return
         setPanel(data)
         setNow(Date.now())
         input.onRefresh?.()

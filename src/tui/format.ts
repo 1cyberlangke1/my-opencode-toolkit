@@ -121,10 +121,14 @@ export function parseIntervalSeconds(input: string): number | undefined {
   const trimmed = input.trim().toLowerCase()
   if (trimmed.length === 0) return undefined
 
+  const MAX_TIME_INTERVAL_SECONDS = 30 * 86_400
+
   // 纯数字秒数输入
   if (/^\d+$/.test(trimmed)) {
     const parsed = Number.parseInt(trimmed, 10)
-    return Number.isFinite(parsed) && parsed >= MIN_TIME_INTERVAL_SECONDS ? parsed : undefined
+    return Number.isSafeInteger(parsed) && parsed >= MIN_TIME_INTERVAL_SECONDS && parsed <= MAX_TIME_INTERVAL_SECONDS
+      ? parsed
+      : undefined
   }
 
   // 带单位的复合格式（如 1h30m、5m、30s、1h10s）
@@ -138,6 +142,11 @@ export function parseIntervalSeconds(input: string): number | undefined {
   const hours = hRaw !== undefined ? Number.parseInt(hRaw, 10) : 0
   const minutes = mRaw !== undefined ? Number.parseInt(mRaw, 10) : 0
   const seconds = sRaw !== undefined ? Number.parseInt(sRaw, 10) : 0
+  if (!Number.isSafeInteger(hours) || !Number.isSafeInteger(minutes) || !Number.isSafeInteger(seconds)) {
+    return undefined
+  }
   const total = hours * 3600 + minutes * 60 + seconds
-  return total >= MIN_TIME_INTERVAL_SECONDS ? total : undefined
+  return Number.isSafeInteger(total) && total >= MIN_TIME_INTERVAL_SECONDS && total <= MAX_TIME_INTERVAL_SECONDS
+    ? total
+    : undefined
 }

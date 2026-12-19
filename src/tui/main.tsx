@@ -14,6 +14,7 @@ import type { UpdateCheckResult } from "../shared/update.ts"
 import { BillingFooter } from "./billing.tsx"
 import { ContextStats } from "./context-stats.tsx"
 import { Sidebar, type SidebarSection } from "./sidebar.tsx"
+import { registerSidebarItem, SIDEBAR_PRIORITY } from "./sidebar-hub.tsx"
 import { createSettingsMenu } from "./settings-menu.tsx"
 
 export { createUpdateMenu } from "./update-menu.tsx"
@@ -40,7 +41,12 @@ export default Plugin.define({
     const runtimes = new Map<string, TuiRuntime>()
     const getRuntime = (sessionID: string): TuiRuntime => {
       const existing = runtimes.get(sessionID)
-      if (existing !== undefined) return existing
+      if (existing !== undefined) {
+        // 刷新 LRU 访问顺序，避免常驻会话在访问 32 个其他会话后被提前淘汰。
+        runtimes.delete(sessionID)
+        runtimes.set(sessionID, existing)
+        return existing
+      }
       while (runtimes.size >= 32) {
         const oldest = runtimes.keys().next().value
         if (oldest === undefined) break
@@ -52,13 +58,30 @@ export default Plugin.define({
       return runtime
     }
     const layers = await configFileLayers(context)
-    const initial = await rpc.settingsGet({ layers }, callOptions()).catch((): Settings => DEFAULT_SETTINGS)
+    let settingsReady = false
+    const initial = await rpc
+      .settingsGet({ layers }, callOptions())
+      .then((loaded) => {
+        settingsReady = true
+        return loaded
+      })
+      .catch((): Settings => DEFAULT_SETTINGS)
     applyEditorEnvironment(initial.editor)
     const [settings, setSettings] = createSignal<Settings>(initial)
     const [updateResult, setUpdateResult] = createSignal<UpdateCheckResult | undefined>(undefined)
 
-    /** 输入：新设置；输出：无；预期：先乐观更新，失败回滚。 */
+    /** 输入：新设置；输出：无；预期：先乐观更新，失败回滚；启动未读到真实配置前绝不拿默认值覆盖磁盘。 */
     const update = async (next: Settings): Promise<void> => {
+      if (!settingsReady) {
+        try {
+          const reloaded = await rpc.settingsGet({ layers }, callOptions())
+          settingsReady = true
+          setSettings(reloaded)
+          applyEditorEnvironment(reloaded.editor)
+        } catch {
+          return
+        }
+      }
       const previous = settings()
       setSettings(next)
       applyEditorEnvironment(next.editor)
@@ -85,6 +108,7 @@ export default Plugin.define({
     })
 
     const offSettingsUpdated = rpc.events.on("settingsUpdated", (event) => {
+      settingsReady = true
       setSettings(event.data)
       applyEditorEnvironment(event.data.editor)
     })
@@ -150,10 +174,16 @@ export default Plugin.define({
       ],
     }))
 
-    const sections: readonly SidebarSection[] = ["goal", "scheduling", "tools", "subagents"]
-    const disposeSections = sections.map((section) =>
-      context.ui.slot({
-        append: "sidebar.content",
+    const sectionSpecs: readonly { readonly section: SidebarSection; readonly priority: number }[] = [
+      { section: "goal", priority: SIDEBAR_PRIORITY.GOAL },
+      { section: "scheduling", priority: SIDEBAR_PRIORITY.SCHEDULING },
+      { section: "tools", priority: SIDEBAR_PRIORITY.TOOLS },
+      { section: "subagents", priority: SIDEBAR_PRIORITY.SUBAGENTS },
+    ]
+    const disposeSections = sectionSpecs.map(({ section, priority }) =>
+      registerSidebarItem(context, {
+        id: `my-opencode-toolkit:${section}`,
+        priority,
         render: (input) => (
           <Sidebar
             context={context}

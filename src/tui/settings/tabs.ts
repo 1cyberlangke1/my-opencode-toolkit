@@ -162,7 +162,7 @@ export function buildSettingsTabs(input: BuildToolkitTabsInput): readonly Settin
         const trimmed = raw.trim()
         if (!/^\d+$/.test(trimmed)) return undefined
         const num = Number.parseInt(trimmed, 10)
-        return Number.isSafeInteger(num) && num >= 1 ? num : undefined
+        return Number.isSafeInteger(num) && num >= 1 && num <= 100 ? num : undefined
       },
       onCommit: (next) =>
         update({ ...settings, time: { ...settings.time, intervalSteps: next } }),
