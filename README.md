@@ -2,7 +2,11 @@
 
 [![ci](https://github.com/1cyberlangke1/my-opencode-toolkit/actions/workflows/ci.yml/badge.svg)](https://github.com/1cyberlangke1/my-opencode-toolkit/actions/workflows/ci.yml)
 [![npm](https://img.shields.io/npm/v/my-opencode-toolkit)](https://www.npmjs.com/package/my-opencode-toolkit)
+[![npm downloads](https://img.shields.io/npm/dm/my-opencode-toolkit)](https://www.npmjs.com/package/my-opencode-toolkit)
+[![last commit](https://img.shields.io/github/last-commit/1cyberlangke1/my-opencode-toolkit)](https://github.com/1cyberlangke1/my-opencode-toolkit/commits/master)
+[![node](https://img.shields.io/node/v/my-opencode-toolkit)](https://www.npmjs.com/package/my-opencode-toolkit)
 [![license](https://img.shields.io/npm/l/my-opencode-toolkit)](LICENSE)
+[![github stars](https://img.shields.io/github/stars/1cyberlangke1/my-opencode-toolkit)](https://github.com/1cyberlangke1/my-opencode-toolkit)
 
 OpenCode v2 插件，提供系统桌面通知、定时与循环任务、时间感知、提交共作者署名、自定义提供商管理，以及侧栏与底栏的状态面板。
 
