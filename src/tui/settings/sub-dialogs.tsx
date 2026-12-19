@@ -7,10 +7,13 @@
  */
 
 import type { Context } from "@opencode/plugin/tui/context"
-import type { TextareaRenderable } from "@opentui/core"
+import { RGBA, type TextareaRenderable } from "@opentui/core"
 import { createSignal, For, Show } from "solid-js"
 
 import { displayWidth, fitSingleLine } from "./ui-kit.tsx"
+
+/** 全透明底色，让未选中行/未悬停按钮直接透出外层弹窗容器背景。 */
+const TRANSPARENT = RGBA.fromInts(0, 0, 0, 0)
 
 export type UnifiedSelectOption<V extends string = string> = {
   readonly title: string
@@ -77,6 +80,8 @@ function DialogHeader(props: {
       width="100%"
       height={1}
       flexShrink={0}
+      paddingLeft={1}
+      paddingRight={1}
       gap={2}
     >
       <text fg={theme().text.base} wrapMode="none" selectable={false}>
@@ -105,7 +110,7 @@ function DialogHeader(props: {
 
 function DialogFooter(props: { readonly context: Context; readonly text: string }) {
   return (
-    <box flexDirection="row" width="100%" flexShrink={0} minHeight={1} paddingLeft={1}>
+    <box flexDirection="row" width="100%" flexShrink={0} minHeight={1} paddingLeft={1} paddingRight={1}>
       <text fg={props.context.theme.text.muted} wrapMode="word" selectable={false}>
         {props.text}
       </text>
@@ -206,7 +211,7 @@ export function showUnifiedSelect<V extends string>(
       const listHeight = () =>
         Math.max(1, Math.min(options.options.length, Math.max(4, context.renderer.height - 10)))
       return (
-        <box flexDirection="column" gap={1} paddingLeft={1} paddingRight={1} paddingTop={1} paddingBottom={1} width="100%">
+        <box flexDirection="column" gap={1} paddingLeft={1} paddingRight={1} paddingBottom={1} width="100%">
           <DialogHeader
             context={context}
             title={options.title}
@@ -234,7 +239,7 @@ export function showUnifiedSelect<V extends string>(
                     paddingLeft={1}
                     paddingRight={1}
                     backgroundColor={
-                      active() || hovered() ? theme().background.raised.high : theme().background.base
+                      active() || hovered() ? theme().background.raised.high : TRANSPARENT
                     }
                     onMouseOver={() => {
                       setHoveredIdx(idx())
@@ -347,7 +352,7 @@ export function showUnifiedPrompt(
       }))
 
       return (
-        <box flexDirection="column" gap={1} paddingLeft={1} paddingRight={1} paddingTop={1} paddingBottom={1} width="100%">
+        <box flexDirection="column" gap={1} paddingLeft={1} paddingRight={1} paddingBottom={1} width="100%">
           <DialogHeader
             context={context}
             title={options.title}
@@ -481,7 +486,7 @@ export function showUnifiedConfirm(
           : theme().text.feedback.success.base
 
       return (
-        <box flexDirection="column" gap={1} paddingLeft={1} paddingRight={1} paddingTop={1} paddingBottom={1} width="100%">
+        <box flexDirection="column" gap={1} paddingLeft={1} paddingRight={1} paddingBottom={1} width="100%">
           <DialogHeader
             context={context}
             title={options.title}
@@ -502,7 +507,7 @@ export function showUnifiedConfirm(
               backgroundColor={
                 selected() === "confirm" || hovered() === "confirm"
                   ? theme().background.raised.high
-                  : theme().background.base
+                  : TRANSPARENT
               }
               onMouseOver={() => {
                 setHovered("confirm")
@@ -532,7 +537,7 @@ export function showUnifiedConfirm(
               backgroundColor={
                 selected() === "cancel" || hovered() === "cancel"
                   ? theme().background.raised.high
-                  : theme().background.base
+                  : TRANSPARENT
               }
               onMouseOver={() => {
                 setHovered("cancel")
@@ -602,7 +607,7 @@ export function showUnifiedAlert(
       }))
 
       return (
-        <box flexDirection="column" gap={1} paddingLeft={1} paddingRight={1} paddingTop={1} paddingBottom={1} width="100%">
+        <box flexDirection="column" gap={1} paddingLeft={1} paddingRight={1} paddingBottom={1} width="100%">
           <DialogHeader context={context} title={options.title} width={width()} onClose={finish} />
           <box paddingLeft={1} paddingRight={1}>
             <text fg={theme().text.base} wrapMode="word" selectable={false}>
@@ -613,7 +618,7 @@ export function showUnifiedAlert(
             <box
               paddingLeft={1}
               paddingRight={1}
-              backgroundColor={hovered() ? theme().background.raised.high : theme().background.base}
+              backgroundColor={hovered() ? theme().background.raised.high : TRANSPARENT}
               onMouseOver={() => {
                 setHovered(true)
               }}
@@ -649,7 +654,7 @@ export function showUnifiedProgress(
   context.ui.dialog.show(() => {
     const width = () => resolveDialogWidth(context)
     return (
-      <box flexDirection="column" gap={1} paddingLeft={1} paddingRight={1} paddingTop={1} paddingBottom={1} width="100%">
+      <box flexDirection="column" gap={1} paddingLeft={1} paddingRight={1} paddingBottom={1} width="100%">
         <DialogHeader
           context={context}
           title={title}
