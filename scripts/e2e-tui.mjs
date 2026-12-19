@@ -148,7 +148,14 @@ try {
   }
 
   proc.terminal?.write("/my-opencode-toolkit")
-  await Bun.sleep(1_200)
+  assert.ok(
+    await waitFor((text) => text.includes("/my-opencode-toolkit"), 8_000),
+    "slash command was not accepted",
+  )
+  assert.ok(
+    await waitFor((text) => shows(text, (copy) => copy.command.description), 8_000),
+    "settings command did not become reachable",
+  )
   proc.terminal?.write("\r")
 
   // 单窗双栏设置面板：PTY 原始流没有虚拟屏缓冲，按首次挂载必出的底栏提示与分页文案判定。
