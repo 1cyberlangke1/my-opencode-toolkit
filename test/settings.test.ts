@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest"
 
-import { DEFAULT_SETTINGS, normalizeSettings, applyEditorEnvironment } from "../src/shared/settings.ts"
+import {
+  DEFAULT_SETTINGS,
+  normalizeSettings,
+  applyEditorEnvironment,
+  commitAttributionSettingsFor,
+} from "../src/shared/settings.ts"
 
 describe("normalizeSettings", () => {
   it("无输入时返回默认设置", () => {
@@ -69,6 +74,7 @@ describe("normalizeSettings", () => {
     expect(Object.keys(got).sort()).toEqual(
       [
         "billingGuard",
+        "commitAttribution",
         "contextStats",
         "editor",
         "enabled",
@@ -118,6 +124,17 @@ describe("normalizeSettings", () => {
     expect(got.editor.enabled).toBe(false)
     expect(got.editor.command).toBe("code --wait")
     expect(got.editor.showHint).toBe(false)
+  })
+
+  it("commitAttributionSettingsFor 在插件总开关关闭时视为关闭", () => {
+    expect(commitAttributionSettingsFor(DEFAULT_SETTINGS).enabled).toBe(true)
+    expect(commitAttributionSettingsFor({ ...DEFAULT_SETTINGS, enabled: false }).enabled).toBe(false)
+    expect(
+      commitAttributionSettingsFor({
+        ...DEFAULT_SETTINGS,
+        commitAttribution: { ...DEFAULT_SETTINGS.commitAttribution, enabled: false },
+      }).enabled,
+    ).toBe(false)
   })
 
   it("applyEditorEnvironment 仅在启用且命令非空时注入 EDITOR 与 VISUAL", () => {

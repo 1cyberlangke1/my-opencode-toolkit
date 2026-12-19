@@ -1,4 +1,9 @@
 import { asRecord } from "./json.ts"
+import {
+  DEFAULT_COMMIT_ATTRIBUTION_SETTINGS,
+  normalizeCoauthorRules,
+  type CommitAttributionSettings,
+} from "./coauthor.ts"
 
 /** 计费守护设置：总开关（只显示在底栏）。 */
 export type BillingGuardSettings = {
@@ -103,6 +108,8 @@ export type Settings = {
   readonly time: TimeSettings
   readonly editor: EditorSettings
   readonly billingGuard: BillingGuardSettings
+  /** 提交共作者署名：自动给 git commit 加 Co-authored-by trailer。 */
+  readonly commitAttribution: CommitAttributionSettings
 }
 
 /**
@@ -150,6 +157,7 @@ export const DEFAULT_SETTINGS: Settings = {
   billingGuard: {
     enabled: true,
   },
+  commitAttribution: DEFAULT_COMMIT_ATTRIBUTION_SETTINGS,
 }
 
 /**
@@ -167,6 +175,7 @@ export function normalizeSettings(raw: unknown): Settings {
   const time = asRecord(record["time"]) ?? {}
   const editor = asRecord(record["editor"]) ?? {}
   const billingGuard = asRecord(record["billingGuard"]) ?? {}
+  const commitAttribution = asRecord(record["commitAttribution"]) ?? {}
   const legacyShowCache = typeof sidebar["showCache"] === "boolean" ? sidebar["showCache"] : undefined
 
   return {
@@ -220,7 +229,46 @@ export function normalizeSettings(raw: unknown): Settings {
     billingGuard: {
       enabled: readBoolean(billingGuard["enabled"], DEFAULT_SETTINGS.billingGuard.enabled),
     },
+    commitAttribution: {
+      enabled: readBoolean(
+        commitAttribution["enabled"],
+        DEFAULT_SETTINGS.commitAttribution.enabled,
+      ),
+      mainEnabled: readBoolean(
+        commitAttribution["mainEnabled"],
+        DEFAULT_SETTINGS.commitAttribution.mainEnabled,
+      ),
+      subagentEnabled: readBoolean(
+        commitAttribution["subagentEnabled"],
+        DEFAULT_SETTINGS.commitAttribution.subagentEnabled,
+      ),
+      mainTemplate: readNonEmptyString(
+        commitAttribution["mainTemplate"],
+        DEFAULT_SETTINGS.commitAttribution.mainTemplate,
+      ),
+      subagentTemplate: readNonEmptyString(
+        commitAttribution["subagentTemplate"],
+        DEFAULT_SETTINGS.commitAttribution.subagentTemplate,
+      ),
+      defaultEmail: readString(
+        commitAttribution["defaultEmail"],
+        DEFAULT_SETTINGS.commitAttribution.defaultEmail,
+      ).trim(),
+      rules: normalizeCoauthorRules(
+        commitAttribution["rules"],
+        DEFAULT_SETTINGS.commitAttribution.rules,
+      ),
+    },
   }
+}
+
+/**
+ * 输入：完整插件设置。
+ * 输出：实际生效的提交共作者设置。
+ * 预期：插件总开关关闭时强制 enabled=false，不修改其他字段。
+ */
+export function commitAttributionSettingsFor(settings: Settings): CommitAttributionSettings {
+  return settings.enabled ? settings.commitAttribution : { ...settings.commitAttribution, enabled: false }
 }
 
 /**
@@ -289,5 +337,16 @@ function readIntervalSteps(value: unknown, fallback: number): number {
  */
 function readString(value: unknown, fallback: string): string {
   return typeof value === "string" ? value : fallback
+}
+
+/**
+ * 输入：任意值 + 默认字符串。
+ * 输出：去除首尾空白后的非空字符串；非字符串或空白回退默认值。
+ * 预期：模板等不允许为空的字段使用；空字符串不视为合法覆盖。
+ */
+function readNonEmptyString(value: unknown, fallback: string): string {
+  if (typeof value !== "string") return fallback
+  const trimmed = value.trim()
+  return trimmed.length > 0 ? trimmed : fallback
 }
 

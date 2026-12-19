@@ -9,6 +9,7 @@ import { updateEntryState } from "./update-entry.ts"
 import { createUpdateMenu } from "./update-menu.tsx"
 import { createChooseEditor } from "./settings-editor-menu.ts"
 import { createChooseTime } from "./settings-time-menu.ts"
+import { createChooseCommitAttribution } from "./settings-commit-attribution-menu.ts"
 
 export { SETTING_UI_BINDINGS } from "./settings-bindings.ts"
 export type { LeafPaths, SettingLeafPath, SettingUiBinding } from "./settings-bindings.ts"
@@ -17,7 +18,7 @@ export type { LeafPaths, SettingLeafPath, SettingUiBinding } from "./settings-bi
 type MenuChoice = "features" | "appearance" | "update"
 
 /** 功能子菜单条目。 */
-type FeatureChoice = "goal" | "scheduling" | "time" | "notifications" | "editor" | "provider"
+type FeatureChoice = "goal" | "scheduling" | "time" | "notifications" | "editor" | "commitAttribution" | "provider"
 
 
 /** 界面子菜单条目。 */
@@ -55,7 +56,7 @@ export function summarizeOptionFooters(options: readonly { readonly footer?: str
 
 /**
  * 输入：当前设置与文案。
- * 输出：「功能」子菜单选项列表（顺序：定时任务、时间感知、通知、外部编辑器、提供商、目标）。
+ * 输出：「功能」子菜单选项列表（顺序：定时任务、时间感知、通知、外部编辑器、提交共作者、提供商、目标）。
  * 预期：各开关项 `footer` 为对应 `enabled` 的开/关文案；提供商项无 `footer`，故不进入主菜单摘要。
  */
 export function buildFeatureOptions(current: Settings, text: Messages): readonly DialogSelectOption<FeatureChoice>[] {
@@ -65,6 +66,11 @@ export function buildFeatureOptions(current: Settings, text: Messages): readonly
     { title: text.menu.time, value: "time", footer: onOff(current.time.enabled) },
     { title: text.menu.notifications, value: "notifications", footer: onOff(current.notification.enabled) },
     { title: text.menu.editor, value: "editor", footer: onOff(current.editor.enabled) },
+    {
+      title: text.menu.commitAttribution,
+      value: "commitAttribution",
+      footer: onOff(current.commitAttribution.enabled),
+    },
     { title: text.provider.menuTitle, value: "provider" },
     {
       title: `${text.menu.goal}${text.menu.deprecatedSuffix}`,
@@ -248,6 +254,9 @@ export function createSettingsMenu(deps: SettingsMenuDeps): { readonly openMenu:
     /** 时间感知子菜单：开关 / 间隔步数 / 格式模板 / 时区。 */
     const chooseTime = createChooseTime({ context, settings, update, copy, onOff })
 
+    /** 提交共作者子菜单：开关 / 模板 / 默认邮箱 / 关键词邮箱规则。 */
+    const chooseCommitAttribution = createChooseCommitAttribution({ context, settings, update, copy, onOff })
+
     /** 主菜单：功能 / 界面 / 检查更新 三分类。 */
     const openMenu = async (): Promise<void> => {
       for (;;) {
@@ -280,7 +289,7 @@ export function createSettingsMenu(deps: SettingsMenuDeps): { readonly openMenu:
       }
     }
 
-    /** 功能子菜单：定时任务 / 时间感知 / 通知 / 外部编辑器 / 目标（已弃用移至最下方）。 */
+    /** 功能子菜单：定时任务 / 时间感知 / 通知 / 外部编辑器 / 提交共作者 / 提供商 / 目标（已弃用移至最下方）。 */
     const chooseFeatures = async (): Promise<void> => {
       for (;;) {
         const current = settings()
@@ -294,6 +303,7 @@ export function createSettingsMenu(deps: SettingsMenuDeps): { readonly openMenu:
         else if (choice === "time") await chooseTime()
         else if (choice === "notifications") await chooseNotifications()
         else if (choice === "editor") await chooseEditor()
+        else if (choice === "commitAttribution") await chooseCommitAttribution()
         else if (choice === "provider") await openProviderMenu({ context, client: rpc, copy, rpcOptions: callOptions })
         else await chooseGoal()
       }

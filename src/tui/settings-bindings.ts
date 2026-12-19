@@ -23,6 +23,7 @@ export type SettingMenu =
   | "time"
   | "editor"
   | "billingGuard"
+  | "commitAttribution"
 
 /**
  * 单个设置叶子的 TUI 绑定。
@@ -72,4 +73,11 @@ export const SETTING_UI_BINDINGS = {
   "editor.command": { kind: "menu", menu: "editor" },
   "editor.showHint": { kind: "menu", menu: "editor" },
   "billingGuard.enabled": { kind: "menu", menu: "billingGuard" },
+  "commitAttribution.enabled": { kind: "menu", menu: "commitAttribution" },
+  "commitAttribution.mainEnabled": { kind: "menu", menu: "commitAttribution" },
+  "commitAttribution.subagentEnabled": { kind: "menu", menu: "commitAttribution" },
+  "commitAttribution.mainTemplate": { kind: "menu", menu: "commitAttribution" },
+  "commitAttribution.subagentTemplate": { kind: "menu", menu: "commitAttribution" },
+  "commitAttribution.defaultEmail": { kind: "menu", menu: "commitAttribution" },
+  "commitAttribution.rules": { kind: "menu", menu: "commitAttribution" },
 } as const satisfies Record<SettingLeafPath, SettingUiBinding>

@@ -1,5 +1,6 @@
 import { Plugin } from "@opencode/plugin"
 
+import { createCommitAttribution } from "./commit-attribution/index.ts"
 import { createGoalController } from "./goal/controller.ts"
 import { registerGoal } from "./goal/index.ts"
 import { createSessionRoles } from "./goal/session-role.ts"
@@ -13,7 +14,7 @@ import { createCoalescedPanelEmitter } from "./shared/panel-emitter.ts"
 import { runSerial } from "./shared/serial.ts"
 import { forgetSessionOwnership } from "./shared/session.ts"
 import { clearSettingsCache, loadSettings, loadSettingsFresh } from "./shared/settings-store.ts"
-import { applyEditorEnvironment } from "./shared/settings.ts"
+import { applyEditorEnvironment, commitAttributionSettingsFor } from "./shared/settings.ts"
 import { resolveConfigFiles } from "./shared/config-paths.ts"
 import { watchConfigFiles } from "./shared/settings-watcher.ts"
 import { createStatsTracker } from "./stats-tracker.ts"
@@ -144,6 +145,12 @@ export default Plugin.define({
 
     const notifier = createNotifier({ ctx, roles })
 
+    // 提交共作者署名：自动识别当前模型与派出的子代理，在 OpenCode 执行 git commit 时注入 trailer。
+    const commitAttribution = await createCommitAttribution({
+      ctx,
+      readSettings: async () => commitAttributionSettingsFor(await loadSettings(ctx)),
+    })
+
     // 时间感知：step.ended 计数，满 N 步注入一条当前时间（resume:false 不触发新轮）。
     const timePulse = createTimePulse(ctx, roles, async () => {
       const settings = await loadSettings(ctx)
@@ -220,6 +227,7 @@ export default Plugin.define({
           if (sessionID === undefined) return
           timePulse.forget(sessionID)
           roles.forget(sessionID)
+          commitAttribution.forget(sessionID)
           forgetSessionOwnership(ctx, sessionID)
           panelEmitter.forget(sessionID)
           subagentCache.forget(sessionID)
@@ -274,6 +282,7 @@ export default Plugin.define({
       await stats.dispose()
       timePulse.dispose()
       await promptHook.dispose()
+      await commitAttribution.dispose()
       notifier.dispose()
       await toolAfter.dispose()
       await toolBefore.dispose()

@@ -154,6 +154,8 @@ try {
   const initial = await api("POST", "/api/rpc/my-opencode-toolkit/settingsGet", { input: {} })
   assert.equal(initial.lang, "auto", "initial lang should be auto")
   assert.equal(initial.scheduling.enabled, true, "initial scheduling should be true")
+  assert.equal(initial.commitAttribution.enabled, true, "commit attribution should default to enabled")
+  assert.equal(initial.commitAttribution.rules.length, 36, "default commit attribution rules should only import LLM identities")
   console.log("case 1 passed: initial settings loaded")
 
   // 2. 外部直接修改全局配置文件
@@ -187,17 +189,28 @@ try {
   assert.equal(afterProjectChange.scheduling.enabled, false, "unspecified fields in project config must inherit global")
   console.log("case 3 passed: project layer config creation synced and merged")
 
-  // 4. 当前窗口 RPC settingsSet 保存配置
+  // 4. 当前窗口 RPC settingsSet 保存配置（含提交共作者的模板与规则数组）
+  const customAttribution = {
+    ...afterProjectChange.commitAttribution,
+    mainTemplate: "opencode-{model}-meow",
+    subagentTemplate: "subagent-{model}",
+    rules: [{ keywords: ["deepseek", "hy"], email: "custom@example.com" }],
+  }
   const setResult = await api("POST", "/api/rpc/my-opencode-toolkit/settingsSet", {
     input: {
       ...afterProjectChange,
       lang: "zh",
+      commitAttribution: customAttribution,
     },
   })
   assert.equal(setResult.lang, "zh", "settingsSet should return updated settings")
+  assert.equal(setResult.commitAttribution.mainTemplate, "opencode-{model}-meow")
+  assert.deepEqual(setResult.commitAttribution.rules, customAttribution.rules)
 
   const afterSet = await api("POST", "/api/rpc/my-opencode-toolkit/settingsGet", { input: {} })
   assert.equal(afterSet.lang, "zh", "settingsSet must be immediately visible")
+  assert.equal(afterSet.commitAttribution.subagentTemplate, "subagent-{model}")
+  assert.deepEqual(afterSet.commitAttribution.rules, customAttribution.rules)
   console.log("case 4 passed: internal settingsSet works seamlessly with watcher")
 
   console.log("all tk settings sync e2e cases passed successfully!")

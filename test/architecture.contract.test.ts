@@ -60,6 +60,13 @@ function assertSettingsInvariants(settings: Settings): void {
   expect(typeof settings.time.format).toBe("string")
   expect(typeof settings.time.timezone).toBe("string")
   expect(typeof settings.editor.command).toBe("string")
+  expect(typeof settings.commitAttribution.enabled).toBe("boolean")
+  expect(typeof settings.commitAttribution.mainEnabled).toBe("boolean")
+  expect(typeof settings.commitAttribution.subagentEnabled).toBe("boolean")
+  expect(typeof settings.commitAttribution.mainTemplate).toBe("string")
+  expect(typeof settings.commitAttribution.subagentTemplate).toBe("string")
+  expect(typeof settings.commitAttribution.defaultEmail).toBe("string")
+  expect(Array.isArray(settings.commitAttribution.rules)).toBe(true)
 }
 
 /** 输入：种子整数；输出：[0,1) 伪随机数。预期：确定性序列，保证 fuzz 可复现（mulberry32）。 */
