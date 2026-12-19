@@ -97,7 +97,11 @@ async function mountSidebar(lang: "zh" | "en", panel: PanelData, width: number, 
 
 /** 输入：上下文统计设置；输出：挂载好的底栏统计行。 */
 async function mountStats(width: number) {
-  const [settings] = createSignal<Settings>({ ...DEFAULT_SETTINGS, lang: "zh" })
+  const [settings] = createSignal<Settings>({
+    ...DEFAULT_SETTINGS,
+    lang: "zh",
+    contextStats: { ...DEFAULT_SETTINGS.contextStats, showHitRate: true },
+  })
   return testRender(
     () => (
       <ContextStats

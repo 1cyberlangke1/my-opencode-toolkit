@@ -198,7 +198,7 @@ describe("BillingGuard", () => {
     const settings = (): Settings => ({
       ...DEFAULT_SETTINGS,
       lang: "zh",
-      contextStats: { ...DEFAULT_SETTINGS.contextStats, showCache: false },
+      contextStats: { ...DEFAULT_SETTINGS.contextStats, showCache: false, showHitRate: true },
     })
     const context = fakeContext({ width: 120, model })
     const runtime = fakeRuntime({ lastInput: 32_800_000, now: sundayNow })

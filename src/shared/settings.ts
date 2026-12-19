@@ -146,7 +146,7 @@ export const DEFAULT_SETTINGS: Settings = {
     showInput: true,
     showOutput: true,
     showCache: true,
-    showHitRate: true,
+    showHitRate: false,
   },
   time: {
     enabled: true,

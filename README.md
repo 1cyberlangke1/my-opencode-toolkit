@@ -147,7 +147,8 @@ OpenCode v2 插件，提供系统桌面通知、定时与循环任务、时间�
 | `sidebar.showTools` | `false` | 侧栏是否显示工具调用计数 |
 | `sidebar.showSubagents` | `false` | 侧栏是否显示子代理 |
 | `contextStats.enabled` | `true` | 底栏是否显示 Token 统计 |
-| `contextStats.showInput` / `showOutput` / `showCache` / `showHitRate` | `true` | 底栏各字段开关 |
+| `contextStats.showInput` / `showOutput` / `showCache` | `true` | 底栏输入/输出/缓存字段开关 |
+| `contextStats.showHitRate` | `false` | 底栏是否显示缓存命中率（官方已内置，默认关闭） |
 | `time.enabled` | `true` | 是否启用时间感知 |
 | `time.mode` | `interval` | 触发模式：`interval` 按时间 / `steps` 按步数 |
 | `time.intervalSeconds` | `300` | 时间模式下的间隔（秒，最小 30） |

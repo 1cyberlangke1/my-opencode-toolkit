@@ -70,8 +70,21 @@ async function mount(patch: Partial<Settings["contextStats"]> = {}) {
 }
 
 describe("ContextStats", () => {
-  test("显示总输入输出缓存与两位命中，不带 Context 前缀", async () => {
+  test("默认关闭命中率，显示总输入输出缓存，不带 Context 前缀", async () => {
     const app = await mount()
+    const frame = await app.waitForFrame((text) => text.includes("62.4M"))
+
+    expect(frame).toContain("↑ 63.1M")
+    expect(frame).toContain("↓ 64.1K")
+    expect(frame).toContain("♻  62.4M")
+    expect(frame).not.toContain("🎯")
+    expect(frame).not.toContain("Context")
+
+    await app.dispose()
+  })
+
+  test("显式开启命中率后显示总输入输出缓存与两位命中", async () => {
+    const app = await mount({ showHitRate: true })
     const frame = await app.waitForFrame((text) => text.includes("98.91%"))
 
     expect(frame).toContain("↑ 63.1M")
@@ -84,7 +97,7 @@ describe("ContextStats", () => {
   })
 
   test("关闭输入后省略 ↑，其余字段保留", async () => {
-    const app = await mount({ showInput: false })
+    const app = await mount({ showInput: false, showHitRate: true })
     const frame = await app.waitForFrame((text) => text.includes("♻"))
 
     expect(frame).not.toContain("↑")
@@ -95,7 +108,7 @@ describe("ContextStats", () => {
   })
 
   test("关闭输出和缓存后只保留输入与命中", async () => {
-    const app = await mount({ showOutput: false, showCache: false })
+    const app = await mount({ showOutput: false, showCache: false, showHitRate: true })
     const frame = await app.waitForFrame((text) => text.includes("🎯"))
 
     expect(frame).toContain("↑ 63.1M")
