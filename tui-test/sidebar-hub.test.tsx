@@ -40,20 +40,30 @@ describe("sidebar-hub 跨插件优先级调度中心", () => {
     const ctxB = makeFakeContext(slotCallsB, disposeCallsB)
 
     // 故意乱序注册：先注册 toolkit，再注册 compressed-context
-    const dGoal = registerSidebarItem(ctxB, {
-      id: "toolkit:goal",
+    const dScheduling = registerSidebarItem(ctxB, {
+      id: "toolkit:scheduling",
       priority: SIDEBAR_PRIORITY.SCHEDULING,
-      render: () => <text>[B] 目标 Goal</text>,
+      render: () => <text>[B] 定时 Scheduling</text>,
     })
     const dTools = registerSidebarItem(ctxB, {
       id: "toolkit:tools",
       priority: SIDEBAR_PRIORITY.TOOLS,
       render: () => <text>[B] 工具 Tools</text>,
     })
+    const dDrops = registerSidebarItem(ctxA, {
+      id: "cc:cache-drops",
+      priority: SIDEBAR_PRIORITY.CACHE_DROPS,
+      render: () => <text>[A] 缓存突变 Drops</text>,
+    })
     const dSummary = registerSidebarItem(ctxA, {
       id: "cc:summary",
       priority: SIDEBAR_PRIORITY.SUMMARY,
       render: () => <text>[A] 摘要 Summary</text>,
+    })
+    const dCache = registerSidebarItem(ctxA, {
+      id: "cc:cache",
+      priority: SIDEBAR_PRIORITY.CACHE,
+      render: () => <text>[A] 缓存记录 Cache</text>,
     })
     const dContext = registerSidebarItem(ctxA, {
       id: "cc:context",
@@ -78,21 +88,25 @@ describe("sidebar-hub 跨插件优先级调度中心", () => {
     await renderOnce()
     const frame = captureCharFrame()
 
-    // 严格验证交织顺序：[A 上下文 10] -> [A 进度 12] -> [B 目标 20] -> [A 摘要 50] -> [B 工具 60]
+    // 严格验证交织顺序：[A 上下文 10] -> [A 进度 12] -> [A 缓存 30] -> [A 摘要 35] -> [B 定时 40] -> [A 缓存突变 50] -> [B 工具 60]
     const iContext = frame.indexOf("[A] 上下文占用 68%")
     const iProgress = frame.indexOf("[A] 压缩 原文→T1")
-    const iGoal = frame.indexOf("[B] 目标 Goal")
+    const iCache = frame.indexOf("[A] 缓存记录 Cache")
     const iSummary = frame.indexOf("[A] 摘要 Summary")
+    const iScheduling = frame.indexOf("[B] 定时 Scheduling")
+    const iDrops = frame.indexOf("[A] 缓存突变 Drops")
     const iTools = frame.indexOf("[B] 工具 Tools")
 
     expect(iContext).toBeGreaterThanOrEqual(0)
     expect(iProgress).toBeGreaterThan(iContext)
-    expect(iGoal).toBeGreaterThan(iProgress)
-    expect(iSummary).toBeGreaterThan(iGoal)
-    expect(iTools).toBeGreaterThan(iSummary)
+    expect(iCache).toBeGreaterThan(iProgress)
+    expect(iSummary).toBeGreaterThan(iCache)
+    expect(iScheduling).toBeGreaterThan(iSummary)
+    expect(iDrops).toBeGreaterThan(iScheduling)
+    expect(iTools).toBeGreaterThan(iDrops)
 
     // 宿主插件 B 全部注销后，托管权自动移交给插件 A
-    dGoal()
+    dScheduling()
     dTools()
     expect(disposeCallsB).toEqual(["sidebar.content"])
     expect(slotCallsA).toEqual(["sidebar.content"])
@@ -100,9 +114,11 @@ describe("sidebar-hub 跨插件优先级调度中心", () => {
     await renderOnce()
     const afterHandover = captureCharFrame()
     expect(afterHandover).toContain("[A] 上下文占用 68%")
-    expect(afterHandover).not.toContain("[B] 目标 Goal")
+    expect(afterHandover).not.toContain("[B] 定时 Scheduling")
 
+    dDrops()
     dSummary()
+    dCache()
     dContext()
     dProgress()
     expect(disposeCallsA).toEqual(["sidebar.content"])
