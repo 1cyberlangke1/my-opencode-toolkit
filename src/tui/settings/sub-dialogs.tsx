@@ -8,8 +8,9 @@
 
 import type { Context } from "@opencode/plugin/tui/context"
 import type { TextareaRenderable } from "@opentui/core"
-import { createSignal, For, Show } from "solid-js"
+import { createMemo, createSignal, For, Show } from "solid-js"
 
+import { resolveMessages } from "../../i18n/index.ts"
 import { displayWidth, fitSingleLine } from "./ui-kit.tsx"
 
 export type UnifiedSelectOption<V extends string = string> = {
@@ -24,7 +25,10 @@ export type UnifiedSelectOptions<V extends string = string> = {
   readonly title: string
   readonly options: readonly UnifiedSelectOption<V>[]
   readonly current?: V
+  readonly description?: string
+  readonly emptyText?: string
   readonly hint?: string
+  readonly placeholder?: string
 }
 
 export type UnifiedPromptOptions = {
@@ -142,11 +146,26 @@ export function showUnifiedSelect<V extends string>(
         : 0,
     )
 
+    const searchable = options.placeholder !== undefined
+
     context.ui.dialog.show(() => {
       const [cursor, setCursor] = createSignal(initialIndex)
       const [hoveredIdx, setHoveredIdx] = createSignal<number | undefined>(undefined)
+      const [query, setQuery] = createSignal("")
+      let searchRef: TextareaRenderable | undefined
       const theme = () => context.theme
       const width = () => resolveDialogWidth(context)
+
+      const filtered = createMemo(() => {
+        const needle = query().trim().toLowerCase()
+        if (!searchable || needle.length === 0) return options.options
+        return options.options.filter(
+          (item) =>
+            item.title.toLowerCase().includes(needle) ||
+            (item.detail?.toLowerCase().includes(needle) ?? false) ||
+            (item.description?.toLowerCase().includes(needle) ?? false),
+        )
+      })
 
       context.keymap.layer(() => ({
         mode: "modal",
@@ -161,36 +180,44 @@ export function showUnifiedSelect<V extends string>(
               setCursor((idx) => Math.max(0, idx - 1))
             },
           },
-          {
-            bind: "k",
-            title: "Up",
-            group: "Dialog",
-            run: () => {
-              setCursor((idx) => Math.max(0, idx - 1))
-            },
-          },
+          ...(searchable
+            ? []
+            : [
+                {
+                  bind: "k",
+                  title: "Up",
+                  group: "Dialog",
+                  run: () => {
+                    setCursor((idx) => Math.max(0, idx - 1))
+                  },
+                },
+              ]),
           {
             bind: "down",
             title: "Down",
             group: "Dialog",
             run: () => {
-              setCursor((idx) => Math.min(Math.max(0, options.options.length - 1), idx + 1))
+              setCursor((idx) => Math.min(Math.max(0, filtered().length - 1), idx + 1))
             },
           },
-          {
-            bind: "j",
-            title: "Down",
-            group: "Dialog",
-            run: () => {
-              setCursor((idx) => Math.min(Math.max(0, options.options.length - 1), idx + 1))
-            },
-          },
+          ...(searchable
+            ? []
+            : [
+                {
+                  bind: "j",
+                  title: "Down",
+                  group: "Dialog",
+                  run: () => {
+                    setCursor((idx) => Math.min(Math.max(0, filtered().length - 1), idx + 1))
+                  },
+                },
+              ]),
           {
             bind: "enter",
             title: "Select",
             group: "Dialog",
             run: () => {
-              const item = options.options[cursor()]
+              const item = filtered()[cursor()]
               if (item !== undefined) finish(item.value)
             },
           },
@@ -206,7 +233,13 @@ export function showUnifiedSelect<V extends string>(
       }))
 
       const listHeight = () =>
-        Math.max(1, Math.min(options.options.length, Math.max(4, context.renderer.height - 10)))
+        Math.max(
+          1,
+          Math.min(
+            Math.max(1, filtered().length),
+            Math.max(4, context.renderer.height - (searchable ? 12 : 10)),
+          ),
+        )
       return (
         <box flexDirection="column" gap={1} paddingLeft={1} paddingRight={1} paddingBottom={1} width="100%">
           <DialogHeader
@@ -217,8 +250,84 @@ export function showUnifiedSelect<V extends string>(
               finish(undefined)
             }}
           />
+          <Show when={options.description !== undefined && options.description.length > 0}>
+            <box paddingLeft={1} paddingRight={1}>
+              <text fg={theme().text.muted} wrapMode="word" selectable={false}>
+                {options.description}
+              </text>
+            </box>
+          </Show>
+          <Show when={searchable}>
+            <box
+              flexDirection="row"
+              alignItems="center"
+              width="100%"
+              height={1}
+              paddingRight={1}
+              gap={1}
+              backgroundColor={theme().background.raised.high}
+            >
+              <text
+                flexShrink={0}
+                fg={
+                  query().length > 0
+                    ? theme().text.feedback.info.base
+                    : theme().text.muted
+                }
+                wrapMode="none"
+                selectable={false}
+              >
+                {"▍ ⌕"}
+              </text>
+              <box flexGrow={1} height={1}>
+                <textarea
+                  ref={(node: TextareaRenderable) => {
+                    searchRef = node
+                    setTimeout(() => {
+                      if (!node.isDestroyed) node.focus()
+                    }, 1)
+                  }}
+                  height={1}
+                  flexGrow={1}
+                  wrapMode="none"
+                  initialValue={query()}
+                  placeholder={options.placeholder ?? ""}
+                  placeholderColor={theme().text.muted}
+                  textColor={theme().text.formfield.base}
+                  focusedTextColor={theme().text.formfield.base}
+                  cursorColor={theme().text.base}
+                  onContentChange={() => {
+                    setQuery(searchRef?.plainText ?? "")
+                    setCursor(0)
+                  }}
+                />
+              </box>
+              <text
+                flexShrink={0}
+                fg={
+                  filtered().length === 0
+                    ? theme().text.feedback.warning.base
+                    : theme().text.muted
+                }
+                wrapMode="none"
+                selectable={false}
+              >
+                {`${String(filtered().length)}/${String(options.options.length)}`}
+              </text>
+            </box>
+          </Show>
           <scrollbox height={listHeight()} width="100%" flexShrink={1}>
-            <For each={options.options}>
+            <Show
+              when={filtered().length > 0}
+              fallback={
+                <box width="100%" height={1} paddingLeft={1} paddingRight={1} backgroundColor={theme().background.base}>
+                  <text fg={theme().text.muted} wrapMode="none" selectable={false}>
+                    {`  ${options.emptyText ?? resolveMessages(undefined).dialog.emptySearch}`}
+                  </text>
+                </box>
+              }
+            >
+            <For each={filtered()}>
               {(item, idx) => {
                 const active = () => idx() === cursor()
                 const hovered = () => hoveredIdx() === idx()
@@ -292,10 +401,11 @@ export function showUnifiedSelect<V extends string>(
                 )
               }}
             </For>
+            </Show>
           </scrollbox>
           <DialogFooter
             context={context}
-            text={options.hint ?? "↑↓ select · Enter confirm · Esc back"}
+            text={options.hint ?? resolveMessages(undefined).dialog.selectHint}
           />
         </box>
       )
@@ -398,7 +508,7 @@ export function showUnifiedPrompt(
           </box>
           <DialogFooter
             context={context}
-            text={options.hint ?? "Enter save · Esc cancel"}
+            text={options.hint ?? resolveMessages(undefined).dialog.promptHint}
           />
         </box>
       )
@@ -477,8 +587,9 @@ export function showUnifiedConfirm(
         ],
       }))
 
-      const confirmLabel = options.confirmLabel ?? "OK"
-      const cancelLabel = options.cancelLabel ?? "Cancel"
+      const dialogCopy = resolveMessages(undefined).dialog
+      const confirmLabel = options.confirmLabel ?? dialogCopy.ok
+      const cancelLabel = options.cancelLabel ?? dialogCopy.cancel
       const confirmAccent = () =>
         options.danger === true
           ? theme().text.feedback.error.base
@@ -565,7 +676,7 @@ export function showUnifiedConfirm(
           </box>
           <DialogFooter
             context={context}
-            text={options.hint ?? "Enter confirm · Esc cancel"}
+            text={options.hint ?? resolveMessages(undefined).dialog.confirmHint}
           />
         </box>
       )
@@ -633,11 +744,11 @@ export function showUnifiedAlert(
                 wrapMode="none"
                 selectable={false}
               >
-                {`[ ${options.okLabel ?? "OK"} ]`}
+                {`[ ${options.okLabel ?? resolveMessages(undefined).dialog.ok} ]`}
               </text>
             </box>
           </box>
-          <DialogFooter context={context} text={options.hint ?? "Enter / Esc close"} />
+          <DialogFooter context={context} text={options.hint ?? resolveMessages(undefined).dialog.alertHint} />
         </box>
       )
     })

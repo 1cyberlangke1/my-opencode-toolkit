@@ -237,4 +237,13 @@ export type Messages = {
       readonly prefixChanged: string
     }
   }
+  readonly dialog: {
+    readonly selectHint: string
+    readonly promptHint: string
+    readonly confirmHint: string
+    readonly alertHint: string
+    readonly ok: string
+    readonly cancel: string
+    readonly emptySearch: string
+  }
 }
