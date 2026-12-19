@@ -121,6 +121,15 @@ const SettingsFields = {
     ],
     additionalProperties: false,
   },
+  sessionCleanup: {
+    type: "object",
+    properties: {
+      enabled: { type: "boolean" },
+      retentionDays: { type: "number" },
+    },
+    required: ["enabled", "retentionDays"],
+    additionalProperties: false,
+  },
 } as const
 
 const SettingsRequired = [
@@ -135,6 +144,7 @@ const SettingsRequired = [
   "editor",
   "billingGuard",
   "commitAttribution",
+  "sessionCleanup",
 ] as const
 
 /** 设置写入的输入：完整设置 + 层路径。 */

@@ -19,6 +19,13 @@ import {
   ProviderSaveInputJson,
   ProvidersGetOutputJson,
 } from "./rpc-provider.ts"
+import {
+  SessionDeleteInputJson,
+  SessionsListInputJson,
+  SessionsListOutputJson,
+  SessionsPruneInputJson,
+  SessionsPruneOutputJson,
+} from "./rpc-sessions.ts"
 import { SettingsGetInputJson, SettingsJson, SettingsSetInputJson } from "./rpc-settings.ts"
 import type { ToolkitRpcClient } from "./rpc-types.ts"
 
@@ -31,7 +38,9 @@ export type {
   PanelSubagent,
   PanelSubagentDetail,
   PanelUpdatedEvent,
+  ManagedSessionSummary,
   RpcCallOptions,
+  SessionsPruneResult,
   ToolkitRpcClient,
   ToolkitToastEvent,
 } from "./rpc-types.ts"
@@ -55,6 +64,9 @@ export const ToolkitRpc: Rpc.PortableDefinition = {
     providerDelete: { input: ProviderDeleteInputJson, output: OkResultJson },
     providerModelsFetch: { input: ProviderModelsFetchInputJson, output: ProviderModelsFetchOutputJson },
     providerModelMatch: { input: ProviderModelMatchInputJson, output: ProviderModelMatchOutputJson },
+    sessionsList: { input: SessionsListInputJson, output: SessionsListOutputJson },
+    sessionDelete: { input: SessionDeleteInputJson, output: OkResultJson },
+    sessionsPrune: { input: SessionsPruneInputJson, output: SessionsPruneOutputJson },
   },
   events: {
     toast: { schema: ToastEventJson },

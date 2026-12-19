@@ -100,6 +100,29 @@ export type PanelUpdatedEvent = {
   readonly sessionID: string
 }
 
+/** 受管会话摘要（供 /sessions 列表与清理展示）。 */
+export type ManagedSessionSummary = {
+  readonly id: string
+  readonly title: string
+  readonly directory: string
+  readonly createdAt: number
+  readonly updatedAt: number
+  readonly archived: boolean
+  readonly running: boolean
+  readonly totalTokens: number
+}
+
+/** 批量清理过期会话结果。 */
+export type SessionsPruneResult = {
+  readonly ok: boolean
+  readonly retentionDays: number
+  readonly matchedCount: number
+  readonly deletedIDs: readonly string[]
+  readonly skippedRunning: number
+  readonly failedCount: number
+  readonly error?: string
+}
+
 /** RPC 调用选项：`location` 决定请求路由到哪个 location 实例。 */
 export type RpcCallOptions = {
   readonly location?: { readonly directory: string }
@@ -116,6 +139,9 @@ export type ToolkitRpcClient = {
   providerDelete(input: { readonly providerID: string }, options?: RpcCallOptions): Promise<{ readonly ok: boolean; readonly error?: string }>
   providerModelsFetch(input: { readonly baseURL: string; readonly apiKey?: string | undefined }, options?: RpcCallOptions): Promise<{ readonly ok: boolean; readonly models?: CustomModelConfig[]; readonly error?: string }>
   providerModelMatch(input: { readonly modelID: string }, options?: RpcCallOptions): Promise<{ readonly model: MatchedModelResult }>
+  sessionsList(input: { readonly search?: string; readonly includeArchived?: boolean }, options?: RpcCallOptions): Promise<{ readonly ok: boolean; readonly sessions: ManagedSessionSummary[]; readonly error?: string }>
+  sessionDelete(input: { readonly sessionID: string }, options?: RpcCallOptions): Promise<{ readonly ok: boolean; readonly error?: string }>
+  sessionsPrune(input: { readonly retentionDays?: number; readonly dryRun?: boolean; readonly excludeSessionIDs?: readonly string[] }, options?: RpcCallOptions): Promise<SessionsPruneResult>
   events: {
     on(
       name: "toast",

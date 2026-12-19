@@ -3,8 +3,9 @@ import { createSignal } from "solid-js"
 
 import { localeOf, resolveMessages, type Messages } from "../i18n/index.ts"
 import { EditorHint } from "./editor-hint.tsx"
-import { PROVIDER_COMMAND_ID, PROVIDER_SLASH_NAME, SETTINGS_COMMAND_ID, SETTINGS_SLASH_NAME, TUI_PLUGIN_ID } from "../shared/identity.ts"
+import { PROVIDER_COMMAND_ID, PROVIDER_SLASH_NAME, SESSIONS_COMMAND_ID, SESSIONS_SLASH_NAME, SETTINGS_COMMAND_ID, SETTINGS_SLASH_NAME, TUI_PLUGIN_ID } from "../shared/identity.ts"
 import { openProviderMenu } from "./provider-menu.ts"
+import { openSessionMenu } from "./session-menu.ts"
 import { applyEditorEnvironment, DEFAULT_SETTINGS, type Settings } from "../shared/settings.ts"
 import { toolkitRpc } from "../shared/rpc.ts"
 import { configFileLayers } from "./config-layers.ts"
@@ -126,6 +127,23 @@ export default Plugin.define({
               client: rpc,
               copy,
               rpcOptions: callOptions,
+            })
+          },
+        },
+        {
+          id: SESSIONS_COMMAND_ID,
+          title: copy().sessions.commandTitle,
+          description: copy().sessions.commandDescription,
+          group: copy().command.group,
+          slash: { name: SESSIONS_SLASH_NAME },
+          palette: true,
+          run() {
+            void openSessionMenu({
+              context,
+              client: rpc,
+              copy,
+              rpcOptions: callOptions,
+              getRetentionDays: () => settings().sessionCleanup.retentionDays,
             })
           },
         },

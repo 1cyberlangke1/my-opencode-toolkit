@@ -5,6 +5,7 @@ import type { ProviderService } from "./provider/service.ts"
 import type { CustomProviderConfig, KnownModelRef } from "./provider/types.ts"
 import type { SchedulingHandle } from "./scheduling/index.ts"
 import { DEFAULT_MAX_AGE_DAYS } from "./scheduling/types.ts"
+import { deleteManagedSession, listManagedSessions, pruneExpiredSessions } from "./sessions/index.ts"
 import { asRecord } from "./shared/json.ts"
 import { ToolkitRpc, type PanelData, type PanelSubagentDetail } from "./shared/rpc.ts"
 import { clearSettingsCache, loadSettings, saveSettings } from "./shared/settings-store.ts"
@@ -248,6 +249,38 @@ export async function registerToolkitRpc(args: ToolkitRpcArgs) {
           capabilities: matched.capabilities,
         },
       }
+    },
+    sessionsList: async (input) => {
+      const record = asRecord(input)
+      const search = typeof record?.["search"] === "string" ? record["search"] : undefined
+      const includeArchived = typeof record?.["includeArchived"] === "boolean" ? record["includeArchived"] : undefined
+      return listManagedSessions(ctx.session, {
+        ...(search !== undefined ? { search } : {}),
+        ...(includeArchived !== undefined ? { includeArchived } : {}),
+      })
+    },
+    sessionDelete: async (input) => {
+      const record = asRecord(input)
+      const sessionID = typeof record?.["sessionID"] === "string" ? record["sessionID"] : ""
+      return deleteManagedSession(ctx.session, sessionID)
+    },
+    sessionsPrune: async (input) => {
+      const record = asRecord(input)
+      const settings = await loadSettings(ctx)
+      const retentionDays =
+        typeof record?.["retentionDays"] === "number"
+          ? record["retentionDays"]
+          : settings.sessionCleanup.retentionDays
+      const dryRun = record?.["dryRun"] === true
+      const rawExclude = record?.["excludeSessionIDs"]
+      const excludeSessionIDs = Array.isArray(rawExclude)
+        ? rawExclude.filter((item): item is string => typeof item === "string" && item.length > 0)
+        : undefined
+      return pruneExpiredSessions(ctx.session, {
+        retentionDays,
+        dryRun,
+        ...(excludeSessionIDs !== undefined ? { excludeSessionIDs } : {}),
+      })
     },
   })
 }

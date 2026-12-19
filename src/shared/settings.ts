@@ -95,6 +95,19 @@ export const DEFAULT_EDITOR_ENABLED = process.platform === "win32"
 /** 默认编辑器命令：Windows 平台默认为绝对存在的记事本 notepad，其它平台保持为空。 */
 export const DEFAULT_EDITOR_COMMAND = process.platform === "win32" ? "notepad" : ""
 
+/** 会话自动清理保留天数范围（1 ~ 365 天，默认 30 天）。 */
+export const MIN_SESSION_RETENTION_DAYS = 1
+export const MAX_SESSION_RETENTION_DAYS = 365
+export const DEFAULT_SESSION_RETENTION_DAYS = 30
+
+/** 定时清理过期会话设置。 */
+export type SessionCleanupSettings = {
+  /** 是否启用后台定时自动清理（默认关闭，需手动开启）。 */
+  readonly enabled: boolean
+  /** 超过多少天未更新的会话将被清理（1 ~ 365，默认 30）。 */
+  readonly retentionDays: number
+}
+
 /** 插件全部设置。 */
 export type Settings = {
   readonly lang: Lang
@@ -110,6 +123,8 @@ export type Settings = {
   readonly billingGuard: BillingGuardSettings
   /** 提交共作者署名：自动给 git commit 加 Co-authored-by trailer。 */
   readonly commitAttribution: CommitAttributionSettings
+  /** 定时清理过期会话设置。 */
+  readonly sessionCleanup: SessionCleanupSettings
 }
 
 /**
@@ -158,6 +173,10 @@ export const DEFAULT_SETTINGS: Settings = {
     enabled: true,
   },
   commitAttribution: DEFAULT_COMMIT_ATTRIBUTION_SETTINGS,
+  sessionCleanup: {
+    enabled: false,
+    retentionDays: DEFAULT_SESSION_RETENTION_DAYS,
+  },
 }
 
 /**
@@ -176,6 +195,7 @@ export function normalizeSettings(raw: unknown): Settings {
   const editor = asRecord(record["editor"]) ?? {}
   const billingGuard = asRecord(record["billingGuard"]) ?? {}
   const commitAttribution = asRecord(record["commitAttribution"]) ?? {}
+  const sessionCleanup = asRecord(record["sessionCleanup"]) ?? {}
   const legacyShowCache = typeof sidebar["showCache"] === "boolean" ? sidebar["showCache"] : undefined
 
   return {
@@ -259,6 +279,13 @@ export function normalizeSettings(raw: unknown): Settings {
         DEFAULT_SETTINGS.commitAttribution.rules,
       ),
     },
+    sessionCleanup: {
+      enabled: readBoolean(sessionCleanup["enabled"], DEFAULT_SETTINGS.sessionCleanup.enabled),
+      retentionDays: readRetentionDays(
+        sessionCleanup["retentionDays"],
+        DEFAULT_SETTINGS.sessionCleanup.retentionDays,
+      ),
+    },
   }
 }
 
@@ -328,6 +355,18 @@ function readIntervalSteps(value: unknown, fallback: number): number {
   if (typeof value !== "number" || !Number.isFinite(value)) return fallback
   const rounded = Math.floor(value)
   return rounded >= 1 ? rounded : fallback
+}
+
+/**
+ * 输入：任意值 + 默认保留天数。
+ * 输出：落在 `[1, 365]` 内的正整数；越界、NaN 或非数字回退默认值。
+ */
+function readRetentionDays(value: unknown, fallback: number): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) return fallback
+  const rounded = Math.floor(value)
+  return rounded >= MIN_SESSION_RETENTION_DAYS && rounded <= MAX_SESSION_RETENTION_DAYS
+    ? rounded
+    : fallback
 }
 
 /**

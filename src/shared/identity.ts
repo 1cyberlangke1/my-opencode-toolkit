@@ -24,3 +24,9 @@ export const PROVIDER_COMMAND_ID = `${PLUGIN_ID}.provider`
 
 /** 提供商管理斜杠命令名（用户输入 `/provider`）。 */
 export const PROVIDER_SLASH_NAME = "provider"
+
+/** TUI 会话管理命令 id。 */
+export const SESSIONS_COMMAND_ID = `${PLUGIN_ID}.sessions`
+
+/** 会话管理斜杠命令名（用户输入 `/sessions`）。 */
+export const SESSIONS_SLASH_NAME = "sessions"

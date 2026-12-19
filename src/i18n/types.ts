@@ -55,6 +55,11 @@ export type Messages = {
     readonly editorShowHint: string
     readonly editorPromptCommand: string
     readonly editorOpenNow: string
+    /** 会话管理与定时自动清理。 */
+    readonly sessionCleanup: string
+    readonly sessionCleanupRetentionDays: string
+    readonly sessionCleanupDaysSuffix: (days: number) => string
+    readonly sessionCleanupManageNow: string
     /** 时间感知子菜单。 */
     readonly time: string
     readonly timeEnabled: string
@@ -236,6 +241,34 @@ export type Messages = {
       readonly modelSwitched: string
       readonly prefixChanged: string
     }
+  }
+  /** 会话管理与定时清理文案。 */
+  readonly sessions: {
+    readonly commandTitle: string
+    readonly commandDescription: string
+    readonly menuTitle: (count: number) => string
+    readonly searchPlaceholder: string
+    readonly emptyList: string
+    readonly pruneAction: (days: number) => string
+    readonly pruneMatchedDetail: (count: number) => string
+    readonly pruneNone: (days: number) => string
+    readonly pruneConfirm: (count: number, days: number) => string
+    readonly pruneSuccess: (count: number) => string
+    readonly prunePartial: (deleted: number, failed: number) => string
+    readonly pruneFailed: string
+    readonly deleteTitle: string
+    readonly deleteConfirm: (title: string, id: string) => string
+    readonly deleteSuccess: (title: string) => string
+    readonly deleteFailed: string
+    readonly confirmDeleteLabel: string
+    readonly cannotDeleteActive: string
+    readonly runningTag: string
+    readonly archivedTag: string
+    readonly ageUnknown: string
+    readonly ageJustNow: string
+    readonly ageMinutes: (n: number) => string
+    readonly ageHours: (n: number) => string
+    readonly ageDays: (n: number) => string
   }
   readonly dialog: {
     readonly selectHint: string

@@ -67,6 +67,10 @@ function assertSettingsInvariants(settings: Settings): void {
   expect(typeof settings.commitAttribution.subagentTemplate).toBe("string")
   expect(typeof settings.commitAttribution.defaultEmail).toBe("string")
   expect(Array.isArray(settings.commitAttribution.rules)).toBe(true)
+  expect(typeof settings.sessionCleanup.enabled).toBe("boolean")
+  expect(Number.isInteger(settings.sessionCleanup.retentionDays)).toBe(true)
+  expect(settings.sessionCleanup.retentionDays).toBeGreaterThanOrEqual(1)
+  expect(settings.sessionCleanup.retentionDays).toBeLessThanOrEqual(365)
 }
 
 /** 输入：种子整数；输出：[0,1) 伪随机数。预期：确定性序列，保证 fuzz 可复现（mulberry32）。 */

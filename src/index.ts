@@ -8,6 +8,7 @@ import { createNotifier } from "./notification/index.ts"
 import { ProviderService } from "./provider/service.ts"
 import { listKnownModels, registerToolkitRpc } from "./rpc-handlers.ts"
 import { registerScheduling } from "./scheduling/index.ts"
+import { createSessionPruneScheduler } from "./sessions/index.ts"
 import { HANDLED_EVENT_TYPES, dispatchEvent, isIdleEvent, readEventData, readEventSessionID, type EventHandler } from "./shared/events.ts"
 import { PLUGIN_ID } from "./shared/identity.ts"
 import { createCoalescedPanelEmitter } from "./shared/panel-emitter.ts"
@@ -144,6 +145,10 @@ export default Plugin.define({
     const generateHook = await ctx.session.hook("generate", visibilityHook)
 
     const notifier = createNotifier({ ctx, roles })
+    const sessionPruner = createSessionPruneScheduler({
+      sessionApi: ctx.session,
+      readSettings: () => loadSettings(ctx),
+    })
 
     // 提交共作者署名：自动识别当前模型与派出的子代理，在 OpenCode 执行 git commit 时注入 trailer。
     const commitAttribution = await createCommitAttribution({
@@ -283,6 +288,7 @@ export default Plugin.define({
       timePulse.dispose()
       await promptHook.dispose()
       await commitAttribution.dispose()
+      sessionPruner.dispose()
       notifier.dispose()
       await toolAfter.dispose()
       await toolBefore.dispose()

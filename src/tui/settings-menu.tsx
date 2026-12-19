@@ -17,6 +17,7 @@ import type { UpdateCheckResult } from "../shared/update.ts"
 import { PLUGIN_VERSION } from "../shared/version.ts"
 import { editProviderDialog } from "./provider-edit-dialog.ts"
 import { startAddProviderWizard } from "./provider-menu.ts"
+import { openSessionMenu } from "./session-menu.ts"
 import type { HeaderUpdateBadge } from "./settings/kit-types.ts"
 import {
   showUnifiedConfirm,
@@ -273,6 +274,17 @@ export function createSettingsMenu(deps: SettingsMenuDeps): {
       openPanel("providers")
     }
 
+    const onManageSessions = async (): Promise<void> => {
+      await openSessionMenu({
+        context,
+        client: rpc,
+        copy,
+        rpcOptions,
+        getRetentionDays: () => settings().sessionCleanup.retentionDays,
+      })
+      openPanel("features")
+    }
+
     const updateBadge = createMemo<HeaderUpdateBadge>(() => {
       const result = updateResult()
       if (result?.kind === "update-available") {
@@ -320,6 +332,7 @@ export function createSettingsMenu(deps: SettingsMenuDeps): {
         onRestoreAttribution,
         onAddProvider,
         onEditProvider,
+        onManageSessions,
       }),
     )
 

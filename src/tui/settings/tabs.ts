@@ -25,6 +25,7 @@ import {
 } from "./kit-types.ts"
 
 const TIME_INTERVAL_PRESETS = [30, 60, 120, 300, 600, 900, 1800, 3600] as const
+const SESSION_RETENTION_PRESETS = [7, 14, 30, 60, 90, 180, 365] as const
 
 /**
  * 输入：用户输入的原始关键词字符串。
@@ -74,6 +75,7 @@ export type BuildToolkitTabsInput = {
   readonly providers: readonly CustomProviderConfig[]
   readonly update: (next: Settings) => Promise<void>
   readonly onOpenEditorNow: () => void
+  readonly onManageSessions?: () => void | Promise<void>
   readonly onAddRule: () => void | Promise<void>
   readonly onEditRule: (index: number, rule: CoauthorRule) => void | Promise<void>
   readonly onRestoreAttribution: () => void | Promise<void>
@@ -572,6 +574,48 @@ export function buildSettingsTabs(input: BuildToolkitTabsInput): readonly Settin
       dimmed: !settings.commitAttribution.enabled,
       onRun: input.onAddRule,
     },
+    "sessionCleanup.enabled": {
+      kind: "toggle",
+      id: "sessionCleanup.enabled",
+      label: copy.menu.sessionCleanup,
+      value: settings.sessionCleanup.enabled,
+      onToggle: () =>
+        update({
+          ...settings,
+          sessionCleanup: {
+            ...settings.sessionCleanup,
+            enabled: !settings.sessionCleanup.enabled,
+          },
+        }),
+    },
+    "sessionCleanup.retentionDays": {
+      kind: "stepper",
+      id: "sessionCleanup.retentionDays",
+      label: copy.menu.sessionCleanupRetentionDays,
+      indent: 1,
+      dimmed: !settings.sessionCleanup.enabled,
+      display: copy.menu.sessionCleanupDaysSuffix(settings.sessionCleanup.retentionDays),
+      initialEdit: settings.sessionCleanup.retentionDays.toString(),
+      placeholder: "30",
+      onStep: (delta) => {
+        const next = stepInPresets(SESSION_RETENTION_PRESETS, settings.sessionCleanup.retentionDays, delta)
+        return update({
+          ...settings,
+          sessionCleanup: { ...settings.sessionCleanup, retentionDays: next },
+        })
+      },
+      parse: (raw) => {
+        const trimmed = raw.trim().replace(/d$/i, "")
+        if (!/^\d+$/.test(trimmed)) return undefined
+        const num = Number.parseInt(trimmed, 10)
+        return Number.isSafeInteger(num) && num >= 1 && num <= 365 ? num : undefined
+      },
+      onCommit: (next) =>
+        update({
+          ...settings,
+          sessionCleanup: { ...settings.sessionCleanup, retentionDays: next },
+        }),
+    },
   }
 
   const ruleRows: readonly SettingsRow[] = rules.map((rule, index) => ({
@@ -626,6 +670,16 @@ export function buildSettingsTabs(input: BuildToolkitTabsInput): readonly Settin
           isLastChild: true,
           dimmed: !settings.editor.enabled,
           onRun: input.onOpenEditorNow,
+        },
+        rowByPath["sessionCleanup.enabled"],
+        rowByPath["sessionCleanup.retentionDays"],
+        {
+          kind: "action",
+          id: "sessions-manage-now",
+          label: copy.menu.sessionCleanupManageNow,
+          indent: 1,
+          isLastChild: true,
+          onRun: () => input.onManageSessions?.(),
         },
         rowByPath["goal.enabled"],
       ],

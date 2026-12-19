@@ -82,6 +82,7 @@ describe("normalizeSettings", () => {
         "lang",
         "notification",
         "scheduling",
+        "sessionCleanup",
         "sidebar",
         "time",
       ].sort(),

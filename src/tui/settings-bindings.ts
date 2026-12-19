@@ -75,6 +75,8 @@ export const SETTING_UI_BINDINGS = {
   "commitAttribution.subagentTemplate": { kind: "menu", menu: "commitAttribution" },
   "commitAttribution.defaultEmail": { kind: "menu", menu: "commitAttribution" },
   "commitAttribution.rules": { kind: "menu", menu: "commitAttribution" },
+  "sessionCleanup.enabled": { kind: "menu", menu: "features" },
+  "sessionCleanup.retentionDays": { kind: "menu", menu: "features" },
 } as const satisfies Record<SettingLeafPath, SettingUiBinding>
 
 /** 编译期自动推导的全部需渲染 TUI 行的设置路径联合。 */
