@@ -1,0 +1,236 @@
+import { asRecord } from "./json.ts"
+
+/** 一个邮箱对应的关键词组；任一关键词命中 modelID（大小写不敏感）即选中该邮箱。 */
+export type CoauthorRule = {
+  readonly keywords: readonly string[]
+  readonly email: string
+}
+
+/** 提交共作者署名设置。 */
+export type CommitAttributionSettings = {
+  /** 功能总开关。 */
+  readonly enabled: boolean
+  /** 主代理共同提交开关。 */
+  readonly mainEnabled: boolean
+  /** 子代理共同提交开关。 */
+  readonly subagentEnabled: boolean
+  /** 主代理署名模板，默认 opencode-{model}。 */
+  readonly mainTemplate: string
+  /** 子代理署名模板，默认 opencode-subagent-{model}。 */
+  readonly subagentTemplate: string
+  /** 所有规则都未命中时回落的邮箱；空字符串表示跳过该条 trailer。 */
+  readonly defaultEmail: string
+  /** 关键词 → 邮箱规则，按数组顺序首条命中。 */
+  readonly rules: readonly CoauthorRule[]
+}
+
+/** 默认回落邮箱：框架拟人 opencode-chan（仅作为回落，不导入框架规则）。 */
+export const DEFAULT_COAUTHOR_EMAIL = "370694233+opencode-chan[bot]@users.noreply.github.com"
+/** 默认主代理模板。 */
+export const DEFAULT_MAIN_TEMPLATE = "opencode-{model}"
+/** 默认子代理模板。 */
+export const DEFAULT_SUBAGENT_TEMPLATE = "opencode-subagent-{model}"
+
+/**
+ * 内置常见模型身份的默认规则。
+ * 输入：无。
+ * 输出：仅模型身份的规则列表；不包含 框架拟人（claude-code / codex / opencode 等）。
+ * 预期：只匹配 modelID；含厂商与子品牌别名（如 hy/tencent、doubao/seedream/seed、step、space-bunny 等）。
+ */
+export const DEFAULT_COAUTHOR_RULES: readonly CoauthorRule[] = [
+  { keywords: ["baichuan"], email: "370984567+baichuan-moe[bot]@users.noreply.github.com" },
+  { keywords: ["claude"], email: "370742378+claude-moe[bot]@users.noreply.github.com" },
+  { keywords: ["deepseek"], email: "370757360+deepseek-moe[bot]@users.noreply.github.com" },
+  { keywords: ["ernie"], email: "370802832+ernie-moe[bot]@users.noreply.github.com" },
+  { keywords: ["gemini"], email: "370713483+gemini-moe[bot]@users.noreply.github.com" },
+  { keywords: ["gemma"], email: "370766846+gemma-moe[bot]@users.noreply.github.com" },
+  { keywords: ["glm"], email: "370750183+glm-moe[bot]@users.noreply.github.com" },
+  { keywords: ["gpt", "o1", "o3", "o4"], email: "370745680+gpt-moe[bot]@users.noreply.github.com" },
+  { keywords: ["granite", "ibm"], email: "371093312+granite-moe[bot]@users.noreply.github.com" },
+  { keywords: ["grok"], email: "370784352+grok-moe[bot]@users.noreply.github.com" },
+  { keywords: ["hunyuan", "hy", "tencent"], email: "370988466+hunyuan-moe[bot]@users.noreply.github.com" },
+  { keywords: ["inkling", "thinkingmachines"], email: "371066415+inkling-moe[bot]@users.noreply.github.com" },
+  { keywords: ["internlm", "internvl"], email: "371085499+internlm-moe[bot]@users.noreply.github.com" },
+  { keywords: ["kimi", "moonshot"], email: "370777285+kimi-moe[bot]@users.noreply.github.com" },
+  { keywords: ["laguna", "poolside"], email: "371092961+laguna-moe[bot]@users.noreply.github.com" },
+  { keywords: ["lfm", "liquid"], email: "371090760+lfm-moe[bot]@users.noreply.github.com" },
+  { keywords: ["llama"], email: "370981290+llama-moegirl[bot]@users.noreply.github.com" },
+  { keywords: ["inclusionai", "ling"], email: "371066699+ling-moegirl[bot]@users.noreply.github.com" },
+  { keywords: ["longcat", "meituan"], email: "370968265+longcat-moe[bot]@users.noreply.github.com" },
+  { keywords: ["mimo"], email: "370734138+mimo-moe[bot]@users.noreply.github.com" },
+  { keywords: ["minicpm"], email: "371085917+minicpm-moe[bot]@users.noreply.github.com" },
+  { keywords: ["minimax", "space-bunny", "spacebunny"], email: "370799183+minimax-moe[bot]@users.noreply.github.com" },
+  {
+    keywords: ["mistral", "ministral", "codestral", "devstral", "magistral", "voxtral", "pixtral"],
+    email: "370797822+mistral-moe[bot]@users.noreply.github.com",
+  },
+  { keywords: ["muse"], email: "370977881+muse-moe[bot]@users.noreply.github.com" },
+  { keywords: ["nemotron", "nvidia"], email: "370973269+nemotron-moe[bot]@users.noreply.github.com" },
+  { keywords: ["north", "cohere", "command-a", "command-r", "aya"], email: "371093125+north-moe[bot]@users.noreply.github.com" },
+  { keywords: ["ornith", "deepreinforce"], email: "371066982+ornith-moe[bot]@users.noreply.github.com" },
+  { keywords: ["pangu", "openpangu"], email: "371085191+pangu-moe[bot]@users.noreply.github.com" },
+  { keywords: ["qwen"], email: "370771971+qwen-moe[bot]@users.noreply.github.com" },
+  { keywords: ["rwkv"], email: "370990980+rwkv-moe[bot]@users.noreply.github.com" },
+  { keywords: ["seedance", "doubao", "seedream", "seed"], email: "370793921+seedance-moe[bot]@users.noreply.github.com" },
+  { keywords: ["sensenova", "sensechat"], email: "371084618+sensenova-moe[bot]@users.noreply.github.com" },
+  { keywords: ["skywork"], email: "371084789+skywork-moe[bot]@users.noreply.github.com" },
+  { keywords: ["iflytek", "xunfei", "spark"], email: "371084383+spark-moe[bot]@users.noreply.github.com" },
+  { keywords: ["stepfun", "step"], email: "371009006+stepfun-moe[bot]@users.noreply.github.com" },
+  { keywords: ["yi"], email: "370985571+yi-moegirl[bot]@users.noreply.github.com" },
+]
+
+/** 默认提交共作者设置。 */
+export const DEFAULT_COMMIT_ATTRIBUTION_SETTINGS: CommitAttributionSettings = {
+  enabled: true,
+  mainEnabled: true,
+  subagentEnabled: true,
+  mainTemplate: DEFAULT_MAIN_TEMPLATE,
+  subagentTemplate: DEFAULT_SUBAGENT_TEMPLATE,
+  defaultEmail: DEFAULT_COAUTHOR_EMAIL,
+  rules: DEFAULT_COAUTHOR_RULES,
+}
+
+/** 模板渲染上下文。 */
+export type CoauthorContext = {
+  /** 模型 ID（原始值，可能带 org/ 前缀）。 */
+  readonly modelID: string
+  readonly providerID?: string
+  readonly agent?: string
+  /** 子代理 ID；缺省时回落 agent。 */
+  readonly subagent?: string
+}
+
+/**
+ * 输入：规则列表 + modelID + 默认邮箱。
+ * 输出：首个命中规则的邮箱；没有命中则默认邮箱；空字符串表示不生成 trailer。
+ * 预期：仅对 modelID 做大小写不敏感子串匹配；空关键词忽略。
+ */
+export function resolveCoauthorEmail(
+  rules: readonly CoauthorRule[],
+  modelID: string,
+  defaultEmail: string,
+): string {
+  const target = modelID.toLowerCase()
+  for (const rule of rules) {
+    for (const keyword of rule.keywords) {
+      const normalized = keyword.trim().toLowerCase()
+      if (normalized.length > 0 && target.includes(normalized)) return rule.email.trim()
+    }
+  }
+  return defaultEmail.trim()
+}
+
+/**
+ * 输入：modelID；输出：去掉 org/ 前缀的最后一段模型名。
+ * 预期：保留原始大小写；没有斜杠时原样返回。
+ */
+function modelBaseName(modelID: string): string {
+  const slash = modelID.lastIndexOf("/")
+  return slash >= 0 ? modelID.slice(slash + 1) : modelID
+}
+
+/**
+ * 输入：modelID；输出：小写、仅保留字母数字点连字符的 slug。
+ * 预期：用于模板里的 {model_slug}，其它字符折叠成单个连字符并去掉首尾连字符。
+ */
+function modelSlug(modelID: string): string {
+  return modelBaseName(modelID)
+    .toLowerCase()
+    .replace(/[^a-z0-9.-]+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-+|-+$/g, "")
+}
+
+/**
+ * 输入：模板字符串 + 上下文。
+ * 输出：替换占位符后的名字。
+ * 预期：支持 {model}、{model_id}、{model_slug}、{provider}、{agent}、{subagent}；
+ *       {{ / }} 输出字面量花括号；未知占位符原样保留。
+ */
+export function renderCoauthorTemplate(template: string, context: CoauthorContext): string {
+  const values: Readonly<Record<string, string>> = {
+    model: modelBaseName(context.modelID),
+    model_id: context.modelID,
+    model_slug: modelSlug(context.modelID),
+    provider: context.providerID ?? "",
+    agent: context.agent ?? "",
+    subagent: context.subagent ?? context.agent ?? "",
+  }
+  return template.replace(/\{\{|\}\}|\{([A-Za-z_][A-Za-z0-9_]*)\}/g, (match, token: string | undefined) => {
+    if (match === "{{") return "{"
+    if (match === "}}") return "}"
+    if (token === undefined) return match
+    return Object.prototype.hasOwnProperty.call(values, token) ? (values[token] ?? "") : match
+  })
+}
+
+/**
+ * 输入：名字 + 邮箱。
+ * 输出：标准 Co-authored-by trailer 行；名字或邮箱为空时返回 undefined。
+ */
+export function formatCoauthorTrailer(name: string, email: string): string | undefined {
+  const trimmedName = name.trim()
+  const trimmedEmail = email.trim()
+  if (trimmedName.length === 0 || trimmedEmail.length === 0) return undefined
+  return `Co-authored-by: ${trimmedName} <${trimmedEmail}>`
+}
+
+/**
+ * 输入：设置 + 主代理上下文 + 按派发顺序排列的子代理上下文。
+ * 输出：去重后的 trailer 行列表，主代理在最上面，子代理按顺序在下面。
+ * 预期：每条按自己的 modelID 选邮箱；空邮箱或空名字跳过；完全相同的行只保留一条。
+ */
+export function buildCoauthorTrailers(
+  settings: CommitAttributionSettings,
+  main: CoauthorContext | undefined,
+  subagents: readonly CoauthorContext[],
+): readonly string[] {
+  const trailers: string[] = []
+  const seen = new Set<string>()
+  const push = (context: CoauthorContext, template: string): void => {
+    const email = resolveCoauthorEmail(settings.rules, context.modelID, settings.defaultEmail)
+    const name = renderCoauthorTemplate(template, context)
+    const trailer = formatCoauthorTrailer(name, email)
+    if (trailer === undefined || seen.has(trailer)) return
+    seen.add(trailer)
+    trailers.push(trailer)
+  }
+
+  if (main !== undefined) push(main, settings.mainTemplate)
+  for (const subagent of subagents) push(subagent, settings.subagentTemplate)
+  return trailers
+}
+
+/**
+ * 输入：原始 rules 值 + 缺失/非法时使用的默认规则。
+ * 输出：清洗后的规则列表。
+ * 预期：非数组回退 fallback；数组逐项清洗（去空白、去空关键词、大小写不敏感去重、跳过非法项）；
+ *       显式空数组保留为空，便于用户在 TUI 清空规则。
+ */
+export function normalizeCoauthorRules(value: unknown, fallback: readonly CoauthorRule[]): readonly CoauthorRule[] {
+  if (!Array.isArray(value)) return fallback
+  const rules: CoauthorRule[] = []
+  for (const item of value) {
+    const record = asRecord(item)
+    if (record === undefined) continue
+    const rawKeywords = record["keywords"]
+    const rawEmail = record["email"]
+    if (!Array.isArray(rawKeywords) || typeof rawEmail !== "string") continue
+    const email = rawEmail.trim()
+    if (email.length === 0) continue
+    const keywords: string[] = []
+    const seen = new Set<string>()
+    for (const rawKeyword of rawKeywords) {
+      if (typeof rawKeyword !== "string") continue
+      const keyword = rawKeyword.trim()
+      if (keyword.length === 0) continue
+      const lower = keyword.toLowerCase()
+      if (seen.has(lower)) continue
+      seen.add(lower)
+      keywords.push(keyword)
+    }
+    if (keywords.length === 0) continue
+    rules.push({ keywords, email })
+  }
+  return rules
+}

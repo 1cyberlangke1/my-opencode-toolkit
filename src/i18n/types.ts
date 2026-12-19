@@ -75,6 +75,34 @@ export type Messages = {
     readonly timeStepsSuffix: (steps: number) => string
     /** 计费守护子菜单。 */
     readonly billingGuard: string
+    /** 提交共作者署名子菜单。 */
+    readonly commitAttribution: string
+    readonly commitAttributionEnabled: string
+    readonly commitAttributionMainEnabled: string
+    readonly commitAttributionSubagentEnabled: string
+    readonly commitAttributionEmailConfig: string
+    readonly commitAttributionRestoreDefaults: string
+    readonly commitAttributionRestoreConfirm: string
+    readonly commitAttributionRestoreYes: string
+    readonly commitAttributionRestoreCancel: string
+    readonly commitAttributionRestored: string
+    readonly commitAttributionMainTemplate: string
+    readonly commitAttributionMainTemplatePrompt: string
+    readonly commitAttributionSubagentTemplate: string
+    readonly commitAttributionSubagentTemplatePrompt: string
+    readonly commitAttributionDefaultEmail: string
+    readonly commitAttributionDefaultEmailPrompt: string
+    readonly commitAttributionRules: string
+    readonly commitAttributionRuleAdd: string
+    readonly commitAttributionRuleMoveUp: string
+    readonly commitAttributionRuleMoveDown: string
+    readonly commitAttributionRuleEditKeywords: string
+    readonly commitAttributionRuleEditEmail: string
+    readonly commitAttributionRuleDelete: string
+    readonly commitAttributionRulePromptKeywords: string
+    readonly commitAttributionRulePromptEmail: string
+    readonly commitAttributionRuleInvalidKeywords: string
+    readonly commitAttributionRuleInvalidEmail: string
   }
   /** 更新检查与启动更新的文案。 */
   readonly update: {

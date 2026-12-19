@@ -159,11 +159,11 @@ describe("tui plugin setup", () => {
     const values = selects[0]?.options.map((option) => option.value) ?? []
     expect(values).toEqual(["features", "appearance", "update"])
     const isWin = process.platform === "win32"
-    // 功能分类 footer 呈现纯粹开关状态流（定时 · 时间 · 通知 · 编辑器 · 目标），不带冗长功能名字
+    // 功能分类 footer 呈现纯粹开关状态流（定时 · 时间 · 通知 · 编辑器 · 提交共作者 · 目标），不带冗长功能名字
     const featuresFooter = footerOf(selects[0], "features") ?? ""
     expect([
-      `开 · 开 · 开 · ${isWin ? "开" : "关"} · 关`,
-      `on · on · on · ${isWin ? "on" : "off"} · off`,
+      `开 · 开 · 开 · ${isWin ? "开" : "关"} · 开 · 关`,
+      `on · on · on · ${isWin ? "on" : "off"} · on · off`,
     ]).toContain(featuresFooter)
 
     // 界面分类 footer 呈现语言与开关数值（如 auto · 开 · 开）
@@ -195,6 +195,7 @@ describe("tui plugin setup", () => {
       "time",
       "notifications",
       "editor",
+      "commitAttribution",
       "provider",
       "goal",
     ])

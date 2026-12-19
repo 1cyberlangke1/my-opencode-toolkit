@@ -4,7 +4,7 @@
 [![npm](https://img.shields.io/npm/v/my-opencode-toolkit)](https://www.npmjs.com/package/my-opencode-toolkit)
 [![license](https://img.shields.io/npm/l/my-opencode-toolkit)](LICENSE)
 
-OpenCode v2 插件，提供系统桌面通知、定时与循环任务、时间感知、自定义提供商管理，以及侧栏与底栏的状态面板。
+OpenCode v2 插件，提供系统桌面通知、定时与循环任务、时间感知、提交共作者署名、自定义提供商管理，以及侧栏与底栏的状态面板。
 
 ## 环境要求
 
@@ -55,6 +55,15 @@ OpenCode v2 插件，提供系统桌面通知、定时与循环任务、时间�
 - 也可切换为按步数注入（`time.mode = "steps"`）。
 - 注入文本是纯格式化时间串，格式模板与时区可自定义。
 - 不在后台轮询：只在用户提问或工具执行完时检查一次，未到间隔静默放行；长时间无交互不会积压多条。
+
+### 提交共作者署名
+
+- 默认开启；只作用于 OpenCode 自己通过 shell 工具执行的 `git commit`，不会影响手动终端提交。
+- 自动把当前模型与派出的子代理模型写成 `Co-authored-by` trailer：主代理在上，子代理按派发顺序在下；成功提交后只清空本次包含的待署名子代理，失败保留。
+- 只匹配 `modelID` 关键词且大小写不敏感，按规则顺序首条命中；未命中时回落到默认邮箱。
+- 模板默认 `opencode-{model}` 与 `opencode-subagent-{model}`，支持 `{model}`、`{model_id}`、`{model_slug}`、`{provider}`、`{agent}`、`{subagent}` 占位符与 `{{` / `}}` 花括号转义。
+- 支持 `-m`、`-F 文件`、`--file`、heredoc 与编辑器提交；跳过 `--amend`、子 shell、反引号等无法可靠解析的命令。
+- 在 `/my-opencode-toolkit` → 功能 → 共同提交作者 中可分别开关主代理/子代理共同提交、编辑提交邮箱配置（默认邮箱、名称模板、关键词邮箱规则），规则按顺序首条命中并可上移/下移调整优先级，也可一键还原为默认值。
 
 ### 自定义提供商管理
 
@@ -144,6 +153,13 @@ OpenCode v2 插件，提供系统桌面通知、定时与循环任务、时间�
 | `editor.enabled` | Windows `true`，其它 `false` | 是否启用外部编辑器支持 |
 | `editor.command` | Windows `notepad`，其它空 | 编辑器命令，如 `code --wait`、`nvim` |
 | `editor.showHint` | `true` | 输入框底栏是否显示编辑器快捷键提示 |
+| `commitAttribution.enabled` | `true` | 共同提交作者功能总开关 |
+| `commitAttribution.mainEnabled` | `true` | 主代理共同提交开关 |
+| `commitAttribution.subagentEnabled` | `true` | 子代理共同提交开关 |
+| `commitAttribution.mainTemplate` | `opencode-{model}` | 主代理署名名称模板 |
+| `commitAttribution.subagentTemplate` | `opencode-subagent-{model}` | 子代理署名名称模板 |
+| `commitAttribution.defaultEmail` | opencode-chan 邮箱 | 未命中关键词规则时的默认邮箱；空字符串表示跳过回落 trailer |
+| `commitAttribution.rules` | 默认关键词规则列表 | `{ keywords: string[], email: string }[]`，只匹配 modelID、大小写不敏感、顺序首条命中 |
 
 ## 数据与隐私
 

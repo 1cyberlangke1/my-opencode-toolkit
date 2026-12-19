@@ -88,6 +88,39 @@ const SettingsFields = {
     required: ["enabled"],
     additionalProperties: false,
   },
+  commitAttribution: {
+    type: "object",
+    properties: {
+      enabled: { type: "boolean" },
+      mainEnabled: { type: "boolean" },
+      subagentEnabled: { type: "boolean" },
+      mainTemplate: { type: "string" },
+      subagentTemplate: { type: "string" },
+      defaultEmail: { type: "string" },
+      rules: {
+        type: "array",
+        items: {
+          type: "object",
+          properties: {
+            keywords: { type: "array", items: { type: "string" } },
+            email: { type: "string" },
+          },
+          required: ["keywords", "email"],
+          additionalProperties: false,
+        },
+      },
+    },
+    required: [
+      "enabled",
+      "mainEnabled",
+      "subagentEnabled",
+      "mainTemplate",
+      "subagentTemplate",
+      "defaultEmail",
+      "rules",
+    ],
+    additionalProperties: false,
+  },
 } as const
 
 const SettingsRequired = [
@@ -101,6 +134,7 @@ const SettingsRequired = [
   "time",
   "editor",
   "billingGuard",
+  "commitAttribution",
 ] as const
 
 /** 设置写入的输入：完整设置 + 层路径。 */

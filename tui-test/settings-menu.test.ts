@@ -14,6 +14,7 @@ describe("buildFeatureOptions + summarizeOptionFooters", () => {
       "time",
       "notifications",
       "editor",
+      "commitAttribution",
       "provider",
       "goal",
     ])
@@ -22,6 +23,7 @@ describe("buildFeatureOptions + summarizeOptionFooters", () => {
       onOff(DEFAULT_SETTINGS.time.enabled),
       onOff(DEFAULT_SETTINGS.notification.enabled),
       onOff(DEFAULT_SETTINGS.editor.enabled),
+      onOff(DEFAULT_SETTINGS.commitAttribution.enabled),
       undefined,
       onOff(DEFAULT_SETTINGS.goal.enabled),
     ])
@@ -31,6 +33,7 @@ describe("buildFeatureOptions + summarizeOptionFooters", () => {
         onOff(DEFAULT_SETTINGS.time.enabled),
         onOff(DEFAULT_SETTINGS.notification.enabled),
         onOff(DEFAULT_SETTINGS.editor.enabled),
+        onOff(DEFAULT_SETTINGS.commitAttribution.enabled),
         onOff(DEFAULT_SETTINGS.goal.enabled),
       ].join(" · "),
     )
@@ -50,6 +53,7 @@ describe("buildFeatureOptions + summarizeOptionFooters", () => {
         onOff(modified.time.enabled),
         onOff(modified.notification.enabled),
         onOff(modified.editor.enabled),
+        onOff(modified.commitAttribution.enabled),
         onOff(true),
       ].join(" · "),
     )
