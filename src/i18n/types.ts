@@ -17,15 +17,10 @@ export type Messages = {
     readonly notifications: string
     readonly scheduling: string
     readonly sidebar: string
-    /** 标记弃用功能的后缀（如 goal）。 */
-    readonly deprecatedSuffix: string
     readonly contextStats: string
-    readonly function: string
-    readonly showLine: string
     readonly showInput: string
     readonly showOutput: string
     readonly showHitRate: string
-    readonly notificationEnabled: string
     readonly onComplete: string
     readonly onQuestion: string
     readonly onPermission: string
@@ -38,20 +33,12 @@ export type Messages = {
     readonly showCache: string
     readonly showTools: string
     readonly showSubagents: string
-    /** 主菜单最后一项：打开更新检查。 */
-    readonly checkUpdates: string
-    /** 主菜单分类：功能开关与详细设置。 */
-    readonly features: string
     /** 主菜单分类：界面偏好。 */
     readonly appearance: string
-    /** 侧栏子菜单里目标/定时显示项在功能关闭时的提示后缀。 */
-    readonly inactiveSuffix: string
     /** 外部编辑器子菜单。 */
     readonly editor: string
-    readonly editorEnabled: string
     readonly editorCommand: string
     readonly editorShowHint: string
-    readonly editorPromptCommand: string
     readonly editorOpenNow: string
     /** 会话管理与定时自动清理。 */
     readonly sessionCleanup: string
@@ -60,20 +47,12 @@ export type Messages = {
     readonly sessionCleanupManageNow: string
     /** 时间感知子菜单。 */
     readonly time: string
-    readonly timeEnabled: string
     readonly timeMode: string
     readonly timeModeInterval: string
     readonly timeModeSteps: string
-    readonly timeInterval: string
-    readonly timeIntervalPromptSeconds: string
-    readonly timeIntervalPromptSteps: string
     readonly timeFormat: string
-    readonly timeFormatPrompt: string
     readonly timeTimezone: string
-    readonly timeTimezonePrompt: string
     /** 时间设置非法时的提示。 */
-    readonly timeInvalidInterval: string
-    readonly timeInvalidIntervalSeconds: string
     readonly timeInvalidTimezone: string
     readonly timeStepsSuffix: (steps: number) => string
     /** 计费守护子菜单。 */
@@ -95,10 +74,8 @@ export type Messages = {
     readonly invalidInput: string
     /** 提交共作者署名子菜单。 */
     readonly commitAttribution: string
-    readonly commitAttributionEnabled: string
     readonly commitAttributionMainEnabled: string
     readonly commitAttributionSubagentEnabled: string
-    readonly commitAttributionEmailConfig: string
     readonly commitAttributionRestoreDefaults: string
     readonly commitAttributionRestoreConfirm: string
     readonly commitAttributionRestoreYes: string
@@ -123,7 +100,6 @@ export type Messages = {
   /** 更新检查与启动更新的文案。 */
   readonly update: {
     readonly title: string
-    readonly latestFooter: (version: string) => string
     readonly upToDate: string
     readonly failed: string
     readonly updateNow: string
@@ -143,13 +119,11 @@ export type Messages = {
     readonly cached: string
     readonly tools: string
     readonly subagents: string
-    readonly state: string
-    readonly usage: string
-    readonly time: string
     readonly ago: string
     readonly loading: string
     readonly error: string
-    readonly status: Readonly<Record<string, string>>
+    readonly rpcUnavailable: string
+    readonly more: (hidden: number) => string
     /** 循环任务剩余天数；到期后会被自动清理。 */
     readonly expires: (days: string) => string
   }
@@ -177,7 +151,6 @@ export type Messages = {
     readonly everyNMinutes: (n: string) => string
     readonly everyHour: string
     readonly everyHourAt: (minute: string) => string
-    readonly everyNHours: (n: string) => string
     readonly everyNHoursAt: (n: string, minute: string) => string
     readonly daily: (time: string) => string
     readonly weekly: (day: string, time: string) => string
@@ -199,6 +172,8 @@ export type Messages = {
     readonly fieldApiKey: string
     readonly fieldName: string
     readonly fieldNpm: string
+    readonly customInput: string
+    readonly unknownError: string
     readonly notSet: string
     readonly modelsCount: (count: number) => string
     readonly refetchModels: string
@@ -275,5 +250,23 @@ export type Messages = {
     readonly ok: string
     readonly cancel: string
     readonly emptySearch: string
+    readonly groupSettings: string
+    readonly groupDialog: string
+    readonly keyUp: string
+    readonly keyDown: string
+    readonly keyAdjustMinus: string
+    readonly keyAdjustPlus: string
+    readonly keyToggle: string
+    readonly keyActivate: string
+    readonly keyNextTab: string
+    readonly keyPrevTab: string
+    readonly keyUpdate: string
+    readonly keyClose: string
+    readonly keyCommit: string
+    readonly keyCancelEdit: string
+    readonly keySelect: string
+    readonly keyPrev: string
+    readonly keyNext: string
+    readonly keyConfirm: string
   }
 }

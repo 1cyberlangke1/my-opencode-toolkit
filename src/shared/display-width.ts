@@ -97,3 +97,44 @@ export function padEndDisplayWidth(text: string, targetWidth: number): string {
   if (!Number.isFinite(target) || width >= target) return text
   return text + " ".repeat(target - width)
 }
+
+function takeHead(text: string, maxCols: number): string {
+  let width = 0
+  let out = ""
+  for (const ch of text) {
+    const w = charDisplayWidth(ch.codePointAt(0) ?? 0)
+    if (width + w > maxCols) break
+    out += ch
+    width += w
+  }
+  return out
+}
+
+function takeTail(text: string, maxCols: number): string {
+  const chars = Array.from(text)
+  let width = 0
+  let start = chars.length
+  for (let i = chars.length - 1; i >= 0; i -= 1) {
+    const ch = chars[i] ?? ""
+    const w = charDisplayWidth(ch.codePointAt(0) ?? 0)
+    if (width + w > maxCols) break
+    width += w
+    start = i
+  }
+  return chars.slice(start).join("")
+}
+
+/**
+ * 输入：单行文本 + 最大列宽预算。
+ * 输出：不超过预算的单行字符串；含 `@` 且空间足够时做中间省略以保留邮箱域名。
+ */
+export function fitSingleLine(text: string, maxCols: number): string {
+  const budget = Math.max(4, maxCols)
+  if (displayWidth(text) <= budget) return text
+  if (text.includes("@") && budget >= 12) {
+    const tailBudget = Math.min(12, Math.floor((budget - 1) / 2))
+    const headBudget = Math.max(3, budget - 1 - tailBudget)
+    return `${takeHead(text, headBudget)}…${takeTail(text, tailBudget)}`
+  }
+  return `${takeHead(text, budget - 1)}…`
+}

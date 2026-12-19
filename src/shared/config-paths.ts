@@ -46,11 +46,6 @@ const RESOLVE_CACHE_MAX = 128
  */
 const resolveCache = new Map<string, readonly string[]>()
 
-/** 输入：无；输出：无。预期：测试或显式刷新时清空路径缓存。 */
-export function clearConfigPathsCache(): void {
-  resolveCache.clear()
-}
-
 /**
  * 输入：项目目录 + TUI 传来的层。
  * 输出：实际读取/写入顺序。

@@ -356,7 +356,6 @@ export type CronCopy = {
   readonly everyNMinutes: (n: string) => string
   readonly everyHour: string
   readonly everyHourAt: (minute: string) => string
-  readonly everyNHours: (n: string) => string
   readonly everyNHoursAt: (n: string, minute: string) => string
   readonly daily: (time: string) => string
   readonly weekly: (day: string, time: string) => string

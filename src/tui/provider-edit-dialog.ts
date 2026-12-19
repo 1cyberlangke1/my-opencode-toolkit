@@ -33,7 +33,7 @@ export async function editProviderDialog(
     const saveRes = await client.providerSave({ provider: draft }, rpcOptions())
     if (!saveRes.ok) {
       context.ui.toast.show({
-        message: `${copy().provider.saveFailed}: ${saveRes.error ?? "unknown error"}`,
+        message: `${copy().provider.saveFailed}: ${saveRes.error ?? copy().provider.unknownError}`,
         variant: "error",
       })
     }
@@ -127,7 +127,7 @@ export async function editProviderDialog(
     } else if (choice === "npm") {
       const selectedNpm = await showUnifiedSelect<string>(context, {
         title: text.provider.fieldNpm,
-        options: [...npmPresetOptions(), { title: "自定义输入...", value: "__custom__" }],
+        options: [...npmPresetOptions(), { title: text.provider.customInput, value: "__custom__" }],
         current: draft.npm,
         hint: text.menu.footerHintPicker,
       })
@@ -162,7 +162,7 @@ export async function editProviderDialog(
         })
       } else {
         context.ui.toast.show({
-          message: `${text.provider.refetchFailed}: ${res.error ?? "unknown error"}`,
+          message: `${text.provider.refetchFailed}: ${res.error ?? text.provider.unknownError}`,
           variant: "warning",
         })
       }

@@ -79,61 +79,67 @@ export function createSettingsMenu(deps: SettingsMenuDeps): {
   const openPanel = (initialTabId?: string): void => {
     void refreshProviders()
     const providerOpts = { context, client: rpc, copy, rpcOptions }
+    const toast = (message: string, variant: "warning" | "success" = "warning"): void => {
+      context.ui.toast.show({ message, variant })
+    }
+
+    const promptRuleKeywords = async (title: string, initial?: string): Promise<readonly string[] | undefined> => {
+      const text = copy()
+      const raw = await showUnifiedPrompt(context, {
+        title,
+        description: text.menu.commitAttributionRulePromptKeywords,
+        ...(initial !== undefined ? { value: initial } : {}),
+        hint: text.menu.footerHintEditing,
+      })
+      if (raw === undefined) return undefined
+      const keywords = parseRuleKeywords(raw)
+      if (keywords.length === 0) {
+        toast(text.menu.commitAttributionRuleInvalidKeywords)
+        return undefined
+      }
+      return keywords
+    }
+
+    const promptRuleEmail = async (title: string, initial?: string): Promise<string | undefined> => {
+      const text = copy()
+      const raw = await showUnifiedPrompt(context, {
+        title,
+        description: text.menu.commitAttributionRulePromptEmail,
+        ...(initial !== undefined ? { value: initial } : { placeholder: "bot@users.noreply.github.com" }),
+        hint: text.menu.footerHintEditing,
+      })
+      if (raw === undefined) return undefined
+      const email = raw.trim()
+      if (email.length === 0) {
+        toast(text.menu.commitAttributionRuleInvalidEmail)
+        return undefined
+      }
+      return email
+    }
+
+    const updateRules = (nextRules: readonly CoauthorRule[]): Promise<void> => {
+      const current = settings()
+      return update({
+        ...current,
+        commitAttribution: { ...current.commitAttribution, rules: [...nextRules] },
+      })
+    }
 
     const onAddRule = async (): Promise<void> => {
       const text = copy()
-      const rawKeywords = await showUnifiedPrompt(context, {
-        title: text.menu.commitAttributionRuleAdd,
-        description: text.menu.commitAttributionRulePromptKeywords,
-        hint: text.menu.footerHintEditing,
-      })
-      if (rawKeywords === undefined) {
-        openPanel("commitAttribution")
-        return
+      const keywords = await promptRuleKeywords(text.menu.commitAttributionRuleAdd)
+      if (keywords !== undefined) {
+        const email = await promptRuleEmail(text.menu.commitAttributionRuleAdd)
+        if (email !== undefined) {
+          await updateRules([...settings().commitAttribution.rules, { keywords, email }])
+        }
       }
-      const keywords = parseRuleKeywords(rawKeywords)
-      if (keywords.length === 0) {
-        context.ui.toast.show({
-          message: text.menu.commitAttributionRuleInvalidKeywords,
-          variant: "warning",
-        })
-        openPanel("commitAttribution")
-        return
-      }
-      const rawEmail = await showUnifiedPrompt(context, {
-        title: text.menu.commitAttributionRuleAdd,
-        description: text.menu.commitAttributionRulePromptEmail,
-        placeholder: "bot@users.noreply.github.com",
-        hint: text.menu.footerHintEditing,
-      })
-      if (rawEmail === undefined) {
-        openPanel("commitAttribution")
-        return
-      }
-      const email = rawEmail.trim()
-      if (email.length === 0) {
-        context.ui.toast.show({
-          message: text.menu.commitAttributionRuleInvalidEmail,
-          variant: "warning",
-        })
-        openPanel("commitAttribution")
-        return
-      }
-      const current = settings()
-      await update({
-        ...current,
-        commitAttribution: {
-          ...current.commitAttribution,
-          rules: [...current.commitAttribution.rules, { keywords, email }],
-        },
-      })
       openPanel("commitAttribution")
     }
 
     const onEditRule = async (index: number, rule: CoauthorRule): Promise<void> => {
       const text = copy()
-      const current = settings()
-      const rules = current.commitAttribution.rules
+      const rules = settings().commitAttribution.rules
       type RuleAction = "move_up" | "move_down" | "keywords" | "email" | "delete"
       const options: UnifiedSelectOption<RuleAction>[] = []
       if (index > 0) {
@@ -160,73 +166,22 @@ export function createSettingsMenu(deps: SettingsMenuDeps): {
           const next = [...rules]
           next[index] = targetRule
           next[target] = currentRule
-          await update({
-            ...current,
-            commitAttribution: {
-              ...current.commitAttribution,
-              rules: next,
-            },
-          })
+          await updateRules(next)
         }
       } else if (action === "delete") {
-        await update({
-          ...current,
-          commitAttribution: {
-            ...current.commitAttribution,
-            rules: current.commitAttribution.rules.filter((_, i) => i !== index),
-          },
-        })
+        await updateRules(rules.filter((_, i) => i !== index))
       } else if (action === "keywords") {
-        const raw = await showUnifiedPrompt(context, {
-          title: text.menu.commitAttributionRuleEditKeywords,
-          description: text.menu.commitAttributionRulePromptKeywords,
-          value: rule.keywords.join(", "),
-          hint: text.menu.footerHintEditing,
-        })
-        if (raw !== undefined) {
-          const keywords = parseRuleKeywords(raw)
-          if (keywords.length === 0) {
-            context.ui.toast.show({
-              message: text.menu.commitAttributionRuleInvalidKeywords,
-              variant: "warning",
-            })
-          } else {
-            await update({
-              ...current,
-              commitAttribution: {
-                ...current.commitAttribution,
-                rules: current.commitAttribution.rules.map((item, i) =>
-                  i === index ? { keywords, email: item.email } : item,
-                ),
-              },
-            })
-          }
+        const keywords = await promptRuleKeywords(
+          text.menu.commitAttributionRuleEditKeywords,
+          rule.keywords.join(", "),
+        )
+        if (keywords !== undefined) {
+          await updateRules(rules.map((item, i) => (i === index ? { keywords, email: item.email } : item)))
         }
       } else if (action === "email") {
-        const raw = await showUnifiedPrompt(context, {
-          title: text.menu.commitAttributionRuleEditEmail,
-          description: text.menu.commitAttributionRulePromptEmail,
-          value: rule.email,
-          hint: text.menu.footerHintEditing,
-        })
-        if (raw !== undefined) {
-          const email = raw.trim()
-          if (email.length === 0) {
-            context.ui.toast.show({
-              message: text.menu.commitAttributionRuleInvalidEmail,
-              variant: "warning",
-            })
-          } else {
-            await update({
-              ...current,
-              commitAttribution: {
-                ...current.commitAttribution,
-                rules: current.commitAttribution.rules.map((item, i) =>
-                  i === index ? { keywords: item.keywords, email } : item,
-                ),
-              },
-            })
-          }
+        const email = await promptRuleEmail(text.menu.commitAttributionRuleEditEmail, rule.email)
+        if (email !== undefined) {
+          await updateRules(rules.map((item, i) => (i === index ? { keywords: item.keywords, email } : item)))
         }
       }
       openPanel("commitAttribution")
@@ -254,10 +209,7 @@ export function createSettingsMenu(deps: SettingsMenuDeps): {
             })),
           },
         })
-        context.ui.toast.show({
-          message: text.menu.commitAttributionRestored,
-          variant: "success",
-        })
+        toast(text.menu.commitAttributionRestored, "success")
       }
       openPanel("commitAttribution")
     }
@@ -285,36 +237,20 @@ export function createSettingsMenu(deps: SettingsMenuDeps): {
       openPanel("features")
     }
 
+    const onTriggerUpdate = async (): Promise<void> => {
+      const updated = await chooseUpdates()
+      if (!updated) openPanel()
+    }
+
     const updateBadge = createMemo<HeaderUpdateBadge>(() => {
       const result = updateResult()
       if (result?.kind === "update-available") {
-        return {
-          label: `↑ v${result.latestVersion}`,
-          tone: "warning",
-          onTrigger: async () => {
-            const updated = await chooseUpdates()
-            if (!updated) openPanel()
-          },
-        }
+        return { label: `↑ v${result.latestVersion}`, tone: "warning", onTrigger: onTriggerUpdate }
       }
       if (result?.kind === "failed") {
-        return {
-          label: `v${PLUGIN_VERSION} !`,
-          tone: "error",
-          onTrigger: async () => {
-            const updated = await chooseUpdates()
-            if (!updated) openPanel()
-          },
-        }
+        return { label: `v${PLUGIN_VERSION} !`, tone: "error", onTrigger: onTriggerUpdate }
       }
-      return {
-        label: `v${PLUGIN_VERSION}`,
-        tone: "muted",
-        onTrigger: async () => {
-          const updated = await chooseUpdates()
-          if (!updated) openPanel()
-        },
-      }
+      return { label: `v${PLUGIN_VERSION}`, tone: "muted", onTrigger: onTriggerUpdate }
     })
 
     const tabs = createMemo(() =>

@@ -179,13 +179,13 @@ export default Plugin.define({
 
     const handlers: EventHandler[] = [
       (event) => {
-        // 通知是副作用且可能很慢；后台跑，不阻塞后面的 goal / 调度 / 记账 handler。
+        // 通知是副作用且可能很慢；后台跑，不阻塞后面的调度 / 记账 handler。
         void notifier.handle(event).catch(() => undefined)
         return Promise.resolve()
       },
       (event) => timePulse.handle(event),
       (event) => {
-        // goal 记账发生在 step.ended；记账后再刷新，避免 TUI 读到旧 tokensUsed。
+        // step 结束或失败后触发面板刷新，避免 TUI 读到旧状态。
         if (event.type === "session.step.ended" || event.type === "session.step.failed") {
           const sessionID = readEventSessionID(event)
           if (sessionID !== undefined) emitPanelUpdated(sessionID)

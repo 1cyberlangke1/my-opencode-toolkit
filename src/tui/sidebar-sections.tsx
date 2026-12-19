@@ -78,7 +78,7 @@ export function SchedulingSection(props: { readonly view: SidebarSectionView }) 
                     )}
                   </For>
                   <Show when={capList(panel()?.jobs ?? [], MAX_VISIBLE_SCHEDULES).hidden > 0}>
-                    <text fg={muted()}>{moreLabel(capList(panel()?.jobs ?? [], MAX_VISIBLE_SCHEDULES).hidden)}</text>
+                    <text fg={muted()}>{moreLabel(capList(panel()?.jobs ?? [], MAX_VISIBLE_SCHEDULES).hidden, copy().panel.more)}</text>
                   </Show>
                   <For each={capList(panel()?.loops ?? [], MAX_VISIBLE_SCHEDULES).visible}>
                     {(loop) => (
@@ -95,7 +95,7 @@ export function SchedulingSection(props: { readonly view: SidebarSectionView }) 
                     )}
                   </For>
                   <Show when={capList(panel()?.loops ?? [], MAX_VISIBLE_SCHEDULES).hidden > 0}>
-                    <text fg={muted()}>{moreLabel(capList(panel()?.loops ?? [], MAX_VISIBLE_SCHEDULES).hidden)}</text>
+                    <text fg={muted()}>{moreLabel(capList(panel()?.loops ?? [], MAX_VISIBLE_SCHEDULES).hidden, copy().panel.more)}</text>
                   </Show>
                 </box>
               </Show>
@@ -137,7 +137,7 @@ export function ToolsSection(props: { readonly view: SidebarSectionView }) {
                     )}
                   </For>
                   <Show when={capList(visibleTools(), MAX_VISIBLE_TOOLS).hidden > 0}>
-                    <text fg={muted()}>{moreLabel(capList(visibleTools(), MAX_VISIBLE_TOOLS).hidden)}</text>
+                    <text fg={muted()}>{moreLabel(capList(visibleTools(), MAX_VISIBLE_TOOLS).hidden, copy().panel.more)}</text>
                   </Show>
                 </box>
               </Show>
@@ -241,7 +241,7 @@ export function SubagentsSection(props: { readonly view: SidebarSectionView }) {
                                       </For>
                                       <Show when={capList(detail.tools.filter((tool) => tool.count > 0), MAX_VISIBLE_DETAIL_TOOLS).hidden > 0}>
                                         <text fg={muted()}>
-                                          {moreLabel(capList(detail.tools.filter((tool) => tool.count > 0), MAX_VISIBLE_DETAIL_TOOLS).hidden)}
+                                          {moreLabel(capList(detail.tools.filter((tool) => tool.count > 0), MAX_VISIBLE_DETAIL_TOOLS).hidden, copy().panel.more)}
                                         </text>
                                       </Show>
                                     </Show>
@@ -255,7 +255,7 @@ export function SubagentsSection(props: { readonly view: SidebarSectionView }) {
                     }}
                   </For>
                   <Show when={capList(subagents(), MAX_VISIBLE_SUBAGENTS).hidden > 0}>
-                    <text fg={muted()}>{moreLabel(capList(subagents(), MAX_VISIBLE_SUBAGENTS).hidden)}</text>
+                    <text fg={muted()}>{moreLabel(capList(subagents(), MAX_VISIBLE_SUBAGENTS).hidden, copy().panel.more)}</text>
                   </Show>
                 </box>
               </Show>

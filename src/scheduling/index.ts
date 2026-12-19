@@ -6,7 +6,6 @@ import type { ScannableStore } from "../shared/json.ts"
 import type { Lang } from "../shared/settings.ts"
 import { loadSettings } from "../shared/settings-store.ts"
 import { locateSession } from "../shared/session.ts"
-import type { Disposable } from "../shared/types.ts"
 import { registerSchedulingCommands } from "./command.ts"
 import { createSchedulingContinuation } from "./continuation.ts"
 import type { LoopScheduler } from "./loops.ts"
@@ -16,13 +15,14 @@ import { createSchedulingStore } from "./store.ts"
 import { registerSchedulingTools } from "./tools.ts"
 
 /** 定时任务功能句柄 + 面板数据源。 */
-export type SchedulingHandle = Disposable & {
+export type SchedulingHandle = {
   readonly jobs: SchedulingStore
   readonly scheduler: LoopScheduler
   /** 输入：插件事件；输出：无。预期：cron 触发与 loop 状态维护；由外层统一分发。 */
   handle(event: PluginEvent): Promise<void>
   /** 输入：新语言；输出：无。预期：重注册 `/cron`、`/loop` 的本地化描述。 */
   refreshCommands(lang: Lang): Promise<void>
+  dispose(): Promise<void>
 }
 
 /**

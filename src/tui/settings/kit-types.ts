@@ -9,6 +9,8 @@
  *   3. 关键词规则列表保持纯关键词展示，排序在编辑弹窗内完成。
  */
 
+import { displayWidth } from "../../shared/display-width.ts"
+
 /** 固定 2~3 项分段选项。 */
 export type SegmentOption<V extends string = string> = {
   readonly value: V
@@ -188,15 +190,6 @@ export function stepLinear(
 const LEADING_EMOJI_RE = /^\p{Extended_Pictographic}/u
 const MAX_SEGMENT_TOTAL_WIDTH = 24
 
-function approxWidth(text: string): number {
-  let width = 0
-  for (const ch of text) {
-    const code = ch.codePointAt(0) ?? 0
-    width += code > 0x2e7f ? 2 : 1
-  }
-  return width
-}
-
 /**
  * 防呆静态审计：检查分页与控件声明的布局与文案约束。
  * 输出：违规描述列表；空数组表示通过。
@@ -225,7 +218,7 @@ export function auditSettingsTabs(tabs: readonly SettingsTab[]): readonly string
       if (LEADING_EMOJI_RE.test(row.label.trim())) issues.push(`row ${row.id} has leading emoji`)
 
       if (row.kind === "segment") {
-        const total = row.options.reduce((sum, opt) => sum + approxWidth(opt.label), 0)
+        const total = row.options.reduce((sum, opt) => sum + displayWidth(opt.label), 0)
         if (total > MAX_SEGMENT_TOTAL_WIDTH) {
           issues.push(`segment ${row.id} total label width ${String(total)} > ${String(MAX_SEGMENT_TOTAL_WIDTH)}`)
         }

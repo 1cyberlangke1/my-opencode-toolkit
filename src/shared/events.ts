@@ -30,9 +30,6 @@ export const HANDLED_EVENT_TYPES = [
   "permission.asked",
 ] as const
 
-/** 白名单事件的联合类型。 */
-export type HandledEventType = (typeof HANDLED_EVENT_TYPES)[number]
-
 const HANDLED_EVENT_TYPE_SET: ReadonlySet<string> = new Set(HANDLED_EVENT_TYPES)
 
 /**

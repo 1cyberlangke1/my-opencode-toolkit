@@ -134,7 +134,7 @@ export async function startAddProviderWizard(opts: ProviderMenuOptions): Promise
     })
   } else {
     context.ui.toast.show({
-      message: `${text.provider.saveFailed}: ${saveRes.error ?? "unknown error"}`,
+      message: `${text.provider.saveFailed}: ${saveRes.error ?? text.provider.unknownError}`,
       variant: "error",
     })
   }

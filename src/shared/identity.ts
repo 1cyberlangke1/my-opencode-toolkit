@@ -2,7 +2,7 @@
  * 插件身份常量。
  *
  * 预期：OpenCode 用 `PLUGIN_ID` 派生插件存储命名空间（`plugin:<id>:`）。
- *       改这个值会让已有的 settings / goal / schedule 全部读不到，必须配迁移；
+ *       改这个值会让已有的 settings / schedule 全部读不到，必须配迁移；
  *       所以运行时代码统一从这里取，不要在别处再写字面量。
  */
 export const PLUGIN_ID = "my-opencode-toolkit"

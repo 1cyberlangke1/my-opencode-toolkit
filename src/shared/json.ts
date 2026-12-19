@@ -42,3 +42,18 @@ export function asRecord(value: unknown): Record<string, unknown> | undefined {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined
   return value as Record<string, unknown>
 }
+
+/** 输入：任意值；输出：是否是普通对象（非数组、非 null）。 */
+export function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+/** 输入：未知异常；输出：是否为文件不存在（ENOENT）错误。 */
+export function isNotFound(error: unknown): boolean {
+  return typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT"
+}
+
+/** 输入：未知异常；输出：人类可读的错误消息。 */
+export function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}

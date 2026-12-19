@@ -13,24 +13,14 @@ import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 import { applyEdits, modify, parse, printParseErrorCode, type ParseError } from "jsonc-parser"
 
-import { stripTrailingNulls, writeTextAtomic } from "../shared/atomic-write.ts"
+import { stripTrailingNulls } from "../shared/atomic-write.ts"
 import { globalConfigDirectory } from "../shared/config-paths.ts"
+import { errorMessage, isNotFound, isRecord } from "../shared/json.ts"
+import { editJsoncAtomic } from "../shared/settings-file.ts"
 import type {
   CustomModelConfig,
   CustomProviderConfig,
 } from "./types.ts"
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-}
-
-function isNotFound(error: unknown): boolean {
-  return typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT"
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
-}
 
 /**
  * 输入：可选配置目录（默认全局配置目录）。
@@ -153,83 +143,52 @@ export async function saveCustomProvider(
   filePath: string,
   provider: CustomProviderConfig,
 ): Promise<{ readonly ok: true } | { readonly ok: false; readonly error: string }> {
-  let text = "{\n}\n"
-  try {
-    text = stripTrailingNulls(await readFile(filePath, "utf8"))
-  } catch (error) {
-    if (!isNotFound(error)) return { ok: false, error: errorMessage(error) }
-  }
+  return editJsoncAtomic(filePath, (text, preParsed) => {
+    const rawProviderMap = isRecord(preParsed["provider"]) ? preParsed["provider"] : undefined
+    const rawTarget =
+      rawProviderMap !== undefined && isRecord(rawProviderMap[provider.id]) ? rawProviderMap[provider.id] : undefined
+    const existingProvider: Record<string, unknown> = (rawTarget ?? {}) as Record<string, unknown>
+    const existingOptions = isRecord(existingProvider["options"]) ? existingProvider["options"] : {}
+    const existingModels = isRecord(existingProvider["models"]) ? existingProvider["models"] : {}
 
-  // 1. 前置语法校验
-  const preErrors: ParseError[] = []
-  const preParsed: unknown = parse(text, preErrors, { allowTrailingComma: true })
-  const firstPre = preErrors[0]
-  if (firstPre !== undefined) {
-    return {
-      ok: false,
-      error: `Existing file parse error: ${printParseErrorCode(firstPre.error)} at offset ${firstPre.offset.toString()}; aborted to prevent corruption`,
+    const modelsRecord: Record<string, unknown> = {}
+    for (const [modelID, m] of Object.entries(provider.models)) {
+      if (m.enabled === false) continue
+      const existingModel = isRecord(existingModels[modelID]) ? existingModels[modelID] : {}
+      modelsRecord[modelID] = {
+        ...existingModel,
+        name: m.name ?? modelID,
+        limit: {
+          context: m.limit?.context ?? 128000,
+          output: m.limit?.output ?? 4096,
+        },
+        capabilities: {
+          tools: m.capabilities?.tools ?? true,
+          input: m.capabilities?.input ?? ["text"],
+          output: m.capabilities?.output ?? ["text"],
+        },
+      }
     }
-  }
 
-  if (text.trim().length > 0 && !isRecord(preParsed)) {
-    return { ok: false, error: "Root configuration must be an object" }
-  }
-
-  // 组装要写入 provider.<id> 的规范对象
-  const rawProviderMap = isRecord(preParsed) && isRecord(preParsed["provider"]) ? preParsed["provider"] : undefined
-  const rawTarget =
-    rawProviderMap !== undefined && isRecord(rawProviderMap[provider.id]) ? rawProviderMap[provider.id] : undefined
-  const existingProvider: Record<string, unknown> = (rawTarget ?? {}) as Record<string, unknown>
-  const existingOptions = isRecord(existingProvider["options"]) ? existingProvider["options"] : {}
-  const existingModels = isRecord(existingProvider["models"]) ? existingProvider["models"] : {}
-
-  const modelsRecord: Record<string, unknown> = {}
-  for (const [modelID, m] of Object.entries(provider.models)) {
-    if (m.enabled === false) continue
-    const existingModel = isRecord(existingModels[modelID]) ? existingModels[modelID] : {}
-    modelsRecord[modelID] = {
-      ...existingModel,
-      name: m.name ?? modelID,
-      limit: {
-        context: m.limit?.context ?? 128000,
-        output: m.limit?.output ?? 4096,
+    const providerEntry = {
+      ...existingProvider,
+      npm: provider.npm.length > 0 ? provider.npm : "@ai-sdk/openai-compatible",
+      name: provider.name && provider.name.length > 0 ? provider.name : provider.id,
+      options: {
+        ...existingOptions,
+        baseURL: provider.options.baseURL,
+        ...(provider.options.apiKey && provider.options.apiKey.length > 0 ? { apiKey: provider.options.apiKey } : {}),
       },
-      capabilities: {
-        tools: m.capabilities?.tools ?? true,
-        input: m.capabilities?.input ?? ["text"],
-        output: m.capabilities?.output ?? ["text"],
-      },
+      models: modelsRecord,
     }
-  }
 
-  const providerEntry = {
-    ...existingProvider,
-    npm: provider.npm.length > 0 ? provider.npm : "@ai-sdk/openai-compatible",
-    name: provider.name && provider.name.length > 0 ? provider.name : provider.id,
-    options: {
-      ...existingOptions,
-      baseURL: provider.options.baseURL,
-      ...(provider.options.apiKey && provider.options.apiKey.length > 0 ? { apiKey: provider.options.apiKey } : {}),
-    },
-    models: modelsRecord,
-  }
-
-  // 2. AST 局部修改
-  const edits = modify(text, ["provider", provider.id], providerEntry, {
-    formattingOptions: { insertSpaces: true, tabSize: 2 },
+    return applyEdits(
+      text,
+      modify(text, ["provider", provider.id], providerEntry, {
+        formattingOptions: { insertSpaces: true, tabSize: 2 },
+      }),
+    )
   })
-  const newText = applyEdits(text, edits)
-
-  // 3. 内存二次严格自检
-  const postErrors: ParseError[] = []
-  const postParsed: unknown = parse(newText, postErrors, { allowTrailingComma: true })
-  const firstPost = postErrors[0]
-  if (firstPost !== undefined || !isRecord(postParsed)) {
-    return { ok: false, error: "Failed post-edit validation; aborted to prevent corruption" }
-  }
-
-  // 4. 原子落盘：临时文件 fsync + rename 重试 + 读回校验。
-  return writeTextAtomic(filePath, newText)
 }
 
 /**
@@ -243,30 +202,15 @@ export async function deleteCustomProvider(
   filePath: string,
   providerID: string,
 ): Promise<{ readonly ok: true } | { readonly ok: false; readonly error: string }> {
-  let text: string
-  try {
-    text = stripTrailingNulls(await readFile(filePath, "utf8"))
-  } catch (error) {
-    if (isNotFound(error)) return { ok: true }
-    return { ok: false, error: errorMessage(error) }
-  }
-
-  const errors: ParseError[] = []
-  parse(text, errors, { allowTrailingComma: true })
-  if (errors.length > 0) {
-    return { ok: false, error: "Existing file parse error; aborted delete" }
-  }
-
-  const edits = modify(text, ["provider", providerID], undefined, {
-    formattingOptions: { insertSpaces: true, tabSize: 2 },
-  })
-  const newText = applyEdits(text, edits)
-
-  const postErrors: ParseError[] = []
-  const postParsed: unknown = parse(newText, postErrors, { allowTrailingComma: true })
-  if (postErrors.length > 0 || !isRecord(postParsed)) {
-    return { ok: false, error: "Failed post-edit validation" }
-  }
-
-  return writeTextAtomic(filePath, newText)
+  return editJsoncAtomic(
+    filePath,
+    (text) =>
+      applyEdits(
+        text,
+        modify(text, ["provider", providerID], undefined, {
+          formattingOptions: { insertSpaces: true, tabSize: 2 },
+        }),
+      ),
+    { createIfMissing: false },
+  )
 }

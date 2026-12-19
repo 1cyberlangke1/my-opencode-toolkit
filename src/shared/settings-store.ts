@@ -1,7 +1,7 @@
-import { stat } from "node:fs/promises"
-
 import { resolveConfigFiles } from "./config-paths.ts"
+import { isNotFound } from "./json.ts"
 import { diffConfig, nearestExistingConfig, readMergedConfig, writeConfigValues } from "./settings-file.ts"
+import { statFingerprint } from "./settings-watcher.ts"
 import { normalizeSettings, type Settings } from "./settings.ts"
 
 /** 读取/写入设置需要的上下文。 */
@@ -36,14 +36,12 @@ function cacheKey(paths: readonly string[]): string {
 
 /** 输入：单个路径；输出：指纹。预期：ENOENT 视为稳定的「文件不存在」，其它错误标记未知。 */
 async function fingerprintOf(path: string): Promise<LayerFingerprint> {
-  try {
-    const info = await stat(path)
-    return { path, known: true, mtimeMs: info.mtimeMs, size: info.size }
-  } catch (error) {
-    const notFound =
-      typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT"
-    return { path, known: notFound, mtimeMs: null, size: null }
-  }
+  let lastError: unknown
+  const fp = await statFingerprint(path, (error) => {
+    lastError = error
+  })
+  if (fp !== null) return { path, known: true, mtimeMs: fp.mtimeMs, size: fp.size }
+  return { path, known: isNotFound(lastError), mtimeMs: null, size: null }
 }
 
 /** 输入：层路径；输出：并行 stat 的指纹。预期：层数有限，一次 Promise.all 完成。 */

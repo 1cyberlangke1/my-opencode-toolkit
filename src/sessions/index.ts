@@ -8,7 +8,7 @@
 
 import type { Plugin } from "@opencode/plugin"
 
-import { asRecord } from "../shared/json.ts"
+import { asRecord, errorMessage } from "../shared/json.ts"
 import type { ManagedSessionSummary, SessionsPruneResult } from "../shared/rpc-types.ts"
 import {
   DEFAULT_SESSION_RETENTION_DAYS,
@@ -192,7 +192,7 @@ export async function listManagedSessions(
     return {
       ok: false,
       sessions: [],
-      error: error instanceof Error ? error.message : String(error),
+      error: errorMessage(error),
     }
   }
 }
@@ -218,7 +218,7 @@ export async function deleteManagedSession(
   } catch (error) {
     return {
       ok: false,
-      error: error instanceof Error ? error.message : String(error),
+      error: errorMessage(error),
     }
   }
 }

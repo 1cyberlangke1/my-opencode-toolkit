@@ -42,6 +42,20 @@ export async function manageModelsDialog(
 
     if (choice === undefined) return
 
+    const openModelEditor = (id: string, model: CustomModelConfig): Promise<void> =>
+      editSingleModelDialog(
+        opts,
+        model,
+        (updated) => {
+          draft.models[id] = updated
+          void persist()
+        },
+        () => {
+          Reflect.deleteProperty(draft.models, id)
+          void persist()
+        },
+      )
+
     if (choice === "__add_manual__") {
       const modelID = await showUnifiedPrompt(context, {
         title: text.provider.promptModelId,
@@ -60,34 +74,12 @@ export async function manageModelsDialog(
         }
         draft.models[cleanID] = addedModel
         await persist()
-        await editSingleModelDialog(
-          opts,
-          addedModel,
-          (updated) => {
-            draft.models[cleanID] = updated
-            void persist()
-          },
-          () => {
-            Reflect.deleteProperty(draft.models, cleanID)
-            void persist()
-          },
-        )
+        await openModelEditor(cleanID, addedModel)
       }
     } else {
       const selectedModel = draft.models[choice]
       if (selectedModel !== undefined) {
-        await editSingleModelDialog(
-          opts,
-          selectedModel,
-          (updated) => {
-            draft.models[choice] = updated
-            void persist()
-          },
-          () => {
-            Reflect.deleteProperty(draft.models, choice)
-            void persist()
-          },
-        )
+        await openModelEditor(choice, selectedModel)
       }
     }
   }
@@ -175,37 +167,21 @@ async function editSingleModelDialog(
         current = { ...current, name: newName.trim() }
         onUpdate(current)
       }
-    } else if (choice === "context") {
+    } else if (choice === "context" || choice === "output") {
+      const isContext = choice === "context"
+      const currentLimit = current.limit ?? { context: 128000, output: 4096 }
       const rawNum = await showUnifiedPrompt(context, {
-        title: text.provider.modelContextWindow,
-        value: (current.limit?.context ?? 128000).toString(),
+        title: isContext ? text.provider.modelContextWindow : text.provider.modelMaxOutput,
+        value: (isContext ? currentLimit.context : currentLimit.output).toString(),
         hint: text.menu.footerHintEditing,
       })
       if (rawNum !== undefined && /^\d+$/.test(rawNum.trim())) {
         const num = Number.parseInt(rawNum.trim(), 10)
         current = {
           ...current,
-          limit: {
-            context: num,
-            output: current.limit?.output ?? 4096,
-          },
-        }
-        onUpdate(current)
-      }
-    } else if (choice === "output") {
-      const rawNum = await showUnifiedPrompt(context, {
-        title: text.provider.modelMaxOutput,
-        value: (current.limit?.output ?? 4096).toString(),
-        hint: text.menu.footerHintEditing,
-      })
-      if (rawNum !== undefined && /^\d+$/.test(rawNum.trim())) {
-        const num = Number.parseInt(rawNum.trim(), 10)
-        current = {
-          ...current,
-          limit: {
-            context: current.limit?.context ?? 128000,
-            output: num,
-          },
+          limit: isContext
+            ? { context: num, output: currentLimit.output }
+            : { context: currentLimit.context, output: num },
         }
         onUpdate(current)
       }

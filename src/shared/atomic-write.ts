@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto"
 import { chmod, mkdir, open, readFile, rename, rm, stat } from "node:fs/promises"
 import { dirname } from "node:path"
 
+import { errorMessage } from "./json.ts"
+
 /** Windows 上 rename 撞上杀软/索引器瞬时占用时值得重试的错误码。 */
 const RENAME_RETRY_CODES = new Set(["EPERM", "EACCES", "EBUSY"])
 
@@ -18,11 +20,6 @@ export function stripTrailingNulls(text: string): string {
   let end = text.length
   while (end > 0 && text.charCodeAt(end - 1) === 0) end -= 1
   return end === text.length ? text : text.slice(0, end)
-}
-
-/** 输入：未知异常；输出：人类可读消息。 */
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
 }
 
 /** 输入：错误；输出：是否值得重试的 rename 错误。 */

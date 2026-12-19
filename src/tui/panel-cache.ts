@@ -1,6 +1,7 @@
 import type { Context } from "@opencode/plugin/tui/context"
 import { createSignal, onCleanup, type Accessor } from "solid-js"
 
+import { resolveMessages } from "../i18n/index.ts"
 import { readEventSessionID } from "../shared/events.ts"
 import { toolkitRpc, type PanelData, type ToolkitRpcClient } from "../shared/rpc.ts"
 
@@ -113,7 +114,7 @@ export function createTuiRuntime(input: {
   const readPanel =
     input.readPanel ??
     ((context: Context, sessionID: string) => {
-      if (rpc === undefined) return Promise.reject(new Error("rpc unavailable"))
+      if (rpc === undefined) return Promise.reject(new Error(resolveMessages(undefined).panel.rpcUnavailable))
       return rpc.panelGet({ sessionID }, panelRpcOptions(context))
     })
   const [panel, setPanel] = createSignal<PanelData | null>(null)

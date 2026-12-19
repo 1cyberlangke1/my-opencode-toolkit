@@ -83,34 +83,94 @@ export type BuildToolkitTabsInput = {
   readonly onEditProvider: (provider: CustomProviderConfig) => void | Promise<void>
 }
 
+function parseBoundedInt(raw: string, min: number, max: number, stripSuffix?: RegExp): number | undefined {
+  const cleaned = stripSuffix ? raw.trim().replace(stripSuffix, "") : raw.trim()
+  if (!/^\d+$/.test(cleaned)) return undefined
+  const num = Number.parseInt(cleaned, 10)
+  return Number.isSafeInteger(num) && num >= min && num <= max ? num : undefined
+}
+
+type SectionKey =
+  | "scheduling"
+  | "time"
+  | "notification"
+  | "editor"
+  | "sidebar"
+  | "contextStats"
+  | "billingGuard"
+  | "commitAttribution"
+  | "sessionCleanup"
+
+type RowMeta = {
+  readonly indent?: 1
+  readonly isLastChild?: boolean
+  readonly dimmed?: boolean
+}
+
 export function buildSettingsTabs(input: BuildToolkitTabsInput): readonly SettingsTab[] {
   const { settings, copy, providers, update } = input
   const rules = settings.commitAttribution.rules
 
+  const updateSection = <S extends SectionKey>(
+    section: S,
+    patch: Partial<Settings[S]>,
+  ): Promise<void> =>
+    update({
+      ...settings,
+      [section]: { ...settings[section], ...patch },
+    })
+
+  const toggleRow = <S extends SectionKey>(
+    section: S,
+    key: keyof Settings[S] & string,
+    label: string,
+    meta?: RowMeta,
+  ): SettingsRow => {
+    const value = Boolean(settings[section][key])
+    return {
+      kind: "toggle",
+      id: `${section}.${key}`,
+      label,
+      value,
+      ...meta,
+      onToggle: () =>
+        updateSection(section, { [key]: !value } as Partial<Settings[S]>),
+    }
+  }
+
+  const textRow = <S extends SectionKey>(
+    section: S,
+    key: keyof Settings[S] & string,
+    label: string,
+    opts: RowMeta & {
+      readonly display?: string
+      readonly placeholder?: string
+      readonly validate?: (raw: string) => string | undefined
+    } = {},
+  ): SettingsRow => {
+    const current = String(settings[section][key])
+    const { display, placeholder, validate, ...meta } = opts
+    return {
+      kind: "text",
+      id: `${section}.${key}`,
+      label,
+      display: display ?? current,
+      initialEdit: current,
+      ...(placeholder !== undefined ? { placeholder } : {}),
+      ...(validate !== undefined ? { validate } : {}),
+      ...meta,
+      onCommit: (raw) =>
+        updateSection(section, { [key]: raw.trim() } as Partial<Settings[S]>),
+    }
+  }
+
+  const nonEmpty = (raw: string): string | undefined =>
+    raw.trim().length === 0 ? "empty" : undefined
+
   // 编译期穷举映射：Settings 新增功能字段并认领为 menu 后，若此处漏写直接编译失败。
   const rowByPath: Record<BoundSettingPath, SettingsRow> = {
-    "scheduling.enabled": {
-      kind: "toggle",
-      id: "scheduling.enabled",
-      label: copy.menu.scheduling,
-      value: settings.scheduling.enabled,
-      onToggle: () =>
-        update({
-          ...settings,
-          scheduling: { ...settings.scheduling, enabled: !settings.scheduling.enabled },
-        }),
-    },
-    "time.enabled": {
-      kind: "toggle",
-      id: "time.enabled",
-      label: copy.menu.time,
-      value: settings.time.enabled,
-      onToggle: () =>
-        update({
-          ...settings,
-          time: { ...settings.time, enabled: !settings.time.enabled },
-        }),
-    },
+    "scheduling.enabled": toggleRow("scheduling", "enabled", copy.menu.scheduling),
+    "time.enabled": toggleRow("time", "enabled", copy.menu.time),
     "time.mode": {
       kind: "segment",
       id: "time.mode",
@@ -122,11 +182,7 @@ export function buildSettingsTabs(input: BuildToolkitTabsInput): readonly Settin
         { value: "interval", label: copy.menu.timeModeInterval },
         { value: "steps", label: copy.menu.timeModeSteps },
       ],
-      onChange: (next) =>
-        update({
-          ...settings,
-          time: { ...settings.time, mode: next as TimeTriggerMode },
-        }),
+      onChange: (next) => updateSection("time", { mode: next as TimeTriggerMode }),
     },
     "time.intervalSeconds": {
       kind: "stepper",
@@ -137,13 +193,12 @@ export function buildSettingsTabs(input: BuildToolkitTabsInput): readonly Settin
       display: formatIntervalSeconds(settings.time.intervalSeconds),
       initialEdit: formatIntervalSeconds(settings.time.intervalSeconds),
       placeholder: "5m",
-      onStep: (delta) => {
-        const next = stepInPresets(TIME_INTERVAL_PRESETS, settings.time.intervalSeconds, delta)
-        return update({ ...settings, time: { ...settings.time, intervalSeconds: next } })
-      },
+      onStep: (delta) =>
+        updateSection("time", {
+          intervalSeconds: stepInPresets(TIME_INTERVAL_PRESETS, settings.time.intervalSeconds, delta),
+        }),
       parse: (raw) => parseIntervalSeconds(raw),
-      onCommit: (next) =>
-        update({ ...settings, time: { ...settings.time, intervalSeconds: next } }),
+      onCommit: (next) => updateSection("time", { intervalSeconds: next }),
     },
     "time.intervalSteps": {
       kind: "stepper",
@@ -154,159 +209,56 @@ export function buildSettingsTabs(input: BuildToolkitTabsInput): readonly Settin
       display: copy.menu.timeStepsSuffix(settings.time.intervalSteps),
       initialEdit: settings.time.intervalSteps.toString(),
       placeholder: "3",
-      onStep: (delta) => {
-        const next = stepLinear(settings.time.intervalSteps, delta, 1, 1, 100)
-        return update({ ...settings, time: { ...settings.time, intervalSteps: next } })
-      },
-      parse: (raw) => {
-        const trimmed = raw.trim()
-        if (!/^\d+$/.test(trimmed)) return undefined
-        const num = Number.parseInt(trimmed, 10)
-        return Number.isSafeInteger(num) && num >= 1 && num <= 100 ? num : undefined
-      },
-      onCommit: (next) =>
-        update({ ...settings, time: { ...settings.time, intervalSteps: next } }),
+      onStep: (delta) =>
+        updateSection("time", {
+          intervalSteps: stepLinear(settings.time.intervalSteps, delta, 1, 1, 100),
+        }),
+      parse: (raw) => parseBoundedInt(raw, 1, 100),
+      onCommit: (next) => updateSection("time", { intervalSteps: next }),
     },
-    "time.format": {
-      kind: "text",
-      id: "time.format",
-      label: copy.menu.timeFormat,
+    "time.format": textRow("time", "format", copy.menu.timeFormat, {
       indent: 1,
       dimmed: !settings.time.enabled,
-      display: settings.time.format,
-      initialEdit: settings.time.format,
       placeholder: "YYYY-MM-DD HH:mm:ss",
-      validate: (raw) => (raw.trim().length === 0 ? "empty" : undefined),
-      onCommit: (raw) =>
-        update({ ...settings, time: { ...settings.time, format: raw.trim() } }),
-    },
-    "time.timezone": {
-      kind: "text",
-      id: "time.timezone",
-      label: copy.menu.timeTimezone,
+      validate: nonEmpty,
+    }),
+    "time.timezone": textRow("time", "timezone", copy.menu.timeTimezone, {
       indent: 1,
       isLastChild: true,
       dimmed: !settings.time.enabled,
       display: settings.time.timezone.length > 0 ? settings.time.timezone : copy.menu.auto,
-      initialEdit: settings.time.timezone,
       placeholder: "Asia/Shanghai",
-      validate: (raw) =>
-        isValidTimezone(raw.trim()) ? undefined : copy.menu.timeInvalidTimezone,
-      onCommit: (raw) =>
-        update({ ...settings, time: { ...settings.time, timezone: raw.trim() } }),
-    },
-    "notification.enabled": {
-      kind: "toggle",
-      id: "notification.enabled",
-      label: copy.menu.notifications,
-      value: settings.notification.enabled,
-      onToggle: () =>
-        update({
-          ...settings,
-          notification: { ...settings.notification, enabled: !settings.notification.enabled },
-        }),
-    },
-    "notification.onComplete": {
-      kind: "toggle",
-      id: "notification.onComplete",
-      label: copy.menu.onComplete,
+      validate: (raw) => (isValidTimezone(raw.trim()) ? undefined : copy.menu.timeInvalidTimezone),
+    }),
+    "notification.enabled": toggleRow("notification", "enabled", copy.menu.notifications),
+    "notification.onComplete": toggleRow("notification", "onComplete", copy.menu.onComplete, {
       indent: 1,
       dimmed: !settings.notification.enabled,
-      value: settings.notification.onComplete,
-      onToggle: () =>
-        update({
-          ...settings,
-          notification: {
-            ...settings.notification,
-            onComplete: !settings.notification.onComplete,
-          },
-        }),
-    },
-    "notification.onQuestion": {
-      kind: "toggle",
-      id: "notification.onQuestion",
-      label: copy.menu.onQuestion,
+    }),
+    "notification.onQuestion": toggleRow("notification", "onQuestion", copy.menu.onQuestion, {
       indent: 1,
       dimmed: !settings.notification.enabled,
-      value: settings.notification.onQuestion,
-      onToggle: () =>
-        update({
-          ...settings,
-          notification: {
-            ...settings.notification,
-            onQuestion: !settings.notification.onQuestion,
-          },
-        }),
-    },
-    "notification.onPermission": {
-      kind: "toggle",
-      id: "notification.onPermission",
-      label: copy.menu.onPermission,
+    }),
+    "notification.onPermission": toggleRow("notification", "onPermission", copy.menu.onPermission, {
       indent: 1,
       dimmed: !settings.notification.enabled,
-      value: settings.notification.onPermission,
-      onToggle: () =>
-        update({
-          ...settings,
-          notification: {
-            ...settings.notification,
-            onPermission: !settings.notification.onPermission,
-          },
-        }),
-    },
-    "notification.onlyMainSession": {
-      kind: "toggle",
-      id: "notification.onlyMainSession",
-      label: copy.menu.onlyMainSession,
+    }),
+    "notification.onlyMainSession": toggleRow("notification", "onlyMainSession", copy.menu.onlyMainSession, {
       indent: 1,
       isLastChild: true,
       dimmed: !settings.notification.enabled,
-      value: settings.notification.onlyMainSession,
-      onToggle: () =>
-        update({
-          ...settings,
-          notification: {
-            ...settings.notification,
-            onlyMainSession: !settings.notification.onlyMainSession,
-          },
-        }),
-    },
-    "editor.enabled": {
-      kind: "toggle",
-      id: "editor.enabled",
-      label: copy.menu.editor,
-      value: settings.editor.enabled,
-      onToggle: () =>
-        update({
-          ...settings,
-          editor: { ...settings.editor, enabled: !settings.editor.enabled },
-        }),
-    },
-    "editor.command": {
-      kind: "text",
-      id: "editor.command",
-      label: copy.menu.editorCommand,
+    }),
+    "editor.enabled": toggleRow("editor", "enabled", copy.menu.editor),
+    "editor.command": textRow("editor", "command", copy.menu.editorCommand, {
       indent: 1,
       dimmed: !settings.editor.enabled,
       display: settings.editor.command.length > 0 ? settings.editor.command : copy.menu.auto,
-      initialEdit: settings.editor.command,
       placeholder: "notepad",
-      onCommit: (raw) =>
-        update({ ...settings, editor: { ...settings.editor, command: raw.trim() } }),
-    },
-    "editor.showHint": {
-      kind: "toggle",
-      id: "editor.showHint",
-      label: copy.menu.editorShowHint,
+    }),
+    "editor.showHint": toggleRow("editor", "showHint", copy.menu.editorShowHint, {
       indent: 1,
       dimmed: !settings.editor.enabled,
-      value: settings.editor.showHint,
-      onToggle: () =>
-        update({
-          ...settings,
-          editor: { ...settings.editor, showHint: !settings.editor.showHint },
-        }),
-    },
+    }),
     lang: {
       kind: "select",
       id: "lang",
@@ -316,234 +268,74 @@ export function buildSettingsTabs(input: BuildToolkitTabsInput): readonly Settin
       options: languageOptions(copy),
       onChange: (next) => update({ ...settings, lang: next as Lang }),
     },
-    "scheduling.showInSidebar": {
-      kind: "toggle",
-      id: "scheduling.showInSidebar",
-      label: copy.menu.scheduling,
+    "scheduling.showInSidebar": toggleRow("scheduling", "showInSidebar", copy.menu.scheduling, {
       dimmed: !settings.scheduling.enabled,
-      value: settings.scheduling.showInSidebar,
-      onToggle: () =>
-        update({
-          ...settings,
-          scheduling: {
-            ...settings.scheduling,
-            showInSidebar: !settings.scheduling.showInSidebar,
-          },
-        }),
-    },
-    "sidebar.showTools": {
-      kind: "toggle",
-      id: "sidebar.showTools",
-      label: copy.menu.showTools,
-      value: settings.sidebar.showTools,
-      onToggle: () =>
-        update({
-          ...settings,
-          sidebar: { ...settings.sidebar, showTools: !settings.sidebar.showTools },
-        }),
-    },
-    "sidebar.showSubagents": {
-      kind: "toggle",
-      id: "sidebar.showSubagents",
-      label: copy.menu.showSubagents,
-      value: settings.sidebar.showSubagents,
-      onToggle: () =>
-        update({
-          ...settings,
-          sidebar: { ...settings.sidebar, showSubagents: !settings.sidebar.showSubagents },
-        }),
-    },
-    "contextStats.enabled": {
-      kind: "toggle",
-      id: "contextStats.enabled",
-      label: copy.menu.contextStats,
-      value: settings.contextStats.enabled,
-      onToggle: () =>
-        update({
-          ...settings,
-          contextStats: { ...settings.contextStats, enabled: !settings.contextStats.enabled },
-        }),
-    },
-    "contextStats.showInput": {
-      kind: "toggle",
-      id: "contextStats.showInput",
-      label: copy.menu.showInput,
+    }),
+    "sidebar.showTools": toggleRow("sidebar", "showTools", copy.menu.showTools),
+    "sidebar.showSubagents": toggleRow("sidebar", "showSubagents", copy.menu.showSubagents),
+    "contextStats.enabled": toggleRow("contextStats", "enabled", copy.menu.contextStats),
+    "contextStats.showInput": toggleRow("contextStats", "showInput", copy.menu.showInput, {
       indent: 1,
       dimmed: !settings.contextStats.enabled,
-      value: settings.contextStats.showInput,
-      onToggle: () =>
-        update({
-          ...settings,
-          contextStats: {
-            ...settings.contextStats,
-            showInput: !settings.contextStats.showInput,
-          },
-        }),
-    },
-    "contextStats.showOutput": {
-      kind: "toggle",
-      id: "contextStats.showOutput",
-      label: copy.menu.showOutput,
+    }),
+    "contextStats.showOutput": toggleRow("contextStats", "showOutput", copy.menu.showOutput, {
       indent: 1,
       dimmed: !settings.contextStats.enabled,
-      value: settings.contextStats.showOutput,
-      onToggle: () =>
-        update({
-          ...settings,
-          contextStats: {
-            ...settings.contextStats,
-            showOutput: !settings.contextStats.showOutput,
-          },
-        }),
-    },
-    "contextStats.showCache": {
-      kind: "toggle",
-      id: "contextStats.showCache",
-      label: copy.menu.showCache,
+    }),
+    "contextStats.showCache": toggleRow("contextStats", "showCache", copy.menu.showCache, {
       indent: 1,
       dimmed: !settings.contextStats.enabled,
-      value: settings.contextStats.showCache,
-      onToggle: () =>
-        update({
-          ...settings,
-          contextStats: {
-            ...settings.contextStats,
-            showCache: !settings.contextStats.showCache,
-          },
-        }),
-    },
-    "contextStats.showHitRate": {
-      kind: "toggle",
-      id: "contextStats.showHitRate",
-      label: copy.menu.showHitRate,
+    }),
+    "contextStats.showHitRate": toggleRow("contextStats", "showHitRate", copy.menu.showHitRate, {
       indent: 1,
       isLastChild: true,
       dimmed: !settings.contextStats.enabled,
-      value: settings.contextStats.showHitRate,
-      onToggle: () =>
-        update({
-          ...settings,
-          contextStats: {
-            ...settings.contextStats,
-            showHitRate: !settings.contextStats.showHitRate,
-          },
-        }),
-    },
-    "billingGuard.enabled": {
-      kind: "toggle",
-      id: "billingGuard.enabled",
-      label: copy.menu.billingGuard,
-      value: settings.billingGuard.enabled,
-      onToggle: () =>
-        update({
-          ...settings,
-          billingGuard: { enabled: !settings.billingGuard.enabled },
-        }),
-    },
-    "commitAttribution.enabled": {
-      kind: "toggle",
-      id: "commitAttribution.enabled",
-      label: copy.menu.commitAttribution,
-      value: settings.commitAttribution.enabled,
-      onToggle: () =>
-        update({
-          ...settings,
-          commitAttribution: {
-            ...settings.commitAttribution,
-            enabled: !settings.commitAttribution.enabled,
-          },
-        }),
-    },
-    "commitAttribution.mainEnabled": {
-      kind: "toggle",
-      id: "commitAttribution.mainEnabled",
-      label: copy.menu.commitAttributionMainEnabled,
-      indent: 1,
-      dimmed: !settings.commitAttribution.enabled,
-      value: settings.commitAttribution.mainEnabled,
-      onToggle: () =>
-        update({
-          ...settings,
-          commitAttribution: {
-            ...settings.commitAttribution,
-            mainEnabled: !settings.commitAttribution.mainEnabled,
-          },
-        }),
-    },
-    "commitAttribution.subagentEnabled": {
-      kind: "toggle",
-      id: "commitAttribution.subagentEnabled",
-      label: copy.menu.commitAttributionSubagentEnabled,
-      indent: 1,
-      dimmed: !settings.commitAttribution.enabled,
-      value: settings.commitAttribution.subagentEnabled,
-      onToggle: () =>
-        update({
-          ...settings,
-          commitAttribution: {
-            ...settings.commitAttribution,
-            subagentEnabled: !settings.commitAttribution.subagentEnabled,
-          },
-        }),
-    },
-    "commitAttribution.defaultEmail": {
-      kind: "text",
-      id: "commitAttribution.defaultEmail",
-      label: copy.menu.commitAttributionDefaultEmail,
-      indent: 1,
-      dimmed: !settings.commitAttribution.enabled,
-      display:
-        settings.commitAttribution.defaultEmail.length > 0
-          ? settings.commitAttribution.defaultEmail
-          : copy.menu.off,
-      initialEdit: settings.commitAttribution.defaultEmail,
-      placeholder: "bot@users.noreply.github.com",
-      onCommit: (raw) =>
-        update({
-          ...settings,
-          commitAttribution: {
-            ...settings.commitAttribution,
-            defaultEmail: raw.trim(),
-          },
-        }),
-    },
-    "commitAttribution.mainTemplate": {
-      kind: "text",
-      id: "commitAttribution.mainTemplate",
-      label: copy.menu.commitAttributionMainTemplate,
-      indent: 1,
-      dimmed: !settings.commitAttribution.enabled,
-      display: settings.commitAttribution.mainTemplate,
-      initialEdit: settings.commitAttribution.mainTemplate,
-      validate: (raw) => (raw.trim().length === 0 ? "empty" : undefined),
-      onCommit: (raw) =>
-        update({
-          ...settings,
-          commitAttribution: {
-            ...settings.commitAttribution,
-            mainTemplate: raw.trim(),
-          },
-        }),
-    },
-    "commitAttribution.subagentTemplate": {
-      kind: "text",
-      id: "commitAttribution.subagentTemplate",
-      label: copy.menu.commitAttributionSubagentTemplate,
-      indent: 1,
-      isLastChild: true,
-      dimmed: !settings.commitAttribution.enabled,
-      display: settings.commitAttribution.subagentTemplate,
-      initialEdit: settings.commitAttribution.subagentTemplate,
-      validate: (raw) => (raw.trim().length === 0 ? "empty" : undefined),
-      onCommit: (raw) =>
-        update({
-          ...settings,
-          commitAttribution: {
-            ...settings.commitAttribution,
-            subagentTemplate: raw.trim(),
-          },
-        }),
-    },
+    }),
+    "billingGuard.enabled": toggleRow("billingGuard", "enabled", copy.menu.billingGuard),
+    "commitAttribution.enabled": toggleRow("commitAttribution", "enabled", copy.menu.commitAttribution),
+    "commitAttribution.mainEnabled": toggleRow(
+      "commitAttribution",
+      "mainEnabled",
+      copy.menu.commitAttributionMainEnabled,
+      { indent: 1, dimmed: !settings.commitAttribution.enabled },
+    ),
+    "commitAttribution.subagentEnabled": toggleRow(
+      "commitAttribution",
+      "subagentEnabled",
+      copy.menu.commitAttributionSubagentEnabled,
+      { indent: 1, dimmed: !settings.commitAttribution.enabled },
+    ),
+    "commitAttribution.defaultEmail": textRow(
+      "commitAttribution",
+      "defaultEmail",
+      copy.menu.commitAttributionDefaultEmail,
+      {
+        indent: 1,
+        dimmed: !settings.commitAttribution.enabled,
+        display:
+          settings.commitAttribution.defaultEmail.length > 0
+            ? settings.commitAttribution.defaultEmail
+            : copy.menu.off,
+        placeholder: "bot@users.noreply.github.com",
+      },
+    ),
+    "commitAttribution.mainTemplate": textRow(
+      "commitAttribution",
+      "mainTemplate",
+      copy.menu.commitAttributionMainTemplate,
+      { indent: 1, dimmed: !settings.commitAttribution.enabled, validate: nonEmpty },
+    ),
+    "commitAttribution.subagentTemplate": textRow(
+      "commitAttribution",
+      "subagentTemplate",
+      copy.menu.commitAttributionSubagentTemplate,
+      {
+        indent: 1,
+        isLastChild: true,
+        dimmed: !settings.commitAttribution.enabled,
+        validate: nonEmpty,
+      },
+    ),
     "commitAttribution.rules": {
       kind: "action",
       id: "commitAttribution.rules",
@@ -551,20 +343,7 @@ export function buildSettingsTabs(input: BuildToolkitTabsInput): readonly Settin
       dimmed: !settings.commitAttribution.enabled,
       onRun: input.onAddRule,
     },
-    "sessionCleanup.enabled": {
-      kind: "toggle",
-      id: "sessionCleanup.enabled",
-      label: copy.menu.sessionCleanup,
-      value: settings.sessionCleanup.enabled,
-      onToggle: () =>
-        update({
-          ...settings,
-          sessionCleanup: {
-            ...settings.sessionCleanup,
-            enabled: !settings.sessionCleanup.enabled,
-          },
-        }),
-    },
+    "sessionCleanup.enabled": toggleRow("sessionCleanup", "enabled", copy.menu.sessionCleanup),
     "sessionCleanup.retentionDays": {
       kind: "stepper",
       id: "sessionCleanup.retentionDays",
@@ -574,24 +353,16 @@ export function buildSettingsTabs(input: BuildToolkitTabsInput): readonly Settin
       display: copy.menu.sessionCleanupDaysSuffix(settings.sessionCleanup.retentionDays),
       initialEdit: settings.sessionCleanup.retentionDays.toString(),
       placeholder: "30",
-      onStep: (delta) => {
-        const next = stepInPresets(SESSION_RETENTION_PRESETS, settings.sessionCleanup.retentionDays, delta)
-        return update({
-          ...settings,
-          sessionCleanup: { ...settings.sessionCleanup, retentionDays: next },
-        })
-      },
-      parse: (raw) => {
-        const trimmed = raw.trim().replace(/d$/i, "")
-        if (!/^\d+$/.test(trimmed)) return undefined
-        const num = Number.parseInt(trimmed, 10)
-        return Number.isSafeInteger(num) && num >= 1 && num <= 365 ? num : undefined
-      },
-      onCommit: (next) =>
-        update({
-          ...settings,
-          sessionCleanup: { ...settings.sessionCleanup, retentionDays: next },
+      onStep: (delta) =>
+        updateSection("sessionCleanup", {
+          retentionDays: stepInPresets(
+            SESSION_RETENTION_PRESETS,
+            settings.sessionCleanup.retentionDays,
+            delta,
+          ),
         }),
+      parse: (raw) => parseBoundedInt(raw, 1, 365, /d$/i),
+      onCommit: (next) => updateSection("sessionCleanup", { retentionDays: next }),
     },
   }
 

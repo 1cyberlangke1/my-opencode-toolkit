@@ -9,6 +9,8 @@ import type { Context } from "@opencode/plugin/tui/context"
 import type { MouseEvent, ScrollBoxRenderable, TextareaRenderable } from "@opentui/core"
 import { createEffect, createMemo, createSignal, For, Show } from "solid-js"
 
+import { resolveMessages } from "../../i18n/index.ts"
+import { displayWidth, fitSingleLine } from "../../shared/display-width.ts"
 import {
   cycleValue,
   isFocusableRow,
@@ -20,6 +22,8 @@ import {
   type StepperRow,
   type TextRow,
 } from "./kit-types.ts"
+
+export { displayWidth, fitSingleLine }
 
 const WIDE_BREAKPOINT = 72
 const NAV_WIDTH = 16
@@ -33,12 +37,92 @@ export type SettingsUiCopy = {
   readonly invalidInput: string
 }
 
-const DEFAULT_UI_COPY: SettingsUiCopy = {
-  footerHint: "↑↓ move · ←→/space adjust · Tab section · Enter edit · Esc close",
-  footerHintEditing: "Enter save · Esc cancel",
-  footerHintPicker: "↑↓ select · Enter confirm · Esc back",
-  searchPlaceholder: "Search…",
-  invalidInput: "Invalid value",
+function defaultUiCopy(): SettingsUiCopy {
+  const menu = resolveMessages(undefined).menu
+  return {
+    footerHint: menu.footerHint,
+    footerHintEditing: menu.footerHintEditing,
+    footerHintPicker: menu.footerHintPicker,
+    searchPlaceholder: menu.searchPlaceholder,
+    invalidInput: menu.invalidInput,
+  }
+}
+
+export type KeyCommandSpec = readonly [bind: string, title: string, run: () => void]
+
+export function bindKeys(group: string, entries: readonly KeyCommandSpec[]) {
+  return entries.map(([bind, title, run]) => ({ bind, title, group, run }))
+}
+
+export function FocusTextarea(props: {
+  readonly value: string
+  readonly placeholder: string
+  readonly context: Context
+  readonly onChange: (text: string) => void
+  readonly flexGrow?: number
+  readonly refCb?: (node: TextareaRenderable) => void
+}) {
+  let nodeRef: TextareaRenderable | undefined
+  const theme = () => props.context.theme
+  return (
+    <textarea
+      ref={(node: TextareaRenderable) => {
+        nodeRef = node
+        props.refCb?.(node)
+        setTimeout(() => {
+          if (!node.isDestroyed) node.focus()
+        }, 1)
+      }}
+      height={1}
+      flexGrow={props.flexGrow ?? 1}
+      wrapMode="none"
+      initialValue={props.value}
+      placeholder={props.placeholder}
+      placeholderColor={theme().text.muted}
+      textColor={theme().text.formfield.base}
+      focusedTextColor={theme().text.formfield.base}
+      cursorColor={theme().text.base}
+      onContentChange={() => {
+        props.onChange(nodeRef?.plainText ?? "")
+      }}
+    />
+  )
+}
+
+export function StepperButton(props: {
+  readonly label: string
+  readonly hovered: boolean
+  readonly muted: boolean
+  readonly context: Context
+  readonly onHover: (active: boolean) => void
+  readonly onPress: () => void
+}) {
+  const theme = () => props.context.theme
+  return (
+    <text
+      fg={
+        props.hovered
+          ? theme().text.feedback.info.base
+          : props.muted
+            ? theme().text.muted
+            : theme().text.base
+      }
+      wrapMode="none"
+      selectable={false}
+      onMouseOver={() => {
+        props.onHover(true)
+      }}
+      onMouseOut={() => {
+        props.onHover(false)
+      }}
+      onMouseUp={(event: MouseEvent) => {
+        event.stopPropagation()
+        props.onPress()
+      }}
+    >
+      {props.label}
+    </text>
+  )
 }
 
 type InlineEditState =
@@ -59,68 +143,6 @@ export type SettingsPanelProps = {
   readonly updateBadge?: () => HeaderUpdateBadge | undefined
   readonly uiCopy?: () => SettingsUiCopy
   readonly initialTabId?: string
-}
-
-function charWidth(codePoint: number): number {
-  if (
-    (codePoint >= 0x1100 && codePoint <= 0x115f) ||
-    (codePoint >= 0x2e80 && codePoint <= 0x9fff) ||
-    (codePoint >= 0xac00 && codePoint <= 0xd7a3) ||
-    (codePoint >= 0xf900 && codePoint <= 0xfaff) ||
-    (codePoint >= 0xfe10 && codePoint <= 0xfe6f) ||
-    (codePoint >= 0xff01 && codePoint <= 0xff60) ||
-    (codePoint >= 0xffe0 && codePoint <= 0xffe6) ||
-    codePoint >= 0x1f300
-  ) {
-    return 2
-  }
-  return 1
-}
-
-export function displayWidth(text: string): number {
-  let width = 0
-  for (const ch of text) {
-    const cp = ch.codePointAt(0)
-    width += cp === undefined ? 1 : charWidth(cp)
-  }
-  return width
-}
-
-function takeHead(text: string, maxCols: number): string {
-  let width = 0
-  let out = ""
-  for (const ch of text) {
-    const w = charWidth(ch.codePointAt(0) ?? 0)
-    if (width + w > maxCols) break
-    out += ch
-    width += w
-  }
-  return out
-}
-
-function takeTail(text: string, maxCols: number): string {
-  const chars = Array.from(text)
-  let width = 0
-  let start = chars.length
-  for (let i = chars.length - 1; i >= 0; i -= 1) {
-    const ch = chars[i] ?? ""
-    const w = charWidth(ch.codePointAt(0) ?? 0)
-    if (width + w > maxCols) break
-    width += w
-    start = i
-  }
-  return chars.slice(start).join("")
-}
-
-export function fitSingleLine(text: string, maxCols: number): string {
-  const budget = Math.max(4, maxCols)
-  if (displayWidth(text) <= budget) return text
-  if (text.includes("@") && budget >= 12) {
-    const tailBudget = Math.min(12, Math.floor((budget - 1) / 2))
-    const headBudget = Math.max(3, budget - 1 - tailBudget)
-    return `${takeHead(text, headBudget)}…${takeTail(text, tailBudget)}`
-  }
-  return `${takeHead(text, budget - 1)}…`
 }
 
 function treePrefix(row: SettingsRow): string {
@@ -153,10 +175,9 @@ export function SettingsPanel(props: SettingsPanelProps) {
 
   let listBox: ScrollBoxRenderable | undefined
   let editArea: TextareaRenderable | undefined
-  let pickerInput: TextareaRenderable | undefined
   let subDialogPending = false
 
-  const uiCopy = createMemo<SettingsUiCopy>(() => props.uiCopy?.() ?? DEFAULT_UI_COPY)
+  const uiCopy = createMemo<SettingsUiCopy>(() => props.uiCopy?.() ?? defaultUiCopy())
 
   const deferSubDialog = (task: () => void | Promise<void>): void => {
     if (subDialogPending) return
@@ -321,195 +342,97 @@ export function SettingsPanel(props: SettingsPanelProps) {
     }
   }
 
-  props.context.keymap.layer(() => ({
-    mode: "modal",
-    enabled: editing() === undefined && picker() === undefined,
-    priority: 10,
-    commands: [
-      {
-        bind: "up",
-        title: "Up",
-        group: "Settings",
-        run: () => {
-          moveCursor(-1)
-        },
-      },
-      {
-        bind: "k",
-        title: "Up",
-        group: "Settings",
-        run: () => {
-          moveCursor(-1)
-        },
-      },
-      {
-        bind: "down",
-        title: "Down",
-        group: "Settings",
-        run: () => {
-          moveCursor(1)
-        },
-      },
-      {
-        bind: "j",
-        title: "Down",
-        group: "Settings",
-        run: () => {
-          moveCursor(1)
-        },
-      },
-      {
-        bind: "left",
-        title: "Adjust -",
-        group: "Settings",
-        run: () => {
-          const row = focusedRow()
-          if (row !== undefined) adjustRow(row, -1)
-        },
-      },
-      {
-        bind: "h",
-        title: "Adjust -",
-        group: "Settings",
-        run: () => {
-          const row = focusedRow()
-          if (row !== undefined) adjustRow(row, -1)
-        },
-      },
-      {
-        bind: "right",
-        title: "Adjust +",
-        group: "Settings",
-        run: () => {
-          const row = focusedRow()
-          if (row !== undefined) adjustRow(row, 1)
-        },
-      },
-      {
-        bind: "l",
-        title: "Adjust +",
-        group: "Settings",
-        run: () => {
-          const row = focusedRow()
-          if (row !== undefined) adjustRow(row, 1)
-        },
-      },
-      {
-        bind: "space",
-        title: "Toggle",
-        group: "Settings",
-        run: () => {
-          const row = focusedRow()
-          if (row !== undefined) activateRow(row)
-        },
-      },
-      {
-        bind: "enter",
-        title: "Activate",
-        group: "Settings",
-        run: () => {
-          const row = focusedRow()
-          if (row !== undefined) activateRow(row)
-        },
-      },
-      {
-        bind: "tab",
-        title: "Next tab",
-        group: "Settings",
-        run: () => {
-          switchTab(1)
-        },
-      },
-      {
-        bind: "shift+tab",
-        title: "Prev tab",
-        group: "Settings",
-        run: () => {
-          switchTab(-1)
-        },
-      },
-      {
-        bind: "u",
-        title: "Update",
-        group: "Settings",
-        run: () => {
-          const badge = props.updateBadge?.()
-          if (badge !== undefined) deferSubDialog(() => badge.onTrigger())
-        },
-      },
-      {
-        bind: "escape",
-        title: "Close",
-        group: "Settings",
-        run: () => {
-          props.context.ui.dialog.clear()
-        },
-      },
-    ],
-  }))
+  props.context.keymap.layer(() => {
+    const dk = resolveMessages(undefined).dialog
+    const adjust = (delta: -1 | 1) => {
+      const row = focusedRow()
+      if (row !== undefined) adjustRow(row, delta)
+    }
+    const activate = () => {
+      const row = focusedRow()
+      if (row !== undefined) activateRow(row)
+    }
+    return {
+      mode: "modal",
+      enabled: editing() === undefined && picker() === undefined,
+      priority: 10,
+      commands: bindKeys(dk.groupSettings, [
+        ["up", dk.keyUp, () => { moveCursor(-1); }],
+        ["k", dk.keyUp, () => { moveCursor(-1); }],
+        ["down", dk.keyDown, () => { moveCursor(1); }],
+        ["j", dk.keyDown, () => { moveCursor(1); }],
+        ["left", dk.keyAdjustMinus, () => { adjust(-1); }],
+        ["h", dk.keyAdjustMinus, () => { adjust(-1); }],
+        ["right", dk.keyAdjustPlus, () => { adjust(1); }],
+        ["l", dk.keyAdjustPlus, () => { adjust(1); }],
+        ["space", dk.keyToggle, activate],
+        ["enter", dk.keyActivate, activate],
+        ["tab", dk.keyNextTab, () => { switchTab(1); }],
+        ["shift+tab", dk.keyPrevTab, () => { switchTab(-1); }],
+        [
+          "u",
+          dk.keyUpdate,
+          () => {
+            const badge = props.updateBadge?.()
+            if (badge !== undefined) deferSubDialog(() => badge.onTrigger())
+          },
+        ],
+        ["escape", dk.keyClose, () => { props.context.ui.dialog.clear(); }],
+      ]),
+    }
+  })
 
-  props.context.keymap.layer(() => ({
-    mode: "modal",
-    enabled: editing() !== undefined,
-    priority: 20,
-    commands: [
-      { bind: "enter", title: "Commit", group: "Settings", run: commitInlineEdit },
-      {
-        bind: "escape",
-        title: "Cancel edit",
-        group: "Settings",
-        run: () => {
-          setEditing(undefined)
-          setEditError(undefined)
-        },
-      },
-    ],
-  }))
+  props.context.keymap.layer(() => {
+    const dk = resolveMessages(undefined).dialog
+    return {
+      mode: "modal",
+      enabled: editing() !== undefined,
+      priority: 20,
+      commands: bindKeys(dk.groupSettings, [
+        ["enter", dk.keyCommit, commitInlineEdit],
+        [
+          "escape",
+          dk.keyCancelEdit,
+          () => {
+            setEditing(undefined)
+            setEditError(undefined)
+          },
+        ],
+      ]),
+    }
+  })
 
-  props.context.keymap.layer(() => ({
-    mode: "modal",
-    enabled: picker() !== undefined,
-    priority: 20,
-    commands: [
-      {
-        bind: "up",
-        title: "Picker up",
-        group: "Settings",
-        run: () => {
-          setPickerIndex((idx) => Math.max(0, idx - 1))
-        },
-      },
-      {
-        bind: "down",
-        title: "Picker down",
-        group: "Settings",
-        run: () => {
-          const max = Math.max(0, filteredPickerOptions().length - 1)
-          setPickerIndex((idx) => Math.min(max, idx + 1))
-        },
-      },
-      {
-        bind: "enter",
-        title: "Picker select",
-        group: "Settings",
-        run: () => {
-          const current = picker()
-          const chosen = filteredPickerOptions()[pickerIndex()]
-          if (current === undefined || chosen === undefined) return
-          setPicker(undefined)
-          void current.onPick(chosen.value)
-        },
-      },
-      {
-        bind: "escape",
-        title: "Picker close",
-        group: "Settings",
-        run: () => {
-          setPicker(undefined)
-        },
-      },
-    ],
-  }))
+  props.context.keymap.layer(() => {
+    const dk = resolveMessages(undefined).dialog
+    return {
+      mode: "modal",
+      enabled: picker() !== undefined,
+      priority: 20,
+      commands: bindKeys(dk.groupSettings, [
+        ["up", dk.keyUp, () => setPickerIndex((idx) => Math.max(0, idx - 1))],
+        [
+          "down",
+          dk.keyDown,
+          () => {
+            const max = Math.max(0, filteredPickerOptions().length - 1)
+            setPickerIndex((idx) => Math.min(max, idx + 1))
+          },
+        ],
+        [
+          "enter",
+          dk.keySelect,
+          () => {
+            const current = picker()
+            const chosen = filteredPickerOptions()[pickerIndex()]
+            if (current === undefined || chosen === undefined) return
+            setPicker(undefined)
+            void current.onPick(chosen.value)
+          },
+        ],
+        ["escape", dk.keyClose, () => { setPicker(undefined); }],
+      ]),
+    }
+  })
 
   const isWide = createMemo(() => props.context.renderer.width >= WIDE_BREAKPOINT)
 
@@ -629,77 +552,42 @@ export function SettingsPanel(props: SettingsPanelProps) {
       const minusKey = `${row.id}:-`
       const valKey = `${row.id}:val`
       const plusKey = `${row.id}:+`
+      const hoverFor = (key: string) => (active: boolean) => {
+        if (active) setHoveredStep(key)
+        else if (hoveredStep() === key) setHoveredStep(undefined)
+      }
       return (
         <box flexDirection="row" gap={1} flexShrink={0}>
-          <text
-            fg={
-              hoveredStep() === minusKey
-                ? theme.text.feedback.info.base
-                : muted
-                  ? theme.text.muted
-                  : theme.text.base
-            }
-            wrapMode="none"
-            selectable={false}
-            onMouseOver={() => {
-              setHoveredStep(minusKey)
-            }}
-            onMouseOut={() => {
-              if (hoveredStep() === minusKey) setHoveredStep(undefined)
-            }}
-            onMouseUp={(event: MouseEvent) => {
-              event.stopPropagation()
+          <StepperButton
+            label="◀"
+            hovered={hoveredStep() === minusKey}
+            muted={muted}
+            context={props.context}
+            onHover={hoverFor(minusKey)}
+            onPress={() => {
               void row.onStep(-1)
             }}
-          >
-            ◀
-          </text>
-          <text
-            fg={
-              hoveredStep() === valKey
-                ? theme.text.feedback.info.base
-                : muted
-                  ? theme.text.muted
-                  : theme.text.base
-            }
-            wrapMode="none"
-            selectable={false}
-            onMouseOver={() => {
-              setHoveredStep(valKey)
-            }}
-            onMouseOut={() => {
-              if (hoveredStep() === valKey) setHoveredStep(undefined)
-            }}
-            onMouseUp={(event: MouseEvent) => {
-              event.stopPropagation()
+          />
+          <StepperButton
+            label={row.display}
+            hovered={hoveredStep() === valKey}
+            muted={muted}
+            context={props.context}
+            onHover={hoverFor(valKey)}
+            onPress={() => {
               startInlineEdit(row)
             }}
-          >
-            {row.display}
-          </text>
-          <text
-            fg={
-              hoveredStep() === plusKey
-                ? theme.text.feedback.info.base
-                : muted
-                  ? theme.text.muted
-                  : theme.text.base
-            }
-            wrapMode="none"
-            selectable={false}
-            onMouseOver={() => {
-              setHoveredStep(plusKey)
-            }}
-            onMouseOut={() => {
-              if (hoveredStep() === plusKey) setHoveredStep(undefined)
-            }}
-            onMouseUp={(event: MouseEvent) => {
-              event.stopPropagation()
+          />
+          <StepperButton
+            label="▶"
+            hovered={hoveredStep() === plusKey}
+            muted={muted}
+            context={props.context}
+            onHover={hoverFor(plusKey)}
+            onPress={() => {
               void row.onStep(1)
             }}
-          >
-            ▶
-          </text>
+          />
           <Show when={row.preview !== undefined}>
             <text fg={theme.text.muted} wrapMode="none" selectable={false}>
               {row.preview}
@@ -812,23 +700,13 @@ export function SettingsPanel(props: SettingsPanelProps) {
             <text fg={theme.text.base} wrapMode="none">
               <b>{current().title}</b>
             </text>
-            <textarea
-              ref={(node: TextareaRenderable) => {
-                pickerInput = node
-                setTimeout(() => {
-                  if (!node.isDestroyed) node.focus()
-                }, 1)
-              }}
-              height={1}
-              wrapMode="none"
-              initialValue={pickerQuery()}
+            <FocusTextarea
+              context={props.context}
+              value={pickerQuery()}
               placeholder={uiCopy().searchPlaceholder}
-              placeholderColor={theme.text.muted}
-              textColor={theme.text.formfield.base}
-              focusedTextColor={theme.text.formfield.base}
-              cursorColor={theme.text.base}
-              onContentChange={() => {
-                setPickerQuery(pickerInput?.plainText ?? "")
+              flexGrow={0}
+              onChange={(text) => {
+                setPickerQuery(text)
                 setPickerIndex(0)
               }}
             />
@@ -1055,24 +933,15 @@ export function SettingsPanel(props: SettingsPanelProps) {
               <text fg={theme.text.base} wrapMode="none" flexShrink={0}>
                 <b>{`${current().row.label}:`}</b>
               </text>
-              <textarea
-                ref={(node: TextareaRenderable) => {
-                  editArea = node
-                  setTimeout(() => {
-                    if (!node.isDestroyed) node.focus()
-                  }, 1)
-                }}
-                height={1}
-                flexGrow={1}
-                wrapMode="none"
-                initialValue={editText()}
+              <FocusTextarea
+                context={props.context}
+                value={editText()}
                 placeholder={current().row.placeholder ?? ""}
-                placeholderColor={theme.text.muted}
-                textColor={theme.text.formfield.base}
-                focusedTextColor={theme.text.formfield.base}
-                cursorColor={theme.text.base}
-                onContentChange={() => {
-                  setEditText(editArea?.plainText ?? "")
+                refCb={(node) => {
+                  editArea = node
+                }}
+                onChange={(text) => {
+                  setEditText(text)
                   setEditError(undefined)
                 }}
               />

@@ -8,6 +8,7 @@
 import type { Context } from "@opencode/plugin/tui/context"
 
 import type { Messages } from "../i18n/index.ts"
+import { errorMessage } from "../shared/json.ts"
 import type { ManagedSessionSummary, RpcCallOptions, ToolkitRpcClient } from "../shared/rpc-types.ts"
 import {
   showUnifiedConfirm,
@@ -200,7 +201,7 @@ export async function openSessionMenu(opts: SessionMenuOptions): Promise<void> {
     }
   } catch (error) {
     context.ui.toast.show({
-      message: error instanceof Error ? error.message : String(error),
+      message: errorMessage(error),
       variant: "error",
     })
   }

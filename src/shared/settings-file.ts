@@ -2,6 +2,7 @@ import { readFile, stat } from "node:fs/promises"
 import { applyEdits, modify, parse, printParseErrorCode, type ParseError } from "jsonc-parser"
 
 import { stripTrailingNulls, writeTextAtomic } from "./atomic-write.ts"
+import { errorMessage, isNotFound, isRecord } from "./json.ts"
 
 /** 配置对象。 */
 export type ConfigValues = Record<string, unknown>
@@ -21,18 +22,6 @@ export type ConfigReadResult = {
 /** 写入结果。 */
 export type ConfigWriteResult = { readonly ok: true } | { readonly ok: false; readonly error: string }
 
-function isRecord(value: unknown): value is ConfigValues {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-}
-
-function isNotFound(error: unknown): boolean {
-  return typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT"
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
-}
-
 function parseConfig(text: string, path: string): { readonly value?: ConfigValues; readonly error?: ConfigError } {
   const errors: ParseError[] = []
   const parsed: unknown = parse(text, errors, { allowTrailingComma: true })
@@ -41,12 +30,31 @@ function parseConfig(text: string, path: string): { readonly value?: ConfigValue
     return {
       error: {
         path,
-        message: `JSONC parse failed: ${printParseErrorCode(first.error)} at ${first.offset.toString()}`,
+        message: `JSONC parse error: ${printParseErrorCode(first.error)} at ${first.offset.toString()}`,
       },
     }
   }
   if (!isRecord(parsed)) return { error: { path, message: "config root must be a JSON object" } }
   return { value: parsed }
+}
+
+/**
+ * 通用 JSONC AST 原子编辑辅助：前置校验 → 应用修改 → 后置内存校验 → 原子落盘。
+ * 文件不存在时，若 `createIfMissing` 为 true 则以 `{}` 为底继续编辑，否则直接返回 ok。
+ */
+export async function editJsoncAtomic(
+  path: string,
+  edit: (text: string, parsed: ConfigValues) => string,
+  options?: { readonly createIfMissing?: boolean },
+): Promise<ConfigWriteResult> {
+  const read = await readConfigFile(path)
+  if (read.error !== undefined) return { ok: false, error: read.error.message }
+  if (read.text === undefined && options?.createIfMissing === false) return { ok: true }
+
+  const nextText = edit(read.text ?? "{}", read.value ?? {})
+  const validated = parseConfig(nextText, path)
+  if (validated.error !== undefined) return { ok: false, error: validated.error.message }
+  return writeTextAtomic(path, nextText)
 }
 
 async function readConfigFile(
@@ -134,22 +142,18 @@ function flattenPatch(patch: ConfigValues, prefix: readonly string[] = []): { pa
 /** 输入：路径 + 补丁；输出：写入结果。预期：保留注释，解析失败不覆盖。 */
 export async function writeConfigValues(path: string, patch: ConfigValues): Promise<ConfigWriteResult> {
   if (Object.keys(patch).length === 0) return { ok: true }
-  const read = await readConfigFile(path)
-  if (read.error !== undefined) return { ok: false, error: read.error.message }
-
-  let text = read.text ?? "{}"
-  for (const leaf of flattenPatch(patch)) {
-    text = applyEdits(
-      text,
-      modify(text, leaf.path, leaf.value, {
-        formattingOptions: { insertSpaces: true, tabSize: 2 },
-      }),
-    )
-  }
-
-  const validated = parseConfig(text, path)
-  if (validated.error !== undefined) return { ok: false, error: validated.error.message }
-  return writeTextAtomic(path, text)
+  return editJsoncAtomic(path, (text) => {
+    let next = text
+    for (const leaf of flattenPatch(patch)) {
+      next = applyEdits(
+        next,
+        modify(next, leaf.path, leaf.value, {
+          formattingOptions: { insertSpaces: true, tabSize: 2 },
+        }),
+      )
+    }
+    return next
+  })
 }
 
 /**

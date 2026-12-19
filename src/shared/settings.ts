@@ -123,7 +123,7 @@ export type Settings = {
 /**
  * 默认设置。
  *
- * 预期：通知默认开、Goal 默认关（官方 /goal 已内置，本功能弃用）、定时默认开、侧栏默认开；
+ * 预期：通知默认开、定时默认开、侧栏默认开；
  *       语言跟随系统；侧栏默认展开。
  */
 export const DEFAULT_SETTINGS: Settings = {
@@ -190,7 +190,7 @@ export function normalizeSettings(raw: unknown): Settings {
   const legacyShowCache = typeof sidebar["showCache"] === "boolean" ? sidebar["showCache"] : undefined
 
   return {
-    lang: readLang(record["lang"], DEFAULT_SETTINGS.lang),
+    lang: readEnum(record["lang"], ["auto", "zh", "en"], DEFAULT_SETTINGS.lang),
     enabled: readBoolean(record["enabled"], DEFAULT_SETTINGS.enabled),
     notification: {
       enabled: readBoolean(notification["enabled"], DEFAULT_SETTINGS.notification.enabled),
@@ -222,9 +222,9 @@ export function normalizeSettings(raw: unknown): Settings {
     },
     time: {
       enabled: readBoolean(time["enabled"], DEFAULT_SETTINGS.time.enabled),
-      mode: readTimeMode(time["mode"], DEFAULT_SETTINGS.time.mode),
-      intervalSeconds: readIntervalSeconds(time["intervalSeconds"], DEFAULT_SETTINGS.time.intervalSeconds),
-      intervalSteps: readIntervalSteps(time["intervalSteps"], DEFAULT_SETTINGS.time.intervalSteps),
+      mode: readEnum(time["mode"], ["interval", "steps"], DEFAULT_SETTINGS.time.mode),
+      intervalSeconds: readBoundedInt(time["intervalSeconds"], DEFAULT_SETTINGS.time.intervalSeconds, MIN_TIME_INTERVAL_SECONDS),
+      intervalSteps: readBoundedInt(time["intervalSteps"], DEFAULT_SETTINGS.time.intervalSteps, 1),
       format: readString(time["format"], DEFAULT_SETTINGS.time.format),
       timezone: readString(time["timezone"], DEFAULT_SETTINGS.time.timezone),
     },
@@ -268,9 +268,11 @@ export function normalizeSettings(raw: unknown): Settings {
     },
     sessionCleanup: {
       enabled: readBoolean(sessionCleanup["enabled"], DEFAULT_SETTINGS.sessionCleanup.enabled),
-      retentionDays: readRetentionDays(
+      retentionDays: readBoundedInt(
         sessionCleanup["retentionDays"],
         DEFAULT_SETTINGS.sessionCleanup.retentionDays,
+        MIN_SESSION_RETENTION_DAYS,
+        MAX_SESSION_RETENTION_DAYS,
       ),
     },
   }
@@ -309,51 +311,25 @@ function readBoolean(value: unknown, fallback: boolean): boolean {
 }
 
 /**
- * 输入：任意值 + 默认语言。
- * 输出：合法语言枚举，其余回退默认值。
+ * 输入：任意值 + 合法枚举集合 + 默认值。
+ * 输出：命中枚举则返回原值，否则回退默认值。
  */
-function readLang(value: unknown, fallback: Lang): Lang {
-  return value === "auto" || value === "zh" || value === "en" ? value : fallback
-}
-
-/**
- * 输入：任意值 + 默认触发模式。
- * 输出：合法的 TimeTriggerMode 枚举，非合法值回退默认。
- */
-function readTimeMode(value: unknown, fallback: TimeTriggerMode): TimeTriggerMode {
-  return value === "interval" || value === "steps" ? value : fallback
-}
-
-/**
- * 输入：任意值 + 默认秒数。
- * 输出：正整数（向下取整）；小于 MIN_TIME_INTERVAL_SECONDS（30秒）、NaN 或非数字回退默认值。
- */
-function readIntervalSeconds(value: unknown, fallback: number): number {
-  if (typeof value !== "number" || !Number.isFinite(value)) return fallback
-  const rounded = Math.floor(value)
-  return rounded >= MIN_TIME_INTERVAL_SECONDS ? rounded : fallback
-}
-
-/**
- * 输入：任意值 + 默认步数。
- * 输出：正整数，向下取整；0、负数、NaN、非数字回退默认值。
- */
-function readIntervalSteps(value: unknown, fallback: number): number {
-  if (typeof value !== "number" || !Number.isFinite(value)) return fallback
-  const rounded = Math.floor(value)
-  return rounded >= 1 ? rounded : fallback
-}
-
-/**
- * 输入：任意值 + 默认保留天数。
- * 输出：落在 `[1, 365]` 内的正整数；越界、NaN 或非数字回退默认值。
- */
-function readRetentionDays(value: unknown, fallback: number): number {
-  if (typeof value !== "number" || !Number.isFinite(value)) return fallback
-  const rounded = Math.floor(value)
-  return rounded >= MIN_SESSION_RETENTION_DAYS && rounded <= MAX_SESSION_RETENTION_DAYS
-    ? rounded
+function readEnum<T extends string>(value: unknown, allowed: readonly T[], fallback: T): T {
+  return typeof value === "string" && (allowed as readonly string[]).includes(value)
+    ? (value as T)
     : fallback
+}
+
+/**
+ * 输入：任意值 + 默认值 + 下界 + 可选上界。
+ * 输出：向下取整后的合法整数；非有限数或越界回退默认值。
+ */
+function readBoundedInt(value: unknown, fallback: number, min: number, max?: number): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) return fallback
+  const rounded = Math.floor(value)
+  if (rounded < min) return fallback
+  if (max !== undefined && rounded > max) return fallback
+  return rounded
 }
 
 /**

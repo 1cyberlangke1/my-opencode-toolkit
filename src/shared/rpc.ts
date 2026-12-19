@@ -79,7 +79,7 @@ export const ToolkitRpc: Rpc.PortableDefinition = {
  * 输出：类型化 RPC 客户端。
  * 预期：只做类型断言，不改变运行时行为；
  *       调用方必须通过 options.location 指定会话所在 location，
- *       否则请求会路由到 home 实例，读不到本会话的 goal/jobs/统计。
+ *       否则请求会路由到 home 实例，读不到本会话的 jobs/统计。
  */
 export function toolkitRpc(client: {
   rpc(definition: Rpc.PortableDefinition): unknown

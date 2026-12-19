@@ -34,6 +34,6 @@ export function capList<T>(items: readonly T[], max: number): { readonly visible
  * 输出：`+N more` 文本；无隐藏时为空串。
  * 预期：数字不带单位翻译，和计数徽标同风格，窄屏下可整段换行不断数喵。
  */
-export function moreLabel(hidden: number): string {
-  return hidden > 0 ? `+${String(hidden)} more` : ""
+export function moreLabel(hidden: number, format: (count: number) => string = (count) => `+${String(count)} more`): string {
+  return hidden > 0 ? format(hidden) : ""
 }

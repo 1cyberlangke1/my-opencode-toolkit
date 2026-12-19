@@ -1,14 +1,16 @@
 import { Plugin } from "@opencode/plugin/tui"
+import type { Context } from "@opencode/plugin/tui/context"
+import { basename, join } from "node:path"
 import { createSignal } from "solid-js"
 
 import { localeOf, resolveMessages, type Messages } from "../i18n/index.ts"
+import { CONFIG_FILE, fallbackConfigFiles, globalConfigDirectory } from "../shared/config-paths.ts"
 import { EditorHint } from "./editor-hint.tsx"
 import { PROVIDER_COMMAND_ID, PROVIDER_SLASH_NAME, SESSIONS_COMMAND_ID, SESSIONS_SLASH_NAME, SETTINGS_COMMAND_ID, SETTINGS_SLASH_NAME, TUI_PLUGIN_ID } from "../shared/identity.ts"
 import { openProviderMenu } from "./provider-menu.ts"
 import { openSessionMenu } from "./session-menu.ts"
 import { applyEditorEnvironment, DEFAULT_SETTINGS, type Settings } from "../shared/settings.ts"
 import { toolkitRpc } from "../shared/rpc.ts"
-import { configFileLayers } from "./config-layers.ts"
 import { createPanelReader, createTuiRuntime, panelRpcOptions as rpcOptions, type TuiRuntime } from "./panel-cache.ts"
 import type { UpdateCheckResult } from "../shared/update.ts"
 import { BillingFooter } from "./billing.tsx"
@@ -23,6 +25,26 @@ export { BillingFooter }
 export { ContextStats }
 export { Sidebar }
 export type { SidebarSection }
+
+/** 输入：TUI 上下文；输出：插件配置层路径（全局在前，项目远→近）。 */
+async function configFileLayers(context: Context): Promise<string[]> {
+  const directory = context.location?.directory
+  try {
+    const entries = await context.client.config.get(
+      directory === undefined ? undefined : { location: { directory } },
+    )
+    const project = entries
+      .filter((entry) => entry.type === "directory")
+      .map((entry) => entry.path)
+      .filter((path) => basename(path) === ".opencode")
+      .map((path) => join(path, CONFIG_FILE))
+    return [join(globalConfigDirectory(), CONFIG_FILE), ...new Set(project)]
+  } catch {
+    return directory === undefined
+      ? [join(globalConfigDirectory(), CONFIG_FILE)]
+      : fallbackConfigFiles(directory)
+  }
+}
 
 /**
  * 输入：TUI 插件上下文（含插件 options）。

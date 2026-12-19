@@ -37,6 +37,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
       - run: pnpm lint
+      - run: pnpm check:dead-code
       - run: pnpm test
       - uses: oven-sh/setup-bun@v2
         with:

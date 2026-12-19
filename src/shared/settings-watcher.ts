@@ -36,11 +36,15 @@ export type FileFingerprint = {
  * 输入：文件路径；输出：指纹或 null。
  * 预期：stat 失败一律归为 null，绝不抛错喵。
  */
-export async function statFingerprint(filePath: string): Promise<FileFingerprint | null> {
+export async function statFingerprint(
+  filePath: string,
+  onError?: (error: unknown) => void,
+): Promise<FileFingerprint | null> {
   try {
     const info = await stat(filePath)
     return { mtimeMs: info.mtimeMs, size: info.size }
-  } catch {
+  } catch (error) {
+    onError?.(error)
     return null
   }
 }

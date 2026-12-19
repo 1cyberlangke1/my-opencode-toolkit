@@ -13,13 +13,11 @@ import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 
 import { globalConfigDirectory } from "./config-paths.ts"
+import { isRecord } from "./json.ts"
 import { matchesAnyCanonicalModel } from "./model-fuzzy.ts"
 
 /** 用户计费规则文件名；与插件主配置同目录（全局配置目录或其镜像）。 */
 export const BILLING_RULES_FILE = "billing-rules.json"
-
-/** 规则种类：决定评估器用哪套字段（时间窗 / 长上下文悬崖 / 缓存 TTL）。 */
-export type BillingRuleKind = "time-window" | "context-cliff" | "cache-ttl"
 
 /** 时间窗内的费率标签：低谷价或高峰价。 */
 export type BillingWindowLabel = "off-peak" | "peak"
@@ -93,11 +91,6 @@ export type BillingModelIdentity = {
   readonly providerID?: string
   readonly id?: string
   readonly name?: string
-}
-
-/** 输入：任意值；输出：是否是普通对象（非数组、非 null）。 */
-function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
 /** 输入：任意值；输出：trim 后的非空短字符串，非法返回 undefined。 */
