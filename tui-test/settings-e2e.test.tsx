@@ -1,12 +1,14 @@
+import { RGBA } from "@opentui/core"
 import { testRender } from "@opentui/solid"
 import { describe, expect, test } from "bun:test"
 import type { Context } from "@opencode/plugin/tui/context"
-import { createMemo, createSignal } from "solid-js"
+import { createMemo, createSignal, Show, type JSX } from "solid-js"
 
 import { resolveMessages } from "../src/i18n/index.ts"
 import { DEFAULT_SETTINGS, type Settings } from "../src/shared/settings.ts"
 import { PLUGIN_VERSION } from "../src/shared/version.ts"
 import type { HeaderUpdateBadge } from "../src/tui/settings/kit-types.ts"
+import { showUnifiedSelect } from "../src/tui/settings/sub-dialogs.tsx"
 import { buildSettingsTabs } from "../src/tui/settings/tabs.ts"
 import { displayWidth, fitSingleLine, SettingsPanel } from "../src/tui/settings/ui-kit.tsx"
 
@@ -394,6 +396,86 @@ describe("SettingsPanel 单窗设置中心 E2E", () => {
       const addPos = findPosition(provFrame, "+ 添加新提供商")
       await app.mockMouse.moveTo(addPos.col + 1, addPos.row)
       expect(await waitForFg(app, "+ 添加新提供商", [0, 204, 102])).toEqual([0, 204, 102])
+    } finally {
+      app.renderer.destroy()
+    }
+  })
+
+  test("showUnifiedSelect 顶栏标题/esc、全部选项与底栏返回提示同时可见且 esc 可悬停变红点击返回", async () => {
+    const [dialogContent, setDialogContent] = createSignal<(() => JSX.Element) | undefined>(undefined)
+    const layers: (() => LayerSpec)[] = []
+    const app = await testRender(
+      () => (
+        <box width="100%" height="100%">
+          <Show when={dialogContent()} keyed>
+            {(factory) => factory()}
+          </Show>
+        </box>
+      ),
+      { width: 84, height: 24 },
+    )
+    const theme = {
+      background: {
+        base: RGBA.fromInts(18, 18, 18, 255),
+        raised: { high: RGBA.fromInts(40, 40, 40, 255) },
+      },
+      text: {
+        base: RGBA.fromInts(240, 240, 240, 255),
+        muted: RGBA.fromInts(136, 136, 136, 255),
+        formfield: { base: RGBA.fromInts(240, 240, 240, 255) },
+        feedback: {
+          info: { base: RGBA.fromInts(51, 153, 255, 255) },
+          success: { base: RGBA.fromInts(0, 204, 102, 255) },
+          warning: { base: RGBA.fromInts(255, 193, 7, 255) },
+          error: { base: RGBA.fromInts(255, 0, 0, 255) },
+        },
+      },
+    }
+    const ctx = {
+      renderer: app.renderer,
+      theme,
+      keymap: {
+        layer: (factory: () => LayerSpec) => {
+          layers.push(factory)
+        },
+      },
+      ui: {
+        dialog: {
+          show: (factory: () => JSX.Element) => {
+            setDialogContent(() => factory)
+          },
+          set: () => undefined,
+          clear: () => {
+            setDialogContent(undefined)
+          },
+        },
+      },
+    } as unknown as Context
+    try {
+      const pending = showUnifiedSelect(ctx, {
+        title: "编辑提供商: demo",
+        options: [
+          { title: "管理模型", value: "models", detail: "22" },
+          { title: "重新拉取模型", value: "refetch" },
+          { title: "显示名称", value: "name", detail: "demo" },
+          { title: "Base URL", value: "url", detail: "http://127.0.0.1:8788/v1" },
+          { title: "API Key", value: "key", detail: "******" },
+          { title: "SDK 驱动包", value: "npm", detail: "@ai-sdk/openai-compatible" },
+          { title: "删除提供商", value: "delete", tone: "danger" },
+        ],
+        hint: "↑↓ 选择 · Enter 确认 · Esc 返回",
+      })
+      const frame = await app.waitForFrame((text) => text.includes("编辑提供商: demo"))
+      expect(frame).toContain("esc")
+      expect(frame).toContain("管理模型")
+      expect(frame).toContain("删除提供商")
+      expect(frame).toContain("↑↓ 选择 · Enter 确认 · Esc 返回")
+
+      const escPos = findPosition(frame, "esc")
+      await app.mockMouse.moveTo(escPos.col, escPos.row)
+      expect(await waitForFg(app, "esc", [255, 0, 0])).toEqual([255, 0, 0])
+      await app.mockMouse.click(escPos.col, escPos.row)
+      await expect(pending).resolves.toBeUndefined()
     } finally {
       app.renderer.destroy()
     }

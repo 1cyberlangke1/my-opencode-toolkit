@@ -76,6 +76,7 @@ function DialogHeader(props: {
       justifyContent="space-between"
       width="100%"
       height={1}
+      flexShrink={0}
       gap={2}
     >
       <text fg={theme().text.base} wrapMode="none" selectable={false}>
@@ -104,7 +105,7 @@ function DialogHeader(props: {
 
 function DialogFooter(props: { readonly context: Context; readonly text: string }) {
   return (
-    <box flexDirection="row" width="100%" paddingLeft={1}>
+    <box flexDirection="row" width="100%" flexShrink={0} minHeight={1} paddingLeft={1}>
       <text fg={props.context.theme.text.muted} wrapMode="word" selectable={false}>
         {props.text}
       </text>
@@ -112,8 +113,8 @@ function DialogFooter(props: { readonly context: Context; readonly text: string 
   )
 }
 
-function applyLargeCentered(context: Context): void {
-  context.ui.dialog.set({ size: "large", centered: true })
+function applyCompactCentered(context: Context): void {
+  context.ui.dialog.set({ size: "medium", centered: true })
 }
 
 /** 统一风格选择弹窗：支持键盘上下回车、Esc 取消、鼠标悬停高亮与单击直选。 */
@@ -202,8 +203,10 @@ export function showUnifiedSelect<V extends string>(
         ],
       }))
 
+      const listHeight = () =>
+        Math.max(1, Math.min(options.options.length, Math.max(4, context.renderer.height - 10)))
       return (
-        <box flexDirection="column" gap={1} paddingLeft={1} paddingRight={1} paddingBottom={1} width="100%">
+        <box flexDirection="column" gap={1} paddingLeft={1} paddingRight={1} paddingTop={1} paddingBottom={1} width="100%">
           <DialogHeader
             context={context}
             title={options.title}
@@ -212,7 +215,7 @@ export function showUnifiedSelect<V extends string>(
               finish(undefined)
             }}
           />
-          <scrollbox flexGrow={1} width="100%">
+          <scrollbox height={listHeight()} width="100%" flexShrink={1}>
             <For each={options.options}>
               {(item, idx) => {
                 const active = () => idx() === cursor()
@@ -293,7 +296,7 @@ export function showUnifiedSelect<V extends string>(
         </box>
       )
     })
-    applyLargeCentered(context)
+    applyCompactCentered(context)
   })
 }
 
@@ -344,7 +347,7 @@ export function showUnifiedPrompt(
       }))
 
       return (
-        <box flexDirection="column" gap={1} paddingLeft={1} paddingRight={1} paddingBottom={1} width="100%">
+        <box flexDirection="column" gap={1} paddingLeft={1} paddingRight={1} paddingTop={1} paddingBottom={1} width="100%">
           <DialogHeader
             context={context}
             title={options.title}
@@ -396,7 +399,7 @@ export function showUnifiedPrompt(
         </box>
       )
     })
-    applyLargeCentered(context)
+    applyCompactCentered(context)
   })
 }
 
@@ -478,7 +481,7 @@ export function showUnifiedConfirm(
           : theme().text.feedback.success.base
 
       return (
-        <box flexDirection="column" gap={1} paddingLeft={1} paddingRight={1} paddingBottom={1} width="100%">
+        <box flexDirection="column" gap={1} paddingLeft={1} paddingRight={1} paddingTop={1} paddingBottom={1} width="100%">
           <DialogHeader
             context={context}
             title={options.title}
@@ -563,7 +566,7 @@ export function showUnifiedConfirm(
         </box>
       )
     })
-    applyLargeCentered(context)
+    applyCompactCentered(context)
   })
 }
 
@@ -599,7 +602,7 @@ export function showUnifiedAlert(
       }))
 
       return (
-        <box flexDirection="column" gap={1} paddingLeft={1} paddingRight={1} paddingBottom={1} width="100%">
+        <box flexDirection="column" gap={1} paddingLeft={1} paddingRight={1} paddingTop={1} paddingBottom={1} width="100%">
           <DialogHeader context={context} title={options.title} width={width()} onClose={finish} />
           <box paddingLeft={1} paddingRight={1}>
             <text fg={theme().text.base} wrapMode="word" selectable={false}>
@@ -632,7 +635,7 @@ export function showUnifiedAlert(
         </box>
       )
     })
-    applyLargeCentered(context)
+    applyCompactCentered(context)
   })
 }
 
@@ -646,7 +649,7 @@ export function showUnifiedProgress(
   context.ui.dialog.show(() => {
     const width = () => resolveDialogWidth(context)
     return (
-      <box flexDirection="column" gap={1} paddingLeft={1} paddingRight={1} paddingBottom={1} width="100%">
+      <box flexDirection="column" gap={1} paddingLeft={1} paddingRight={1} paddingTop={1} paddingBottom={1} width="100%">
         <DialogHeader
           context={context}
           title={title}
@@ -663,7 +666,7 @@ export function showUnifiedProgress(
       </box>
     )
   })
-  applyLargeCentered(context)
+  applyCompactCentered(context)
   return {
     update: (line: string) => {
       setMessage(line)
