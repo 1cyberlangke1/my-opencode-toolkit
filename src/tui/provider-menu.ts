@@ -67,7 +67,7 @@ export async function openProviderMenu(opts: ProviderMenuOptions): Promise<void>
 /**
  * 极简添加提供商向导（URL -> Key -> 自动匹配与拉取）。
  */
-async function startAddProviderWizard(opts: ProviderMenuOptions): Promise<void> {
+export async function startAddProviderWizard(opts: ProviderMenuOptions): Promise<void> {
   const { context, client, copy, rpcOptions } = opts
   const text = copy()
 

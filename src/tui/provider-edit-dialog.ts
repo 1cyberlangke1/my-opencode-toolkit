@@ -47,20 +47,24 @@ export async function editProviderDialog(
         value: "refetch",
       },
       {
-        title: `${text.provider.fieldName}: ${draft.name && draft.name.length > 0 ? draft.name : draft.id}`,
+        title: text.provider.fieldName,
         value: "name",
+        footer: draft.name && draft.name.length > 0 ? draft.name : draft.id,
       },
       {
-        title: `${text.provider.fieldBaseUrl}: ${draft.options.baseURL}`,
+        title: text.provider.fieldBaseUrl,
         value: "baseURL",
+        footer: draft.options.baseURL,
       },
       {
-        title: `${text.provider.fieldApiKey}: ${draft.options.apiKey && draft.options.apiKey.length > 0 ? "******" : text.provider.notSet}`,
+        title: text.provider.fieldApiKey,
         value: "apiKey",
+        footer: draft.options.apiKey && draft.options.apiKey.length > 0 ? "******" : text.provider.notSet,
       },
       {
-        title: `${text.provider.fieldNpm}: ${draft.npm}`,
+        title: text.provider.fieldNpm,
         value: "npm",
+        footer: draft.npm,
       },
       ...(!isNew
         ? [

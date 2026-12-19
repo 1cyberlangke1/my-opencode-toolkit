@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest"
 
+import { resolveMessages } from "../src/i18n/index.ts"
 import { DEFAULT_SETTINGS } from "../src/shared/settings.ts"
-import { SETTING_UI_BINDINGS } from "../src/tui/settings-bindings.ts"
+import { BOUND_SETTING_PATHS, SETTING_UI_BINDINGS } from "../src/tui/settings-bindings.ts"
+import { auditSettingsTabs } from "../src/tui/settings/kit-types.ts"
+import { buildSettingsTabs } from "../src/tui/settings/tabs.ts"
 
 /**
  * 输入：任意设置值与当前路径前缀。
@@ -35,5 +38,35 @@ describe("SETTING_UI_BINDINGS", () => {
       }
     }
     expect(SETTING_UI_BINDINGS.enabled.kind).toBe("ui-state")
+  })
+
+  it("buildSettingsTabs 覆盖全部 BOUND_SETTING_PATHS 且通过架构自检", () => {
+    for (const locale of ["zh", "en"] as const) {
+      const copy = resolveMessages(locale)
+      const tabs = buildSettingsTabs({
+        settings: DEFAULT_SETTINGS,
+        copy,
+        providers: [],
+        update: () => Promise.resolve(),
+        onOpenEditorNow: () => undefined,
+        onAddRule: () => undefined,
+        onEditRule: () => undefined,
+        onRestoreAttribution: () => undefined,
+        onAddProvider: () => undefined,
+        onEditProvider: () => undefined,
+      })
+
+      expect(auditSettingsTabs(tabs)).toEqual([])
+
+      const rowIds = new Set(tabs.flatMap((tab) => tab.rows.map((row) => row.id)))
+      for (const path of BOUND_SETTING_PATHS) {
+        expect(rowIds.has(path)).toBe(true)
+      }
+
+      // 计费守护图例必须解释底栏全部 8 个 emoji。
+      for (const icon of Object.values(copy.billing.icons)) {
+        expect(copy.menu.billingLegend).toContain(icon)
+      }
+    }
   })
 })

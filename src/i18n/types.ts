@@ -75,6 +75,16 @@ export type Messages = {
     readonly timeStepsSuffix: (steps: number) => string
     /** 计费守护子菜单。 */
     readonly billingGuard: string
+    /** 底栏计费守护 emoji 图例说明。 */
+    readonly billingLegend: string
+    /** 设置面板分页标题与分组头。 */
+    readonly tabFeatures: string
+    readonly tabUi: string
+    readonly tabCommit: string
+    readonly tabProviders: string
+    readonly footerHeader: string
+    readonly timeSecondsLabel: string
+    readonly timeStepsLabel: string
     /** 提交共作者署名子菜单。 */
     readonly commitAttribution: string
     readonly commitAttributionEnabled: string

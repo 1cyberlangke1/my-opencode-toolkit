@@ -114,6 +114,7 @@ function menuContext(
         show: () => {
           captured.shows += 1
         },
+        set: () => undefined,
         clear: () => {
           captured.clears += 1
         },
@@ -165,6 +166,7 @@ function setupContext(options: {
       rpc: () => ({
         settingsGet: () => Promise.resolve(initial),
         settingsSet: (next: Settings) => Promise.resolve(next),
+        providersGet: () => Promise.resolve({ ok: true, providers: [] }),
         panelGet: () =>
           Promise.resolve({
             goal: null,
@@ -193,6 +195,7 @@ function setupContext(options: {
         show: () => {
           captured.shows += 1
         },
+        set: () => undefined,
         clear: () => {
           captured.clears += 1
         },
@@ -241,50 +244,34 @@ const UP_TO_DATE: UpdateCheckResult = {
 }
 
 describe("更新入口", () => {
-  test("主菜单标题直接显示当前版本", async () => {
-    const text = resolveMessages("en")
+  test("执行设置命令通过 dialog.show 打开单窗双栏设置面板", async () => {
     const { context, layers, captured } = setupContext({ picks: [undefined], lang: "en" })
     const cleanup = await plugin.setup(context)
 
     layers[0]?.commands?.[0]?.run()
-    await waitFor(() => captured.selects.length >= 1)
+    await waitFor(() => captured.shows >= 1)
 
-    expect(captured.selects[0]?.options.at(-1)).toMatchObject({
-      title: `${text.menu.checkUpdates} v${PLUGIN_VERSION}`,
-      value: "update",
-    })
+    expect(captured.shows).toBe(1)
     await cleanup?.()
   })
 
-  test("新版确认框显示版本，取消后主菜单保留星标与 warning 色", async () => {
+  test("新版确认框显示版本，取消后通过 onResult 保留新版本状态供顶栏徽章展示", async () => {
     const text = resolveMessages("zh")
-    const originalFetch = globalThis.fetch
-    globalThis.fetch = (() =>
-      Promise.resolve(Response.json({ version: "9.9.9" }))) as typeof fetch
-    try {
-      const { context, layers, captured } = setupContext({
-        picks: ["update", undefined],
-        confirms: [false],
-        lang: "zh",
-      })
-      const cleanup = await plugin.setup(context)
+    const { context, captured } = menuContext([], [false])
+    const results: UpdateCheckResult[] = []
 
-      layers[0]?.commands?.[0]?.run()
-      await waitFor(() => captured.selects.length >= 2 && captured.confirms.length >= 1)
+    await createUpdateMenu(context, () => resolveMessages("zh"), {
+      deps: depsFor(NEW_VERSION),
+      onResult: (result) => {
+        results.push(result)
+      },
+    })()
 
-      expect(captured.confirms[0]).toMatchObject({
-        title: text.update.title,
-        message: text.update.confirm(PLUGIN_VERSION, "9.9.9"),
-      })
-      expect(captured.selects[1]?.options.at(-1)).toMatchObject({
-        title: `${text.menu.checkUpdates} v${PLUGIN_VERSION} *`,
-        footer: text.update.latestFooter("9.9.9"),
-        footerColor: COLORS.warning,
-      })
-      await cleanup?.()
-    } finally {
-      globalThis.fetch = originalFetch
-    }
+    expect(captured.confirms[0]).toMatchObject({
+      title: text.update.title,
+      message: text.update.confirm(PLUGIN_VERSION, "9.9.9"),
+    })
+    expect(results).toEqual([NEW_VERSION])
   })
 
   test("确认后原地显示进度，成功时关闭进度框并发成功 toast", async () => {

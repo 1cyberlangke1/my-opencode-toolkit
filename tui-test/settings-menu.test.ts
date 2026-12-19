@@ -1,99 +1,175 @@
 import { describe, expect, test } from "bun:test"
 
 import { resolveMessages } from "../src/i18n/index.ts"
-import { DEFAULT_SETTINGS } from "../src/shared/settings.ts"
-import { buildAppearanceOptions, buildFeatureOptions, summarizeOptionFooters } from "../src/tui/settings-menu.ts"
+import { DEFAULT_SETTINGS, type Settings } from "../src/shared/settings.ts"
+import { auditSettingsTabs, type SettingsRow } from "../src/tui/settings/kit-types.ts"
+import { buildSettingsTabs } from "../src/tui/settings/tabs.ts"
 
-describe("buildFeatureOptions + summarizeOptionFooters", () => {
-  test("顺序与 footer 与既有功能摘要一致", () => {
-    const text = resolveMessages("zh")
-    const onOff = (value: boolean): string => (value ? text.menu.on : text.menu.off)
-    const options = buildFeatureOptions(DEFAULT_SETTINGS, text)
-    expect(options.map((option) => option.value)).toEqual([
-      "scheduling",
-      "time",
-      "notifications",
-      "editor",
-      "commitAttribution",
-      "provider",
-      "goal",
-    ])
-    expect(options.map((option) => option.footer)).toEqual([
-      onOff(DEFAULT_SETTINGS.scheduling.enabled),
-      onOff(DEFAULT_SETTINGS.time.enabled),
-      onOff(DEFAULT_SETTINGS.notification.enabled),
-      onOff(DEFAULT_SETTINGS.editor.enabled),
-      onOff(DEFAULT_SETTINGS.commitAttribution.enabled),
-      undefined,
-      onOff(DEFAULT_SETTINGS.goal.enabled),
-    ])
-    expect(summarizeOptionFooters(options)).toBe(
-      [
-        onOff(DEFAULT_SETTINGS.scheduling.enabled),
-        onOff(DEFAULT_SETTINGS.time.enabled),
-        onOff(DEFAULT_SETTINGS.notification.enabled),
-        onOff(DEFAULT_SETTINGS.editor.enabled),
-        onOff(DEFAULT_SETTINGS.commitAttribution.enabled),
-        onOff(DEFAULT_SETTINGS.goal.enabled),
-      ].join(" · "),
-    )
-  })
+function makeTabsHarness(initial: Settings = DEFAULT_SETTINGS, locale: "zh" | "en" = "zh") {
+  let current = initial
+  const updates: Settings[] = []
+  let openEditorCount = 0
+  const copy = resolveMessages(locale)
 
-  test("开关变化时摘要随选项自动变化", () => {
-    const text = resolveMessages("en")
-    const onOff = (value: boolean): string => (value ? text.menu.on : text.menu.off)
-    const modified = {
-      ...DEFAULT_SETTINGS,
-      scheduling: { ...DEFAULT_SETTINGS.scheduling, enabled: false },
-      goal: { ...DEFAULT_SETTINGS.goal, enabled: true },
+  const build = () =>
+    buildSettingsTabs({
+      settings: current,
+      copy,
+      providers: [
+        {
+          id: "deepseek",
+          name: "DeepSeek",
+          apiUrl: "https://api.deepseek.com",
+          apiKey: "sk-test",
+          models: { "deepseek-chat": { name: "DeepSeek Chat" } },
+        },
+      ],
+      update: async (next) => {
+        updates.push(next)
+        current = next
+      },
+      onOpenEditorNow: () => {
+        openEditorCount += 1
+      },
+      onAddRule: () => undefined,
+      onEditRule: () => undefined,
+      onRestoreAttribution: () => undefined,
+      onAddProvider: () => undefined,
+      onEditProvider: () => undefined,
+    })
+
+  const findRow = (id: string): SettingsRow => {
+    const found = build()
+      .flatMap((tab) => tab.rows)
+      .find((row) => row.id === id)
+    if (found === undefined) throw new Error(`row not found: ${id}`)
+    return found
+  }
+
+  return {
+    copy,
+    build,
+    findRow,
+    updates,
+    getCurrent: () => current,
+    getOpenEditorCount: () => openEditorCount,
+  }
+}
+
+describe("buildSettingsTabs (single-window two-pane)", () => {
+  test("四个分页完整且通过 auditSettingsTabs 自检", () => {
+    for (const locale of ["zh", "en"] as const) {
+      const h = makeTabsHarness(DEFAULT_SETTINGS, locale)
+      const tabs = h.build()
+      expect(tabs.map((tab) => tab.id)).toEqual(["features", "ui", "commitAttribution", "providers"])
+      expect(auditSettingsTabs(tabs)).toEqual([])
     }
-    expect(summarizeOptionFooters(buildFeatureOptions(modified, text))).toBe(
-      [
-        onOff(false),
-        onOff(modified.time.enabled),
-        onOff(modified.notification.enabled),
-        onOff(modified.editor.enabled),
-        onOff(modified.commitAttribution.enabled),
-        onOff(true),
-      ].join(" · "),
-    )
-  })
-})
-
-describe("buildAppearanceOptions + summarizeOptionFooters", () => {
-  test("顺序与 footer 与既有界面摘要一致", () => {
-    const text = resolveMessages("zh")
-    const onOff = (value: boolean): string => (value ? text.menu.on : text.menu.off)
-    const options = buildAppearanceOptions(DEFAULT_SETTINGS, text)
-    expect(options.map((option) => option.value)).toEqual(["language", "sidebar", "contextStats", "billingGuard"])
-    expect(options.map((option) => option.footer)).toEqual([
-      DEFAULT_SETTINGS.lang,
-      undefined,
-      onOff(DEFAULT_SETTINGS.contextStats.enabled),
-      onOff(DEFAULT_SETTINGS.billingGuard.enabled),
-    ])
-    expect(summarizeOptionFooters(options)).toBe(
-      `${DEFAULT_SETTINGS.lang} · ${onOff(DEFAULT_SETTINGS.contextStats.enabled)} · ${onOff(DEFAULT_SETTINGS.billingGuard.enabled)}`,
-    )
   })
 
-  test("语言或上下文统计开关变化时摘要随选项自动变化", () => {
-    const text = resolveMessages("en")
-    const modified = {
-      ...DEFAULT_SETTINGS,
-      lang: "en" as const,
-      contextStats: { ...DEFAULT_SETTINGS.contextStats, enabled: false },
+  test("语言设置使用 select 行，避免写死在 segment 里", () => {
+    const h = makeTabsHarness(DEFAULT_SETTINGS, "zh")
+    const row = h.findRow("lang")
+    expect(row.kind).toBe("select")
+    if (row.kind !== "select") return
+    expect(row.options.map((opt) => opt.value)).toEqual(["auto", "zh", "en"])
+    row.onChange("en")
+    expect(h.getCurrent().lang).toBe("en")
+  })
+
+  test("计费守护下方内嵌底栏 emoji 图例 NoteRow，解释全部 8 个图标", () => {
+    const h = makeTabsHarness(DEFAULT_SETTINGS, "zh")
+    const note = h.findRow("note-billing-legend")
+    expect(note.kind).toBe("note")
+    if (note.kind !== "note") return
+    for (const icon of Object.values(h.copy.billing.icons)) {
+      expect(note.text).toContain(icon)
     }
-    expect(summarizeOptionFooters(buildAppearanceOptions(modified, text))).toBe(
-      `en · ${text.menu.off} · ${text.menu.on}`,
-    )
   })
-})
 
-describe("summarizeOptionFooters", () => {
-  test("跳过缺失与空 footer，无非空项时为空字符串", () => {
-    expect(summarizeOptionFooters([{ footer: "a" }, {}, { footer: "" }, { footer: "b" }])).toBe("a · b")
-    expect(summarizeOptionFooters([])).toBe("")
-    expect(summarizeOptionFooters([{}, { footer: "" }])).toBe("")
+  test("父功能关闭时侧栏子项置灰但仍可切换写回", async () => {
+    const h = makeTabsHarness({
+      ...DEFAULT_SETTINGS,
+      goal: { ...DEFAULT_SETTINGS.goal, enabled: false, showInSidebar: true },
+    })
+    const row = h.findRow("goal.showInSidebar")
+    expect(row.kind).toBe("toggle")
+    if (row.kind !== "toggle") return
+    expect(row.dimmed).toBe(true)
+    await row.onToggle()
+    expect(h.getCurrent().goal.showInSidebar).toBe(false)
+  })
+
+  test("时间感知：步进、模式切换与非法间隔/时区校验", async () => {
+    const h = makeTabsHarness(DEFAULT_SETTINGS, "zh")
+
+    const intervalRow = h.findRow("time.intervalSeconds")
+    expect(intervalRow.kind).toBe("stepper")
+    if (intervalRow.kind === "stepper") {
+      expect(intervalRow.parse?.("20s")).toBeUndefined()
+      const parsed = intervalRow.parse?.("5m")
+      expect(parsed).toBe(300)
+      if (parsed !== undefined) await intervalRow.onCommit?.(parsed)
+      expect(h.getCurrent().time.intervalSeconds).toBe(300)
+    }
+
+    const modeRow = h.findRow("time.mode")
+    expect(modeRow.kind).toBe("segment")
+    if (modeRow.kind === "segment") {
+      await modeRow.onChange("steps")
+      expect(h.getCurrent().time.mode).toBe("steps")
+    }
+
+    const stepsRow = h.findRow("time.intervalSteps")
+    expect(stepsRow.kind).toBe("stepper")
+    if (stepsRow.kind === "stepper") {
+      expect(stepsRow.parse?.("0")).toBeUndefined()
+      const parsed = stepsRow.parse?.("5")
+      expect(parsed).toBe(5)
+      if (parsed !== undefined) await stepsRow.onCommit?.(parsed)
+      expect(h.getCurrent().time.intervalSteps).toBe(5)
+    }
+
+    const formatRow = h.findRow("time.format")
+    if (formatRow.kind === "text") {
+      expect(formatRow.validate?.("   ")).toBeDefined()
+      await formatRow.onCommit("HH:mm:ss")
+      expect(h.getCurrent().time.format).toBe("HH:mm:ss")
+    }
+
+    const tzRow = h.findRow("time.timezone")
+    if (tzRow.kind === "text") {
+      expect(tzRow.validate?.("Not/AZone")).toBe(h.copy.menu.timeInvalidTimezone)
+      expect(tzRow.validate?.("Asia/Shanghai")).toBeUndefined()
+      await tzRow.onCommit("Asia/Shanghai")
+      expect(h.getCurrent().time.timezone).toBe("Asia/Shanghai")
+    }
+  })
+
+  test("外部编辑器：修改命令、切换提示与立即打开", async () => {
+    const h = makeTabsHarness(DEFAULT_SETTINGS, "zh")
+    const cmdRow = h.findRow("editor.command")
+    if (cmdRow.kind === "text") {
+      await cmdRow.onCommit("code --wait")
+      expect(h.getCurrent().editor.command).toBe("code --wait")
+    }
+    const hintRow = h.findRow("editor.showHint")
+    if (hintRow.kind === "toggle") {
+      await hintRow.onToggle()
+      expect(h.getCurrent().editor.showHint).toBe(false)
+    }
+    const openRow = h.findRow("editor-open-now")
+    if (openRow.kind === "action") {
+      await openRow.onRun()
+      expect(h.getOpenEditorCount()).toBe(1)
+    }
+  })
+
+  test("提供商分页渲染已有提供商与新增入口", () => {
+    const h = makeTabsHarness(DEFAULT_SETTINGS, "zh")
+    const providersTab = h.build().find((tab) => tab.id === "providers")
+    expect(providersTab).toBeDefined()
+    const ids = providersTab?.rows.map((row) => row.id) ?? []
+    expect(ids).toContain("provider-deepseek")
+    expect(ids).toContain("provider-add")
   })
 })

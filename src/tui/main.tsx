@@ -13,7 +13,7 @@ import type { UpdateCheckResult } from "../shared/update.ts"
 import { BillingFooter } from "./billing.tsx"
 import { ContextStats } from "./context-stats.tsx"
 import { Sidebar, type SidebarSection } from "./sidebar.tsx"
-import { createSettingsMenu } from "./settings-menu.ts"
+import { createSettingsMenu } from "./settings-menu.tsx"
 
 export { createUpdateMenu } from "./update-menu.tsx"
 export type { UpdateDeps } from "./update-menu.tsx"
