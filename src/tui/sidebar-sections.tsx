@@ -45,57 +45,71 @@ export type SidebarSectionView = {
   readonly toggleSubagent: (subagent: PanelSubagent) => void
 }
 
-/** 输入：侧栏视图；输出：定时任务分区。预期：仅 section 为 scheduling 且开关开启且有任务时渲染。 */
+/** 输入：侧栏视图；输出：定时任务分区。预期：仅在有定时任务/循环或开启侧栏自动清理倒计时时渲染。 */
 export function SchedulingSection(props: { readonly view: SidebarSectionView }) {
   const { settings, copy, panel, schedulingOpen, toggleScheduling, sectionHeader, jobSchedule, muted, base, now } = props.view
+  const showJobsOrLoops = () =>
+    settings().scheduling.enabled &&
+    settings().scheduling.showInSidebar &&
+    ((panel()?.jobs.length ?? 0) > 0 || (panel()?.loops.length ?? 0) > 0)
+  const showSessionCleanup = () =>
+    settings().sessionCleanup.enabled &&
+    settings().sessionCleanup.showInSidebar &&
+    panel()?.sessionPruneNextAt !== undefined
   return (
-          <Show
-            when={
-              settings().scheduling.enabled &&
-              settings().scheduling.showInSidebar &&
-              ((panel()?.jobs.length ?? 0) > 0 || (panel()?.loops.length ?? 0) > 0)
-            }
-          >
+          <Show when={showJobsOrLoops() || showSessionCleanup()}>
             <box flexDirection="column" gap={0}>
               {sectionHeader(copy().panel.scheduling, schedulingOpen(), () => {
                 toggleScheduling()
               })}
               <Show when={schedulingOpen()}>
                 <box paddingLeft={2} flexDirection="column" gap={0}>
-                  <For each={capList(panel()?.jobs ?? [], MAX_VISIBLE_SCHEDULES).visible}>
-                    {(job) => (
-                      <box flexDirection="column" gap={0}>
-                        <text>
-                          <span style={{ fg: muted() }}>⏰ </span>
-                          <span style={{ fg: base() }}>{jobSchedule(job)}</span>
-                          <span style={{ fg: muted() }}> · {copy().panel.next} </span>
-                          <span style={{ fg: countdownColor((job.nextRunAt ?? now()) - now()) }}>
-                            {formatCountdown((job.nextRunAt ?? now()) - now())}
-                          </span>
-                        </text>
-                        <text fg={muted()}>{`  ${truncate(job.prompt, 18)}`}</text>
-                      </box>
-                    )}
-                  </For>
-                  <Show when={capList(panel()?.jobs ?? [], MAX_VISIBLE_SCHEDULES).hidden > 0}>
-                    <text fg={muted()}>{moreLabel(capList(panel()?.jobs ?? [], MAX_VISIBLE_SCHEDULES).hidden, copy().panel.more)}</text>
+                  <Show when={showJobsOrLoops()}>
+                    <For each={capList(panel()?.jobs ?? [], MAX_VISIBLE_SCHEDULES).visible}>
+                      {(job) => (
+                        <box flexDirection="column" gap={0}>
+                          <text>
+                            <span style={{ fg: muted() }}>⏰ </span>
+                            <span style={{ fg: base() }}>{jobSchedule(job)}</span>
+                            <span style={{ fg: muted() }}> · {copy().panel.next} </span>
+                            <span style={{ fg: countdownColor((job.nextRunAt ?? now()) - now()) }}>
+                              {formatCountdown((job.nextRunAt ?? now()) - now())}
+                            </span>
+                          </text>
+                          <text fg={muted()}>{`  ${truncate(job.prompt, 18)}`}</text>
+                        </box>
+                      )}
+                    </For>
+                    <Show when={capList(panel()?.jobs ?? [], MAX_VISIBLE_SCHEDULES).hidden > 0}>
+                      <text fg={muted()}>{moreLabel(capList(panel()?.jobs ?? [], MAX_VISIBLE_SCHEDULES).hidden, copy().panel.more)}</text>
+                    </Show>
+                    <For each={capList(panel()?.loops ?? [], MAX_VISIBLE_SCHEDULES).visible}>
+                      {(loop) => (
+                        <box flexDirection="column" gap={0}>
+                          <text>
+                            <span style={{ fg: muted() }}>🔁 </span>
+                            <span style={{ fg: muted() }}>{copy().panel.next} </span>
+                            <span style={{ fg: countdownColor((loop.nextFireAt ?? now()) - now()) }}>
+                              {formatCountdown((loop.nextFireAt ?? now()) - now())}
+                            </span>
+                          </text>
+                          <text fg={muted()}>{`  ${truncate(loop.prompt, 18)}`}</text>
+                        </box>
+                      )}
+                    </For>
+                    <Show when={capList(panel()?.loops ?? [], MAX_VISIBLE_SCHEDULES).hidden > 0}>
+                      <text fg={muted()}>{moreLabel(capList(panel()?.loops ?? [], MAX_VISIBLE_SCHEDULES).hidden, copy().panel.more)}</text>
+                    </Show>
                   </Show>
-                  <For each={capList(panel()?.loops ?? [], MAX_VISIBLE_SCHEDULES).visible}>
-                    {(loop) => (
-                      <box flexDirection="column" gap={0}>
-                        <text>
-                          <span style={{ fg: muted() }}>🔁 </span>
-                          <span style={{ fg: muted() }}>{copy().panel.next} </span>
-                          <span style={{ fg: countdownColor((loop.nextFireAt ?? now()) - now()) }}>
-                            {formatCountdown((loop.nextFireAt ?? now()) - now())}
-                          </span>
-                        </text>
-                        <text fg={muted()}>{`  ${truncate(loop.prompt, 18)}`}</text>
-                      </box>
-                    )}
-                  </For>
-                  <Show when={capList(panel()?.loops ?? [], MAX_VISIBLE_SCHEDULES).hidden > 0}>
-                    <text fg={muted()}>{moreLabel(capList(panel()?.loops ?? [], MAX_VISIBLE_SCHEDULES).hidden, copy().panel.more)}</text>
+                  <Show when={showSessionCleanup()}>
+                    <text>
+                      <span style={{ fg: muted() }}>🧹 </span>
+                      <span style={{ fg: base() }}>{copy().panel.sessionCleanup}</span>
+                      <span style={{ fg: muted() }}> · {copy().panel.next} </span>
+                      <span style={{ fg: countdownColor((panel()?.sessionPruneNextAt ?? now()) - now()) }}>
+                        {formatCountdown((panel()?.sessionPruneNextAt ?? now()) - now())}
+                      </span>
+                    </text>
                   </Show>
                 </box>
               </Show>

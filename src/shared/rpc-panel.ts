@@ -106,6 +106,7 @@ export const PanelOutputJson = {
     jobs: { type: "array", items: PanelJobJson },
     stats: PanelStatsJson,
     subagents: { type: "array", items: PanelSubagentJson },
+    sessionPruneNextAt: { type: "number" },
   },
   required: ["loops", "jobs", "stats", "subagents"],
   additionalProperties: false,

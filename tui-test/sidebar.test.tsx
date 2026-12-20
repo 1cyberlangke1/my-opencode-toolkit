@@ -233,4 +233,90 @@ describe("sidebar panel", () => {
     ).toBe(false)
   })
 
+  test("自动清理倒计时默认关闭，显式开启且自动清理启用时在侧栏显示", async () => {
+    const emptySchedulePanel: PanelData = {
+      ...PANEL,
+      jobs: [],
+      loops: [],
+      sessionPruneNextAt: Date.now() + 90 * 60_000,
+    }
+
+    // 1. 默认 showInSidebar=false：即使 sessionCleanup.enabled=true 也不显示倒计时
+    const [hiddenSettings] = createSignal<Settings>({
+      ...DEFAULT_SETTINGS,
+      lang: "en",
+      sessionCleanup: { enabled: true, retentionDays: 30, showInSidebar: false },
+    })
+    const hiddenApp = await testRender(
+      () => (
+        <Sidebar
+          context={fakeContext({ ...PANEL, sessionPruneNextAt: Date.now() + 90 * 60_000 })}
+          sessionID="ses_test"
+          settings={hiddenSettings}
+          copy={() => resolveMessages("en")}
+          section="scheduling"
+        />
+      ),
+      { width: 80, height: 20 },
+    )
+    try {
+      const frame = await hiddenApp.waitForFrame((text) => text.includes("Scheduled"))
+      expect(frame).not.toContain("Auto-prune")
+    } finally {
+      await hiddenApp.dispose()
+    }
+
+    // 2. 开启 showInSidebar=true 且 sessionCleanup.enabled=true：即便无 cron/loop 也渲染倒计时
+    const [shownSettings] = createSignal<Settings>({
+      ...DEFAULT_SETTINGS,
+      lang: "en",
+      sessionCleanup: { enabled: true, retentionDays: 30, showInSidebar: true },
+    })
+    const shownApp = await testRender(
+      () => (
+        <Sidebar
+          context={fakeContext(emptySchedulePanel)}
+          sessionID="ses_test"
+          settings={shownSettings}
+          copy={() => resolveMessages("en")}
+          section="scheduling"
+        />
+      ),
+      { width: 80, height: 20 },
+    )
+    try {
+      const frame = await shownApp.waitForFrame((text) => text.includes("Auto-prune"))
+      expect(frame).toContain("Scheduled")
+      expect(frame).toContain("Auto-prune")
+      expect(frame).toContain("next")
+    } finally {
+      await shownApp.dispose()
+    }
+
+    // 3. sessionCleanup.enabled=false 时即使 showInSidebar=true 也不显示倒计时
+    const [disabledSettings] = createSignal<Settings>({
+      ...DEFAULT_SETTINGS,
+      lang: "en",
+      sessionCleanup: { enabled: false, retentionDays: 30, showInSidebar: true },
+    })
+    const disabledApp = await testRender(
+      () => (
+        <Sidebar
+          context={fakeContext({ ...PANEL, sessionPruneNextAt: Date.now() + 90 * 60_000 })}
+          sessionID="ses_test"
+          settings={disabledSettings}
+          copy={() => resolveMessages("en")}
+          section="scheduling"
+        />
+      ),
+      { width: 80, height: 20 },
+    )
+    try {
+      const frame = await disabledApp.waitForFrame((text) => text.includes("Scheduled"))
+      expect(frame).not.toContain("Auto-prune")
+    } finally {
+      await disabledApp.dispose()
+    }
+  })
+
 })

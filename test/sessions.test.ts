@@ -132,14 +132,20 @@ describe("sessions helpers", () => {
   })
 
   it("normalizeSettings 正确归一化 sessionCleanup 字段", () => {
-    expect(DEFAULT_SETTINGS.sessionCleanup).toEqual({ enabled: false, retentionDays: 30 })
+    expect(DEFAULT_SETTINGS.sessionCleanup).toEqual({
+      enabled: false,
+      retentionDays: 30,
+      showInSidebar: false,
+    })
     expect(normalizeSettings({ sessionCleanup: { enabled: true, retentionDays: 14 } }).sessionCleanup).toEqual({
       enabled: true,
       retentionDays: 14,
+      showInSidebar: false,
     })
-    expect(normalizeSettings({ sessionCleanup: { enabled: "yes", retentionDays: 0 } }).sessionCleanup).toEqual({
+    expect(normalizeSettings({ sessionCleanup: { enabled: "yes", retentionDays: 0, showInSidebar: "yes" } }).sessionCleanup).toEqual({
       enabled: false,
       retentionDays: 30,
+      showInSidebar: false,
     })
   })
 })
@@ -245,30 +251,96 @@ describe("listManagedSessions / deleteManagedSession / pruneExpiredSessions", ()
 
     let currentSettings: Settings = {
       ...DEFAULT_SETTINGS,
-      sessionCleanup: { enabled: false, retentionDays: 30 },
+      sessionCleanup: { enabled: false, retentionDays: 30, showInSidebar: false },
     }
+    let clock = NOW
     const scheduler = createSessionPruneScheduler({
       sessionApi: api,
       readSettings: () => Promise.resolve(currentSettings),
       initialDelayMs: 60_000,
-      intervalMs: 60_000,
-      now: () => NOW,
+      intervalMs: 3600_000,
+      now: () => clock,
     })
 
     try {
+      expect(scheduler.nextRunAt()).toBe(NOW + 60_000)
       expect(await scheduler.runNow()).toBeUndefined()
       expect(removed).toEqual([])
+      expect(scheduler.nextRunAt()).toBe(NOW + 3600_000)
 
+      clock = NOW + 10_000
       currentSettings = {
         ...DEFAULT_SETTINGS,
-        sessionCleanup: { enabled: true, retentionDays: 30 },
+        sessionCleanup: { enabled: true, retentionDays: 30, showInSidebar: true },
       }
       const result = await scheduler.runNow()
       expect(result?.ok).toBe(true)
       expect(result?.deletedIDs).toEqual(["ses_old"])
       expect(removed).toEqual(["ses_old"])
+      expect(scheduler.nextRunAt()).toBe(clock + 3600_000)
     } finally {
       scheduler.dispose()
     }
+    expect(scheduler.nextRunAt()).toBeUndefined()
+  })
+
+  it("pruneExpiredSessions 支持并发删除与 onProgress 进度回调（含失败项统计）", async () => {
+    const expired = Array.from({ length: 6 }, (_, i) =>
+      fakeSession({
+        id: `ses_old_${String(i)}`,
+        title: `Old ${String(i)}`,
+        created: NOW - 60 * DAY_MS,
+        updated: NOW - 45 * DAY_MS,
+      }),
+    )
+
+    let activeCount = 0
+    let maxActiveCount = 0
+    const api: SessionApiLike = {
+      list: (opts) => Promise.resolve({ data: opts?.archived === true ? [] : expired, cursor: {} }),
+      get: ({ sessionID }) => {
+        const hit = expired.find((s) => s.id === sessionID)
+        if (hit === undefined) return Promise.reject(new Error("not found"))
+        return Promise.resolve(hit)
+      },
+      remove: async ({ sessionID }) => {
+        activeCount += 1
+        if (activeCount > maxActiveCount) maxActiveCount = activeCount
+        await new Promise((resolve) => setTimeout(resolve, 10))
+        activeCount -= 1
+        if (sessionID === "ses_old_2") {
+          throw new Error("boom")
+        }
+      },
+    }
+
+    const events: { done: number; total: number; deleted: number; failed: number }[] = []
+    const res = await pruneExpiredSessions(api, {
+      retentionDays: 30,
+      nowMs: NOW,
+      concurrency: 3,
+      onProgress: (ev) => {
+        events.push({ ...ev })
+      },
+    })
+
+    expect(res.ok).toBe(false)
+    expect(res.matchedCount).toBe(6)
+    expect(res.deletedIDs).toHaveLength(5)
+    expect(res.failedCount).toBe(1)
+    expect(maxActiveCount).toBeGreaterThan(1)
+    expect(maxActiveCount).toBeLessThanOrEqual(3)
+    expect(events.length).toBeGreaterThanOrEqual(2)
+    expect(events[0]).toEqual({ done: 0, total: 6, deleted: 0, failed: 0 })
+    expect(events[events.length - 1]).toEqual({ done: 6, total: 6, deleted: 5, failed: 1 })
+  })
+
+  it("sessionCleanup.showInSidebar 默认关闭，normalizeSettings 正确归一化", () => {
+    expect(DEFAULT_SETTINGS.sessionCleanup.showInSidebar).toBe(false)
+    expect(normalizeSettings({}).sessionCleanup.showInSidebar).toBe(false)
+    expect(
+      normalizeSettings({ sessionCleanup: { enabled: true, retentionDays: 14, showInSidebar: true } })
+        .sessionCleanup,
+    ).toEqual({ enabled: true, retentionDays: 14, showInSidebar: true })
   })
 })

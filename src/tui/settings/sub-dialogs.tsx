@@ -56,7 +56,7 @@ export type UnifiedAlertOptions = {
 }
 
 export type UnifiedProgressHandle = {
-  readonly update: (line: string) => void
+  readonly update: (line: string, ratio?: number) => void
   readonly close: () => void
 }
 
@@ -575,15 +575,39 @@ export function showUnifiedAlert(
   ).then(() => undefined)
 }
 
-/** 统一风格原地刷新进度框。 */
+const PROGRESS_PARTIAL_BLOCKS = [" ", "▏", "▎", "▍", "▌", "▋", "▊", "▉"] as const
+
+/** 按 1/8 格亚字符精度拼出已填充段与剩余段，保证进度条平滑推进。 */
+function formatProgressBar(ratio: number, cells: number): { readonly filled: string; readonly rest: string; readonly pct: string } {
+  const clamped = Math.min(1, Math.max(0, ratio))
+  const total = Math.max(8, cells)
+  const exact = clamped * total
+  const full = Math.floor(exact)
+  const partialIdx = Math.floor((exact - full) * 8)
+  const hasPartial = full < total && partialIdx > 0
+  const filled = `${"█".repeat(full)}${hasPartial ? (PROGRESS_PARTIAL_BLOCKS[partialIdx] ?? "") : ""}`
+  const restCount = Math.max(0, total - full - (hasPartial ? 1 : 0))
+  const rest = "░".repeat(restCount)
+  const pct = `${Math.round(clamped * 100).toString().padStart(3, " ")}%`
+  return { filled, rest, pct }
+}
+
+/** 统一风格原地刷新进度框（可选带实时进度条与百分比）。 */
 export function showUnifiedProgress(
   context: Context,
   title: string,
   initial: string,
+  initialRatio?: number,
 ): UnifiedProgressHandle {
   const [message, setMessage] = createSignal(initial)
+  const [ratio, setRatio] = createSignal<number | undefined>(initialRatio)
   context.ui.dialog.show(() => {
     const width = () => resolveDialogWidth(context)
+    const barCells = () => Math.max(12, Math.min(36, width() - 12))
+    const bar = () => {
+      const current = ratio()
+      return current === undefined ? undefined : formatProgressBar(current, barCells())
+    }
     return (
       <box flexDirection="column" gap={1} paddingLeft={1} paddingRight={1} paddingBottom={1} width="100%">
         <DialogHeader
@@ -599,13 +623,27 @@ export function showUnifiedProgress(
             {message()}
           </text>
         </box>
+        <Show when={bar()}>
+          {(parts) => (
+            <box flexDirection="row" gap={1} paddingLeft={1} paddingRight={1}>
+              <text wrapMode="none" selectable={false}>
+                <span style={{ fg: context.theme.text.feedback.info.base }}>{parts().filled}</span>
+                <span style={{ fg: context.theme.text.muted }}>{parts().rest}</span>
+              </text>
+              <text fg={context.theme.text.base} wrapMode="none" selectable={false}>
+                {parts().pct}
+              </text>
+            </box>
+          )}
+        </Show>
       </box>
     )
   })
   applyCompactCentered(context)
   return {
-    update: (line: string) => {
+    update: (line: string, nextRatio?: number) => {
       setMessage(line)
+      if (nextRatio !== undefined) setRatio(nextRatio)
     },
     close: () => {
       context.ui.dialog.clear()

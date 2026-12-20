@@ -82,3 +82,16 @@ export const SessionsPruneOutputJson = {
   required: ["ok", "retentionDays", "matchedCount", "deletedIDs", "skippedRunning", "failedCount"],
   additionalProperties: false,
 } as const
+
+/** 批量清理过期会话的实时进度事件。 */
+export const SessionsPruneProgressEventJson = {
+  type: "object",
+  properties: {
+    done: { type: "number" },
+    total: { type: "number" },
+    deleted: { type: "number" },
+    failed: { type: "number" },
+  },
+  required: ["done", "total", "deleted", "failed"],
+  additionalProperties: false,
+} as const

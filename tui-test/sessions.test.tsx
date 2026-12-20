@@ -164,6 +164,9 @@ describe("TUI /sessions 交互流", () => {
           failedCount: 0,
         })
       },
+      events: {
+        on: () => () => undefined,
+      },
     } as unknown as ToolkitRpcClient
 
     const copy = () => resolveMessages("zh")
@@ -227,6 +230,121 @@ describe("TUI /sessions 交互流", () => {
     expect(sessions.map((s) => s.id)).toEqual(["ses_run"])
 
     // 4. Esc 退出会话管理弹窗
+    harness.press("escape")
+    await flush()
+    await menuPromise
+    rendered.renderer.destroy()
+  })
+
+  test("批量清理确认后立即切到带进度条的进度框，并随进度事件实时刷新", async () => {
+    const harness = createHarness()
+    let sessions: ManagedSessionSummary[] = [
+      {
+        id: "ses_old_1",
+        title: "Old One",
+        directory: "/work/1",
+        createdAt: NOW - 60 * DAY_MS,
+        updatedAt: NOW - 50 * DAY_MS,
+        archived: false,
+        running: false,
+        totalTokens: 100,
+      },
+      {
+        id: "ses_old_2",
+        title: "Old Two",
+        directory: "/work/2",
+        createdAt: NOW - 60 * DAY_MS,
+        updatedAt: NOW - 40 * DAY_MS,
+        archived: false,
+        running: false,
+        totalTokens: 100,
+      },
+    ]
+
+    let emitProgress: ((event: { readonly data: { readonly done: number; readonly total: number; readonly deleted: number; readonly failed: number } }) => void) | undefined
+    let releasePrune: (() => void) | undefined
+    const pruneGate = new Promise<void>((resolve) => {
+      releasePrune = resolve
+    })
+
+    const client = {
+      sessionsList: () => Promise.resolve({ ok: true, sessions: [...sessions] }),
+      sessionDelete: () => Promise.resolve({ ok: true }),
+      sessionsPrune: async ({ retentionDays, dryRun }: { readonly retentionDays?: number; readonly dryRun?: boolean }) => {
+        if (dryRun === true) {
+          return {
+            ok: true,
+            retentionDays: retentionDays ?? 30,
+            matchedCount: sessions.length,
+            deletedIDs: [],
+            skippedRunning: 0,
+            failedCount: 0,
+          }
+        }
+        await pruneGate
+        const deletedIDs = sessions.map((s) => s.id)
+        sessions = []
+        return {
+          ok: true,
+          retentionDays: retentionDays ?? 30,
+          matchedCount: deletedIDs.length,
+          deletedIDs,
+          skippedRunning: 0,
+          failedCount: 0,
+        }
+      },
+      events: {
+        on: (name: string, handler: typeof emitProgress) => {
+          if (name === "sessionsPruneProgress") emitProgress = handler
+          return () => {
+            if (name === "sessionsPruneProgress") emitProgress = undefined
+          }
+        },
+      },
+    } as unknown as ToolkitRpcClient
+
+    const copy = () => resolveMessages("zh")
+    const rendered = await testRender(() => <harness.Root />, { width: 92, height: 30 })
+
+    const menuPromise = openSessionMenu({
+      context: harness.context,
+      client,
+      copy,
+      rpcOptions: () => ({}),
+      getRetentionDays: () => 30,
+      now: () => NOW,
+    })
+
+    await flush()
+    // 打开批量清理确认框并确认
+    harness.press("enter")
+    await flush()
+    harness.press("left")
+    harness.press("enter")
+    await flush()
+    await rendered.renderOnce()
+
+    // 确认后应立刻切换到进度框（0/2、0%、进度条），不再停在确认删除按钮上
+    const initialProgressFrame = rendered.captureCharFrame()
+    expect(initialProgressFrame).toContain("正在清理旧会话 (0/2)")
+    expect(initialProgressFrame).toContain("0%")
+    expect(initialProgressFrame).toContain("░")
+    expect(initialProgressFrame).not.toContain("确认删除")
+
+    // 收到 1/2 进度事件后实时推进到 50% 并出现已填充进度块
+    emitProgress?.({ data: { done: 1, total: 2, deleted: 1, failed: 0 } })
+    await flush()
+    await rendered.renderOnce()
+    const midProgressFrame = rendered.captureCharFrame()
+    expect(midProgressFrame).toContain("正在清理旧会话 (1/2)")
+    expect(midProgressFrame).toContain("50%")
+    expect(midProgressFrame).toContain("█")
+
+    // 放行完成清理，关闭进度框并弹成功提示
+    releasePrune?.()
+    await flush()
+    expect(harness.toasts.some((t) => t.message.includes("已清理 2 条旧会话"))).toBe(true)
+
     harness.press("escape")
     await flush()
     await menuPromise

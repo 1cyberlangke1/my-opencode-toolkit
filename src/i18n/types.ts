@@ -43,6 +43,7 @@ export type Messages = {
     /** 会话管理与定时自动清理。 */
     readonly sessionCleanup: string
     readonly sessionCleanupRetentionDays: string
+    readonly sessionCleanupShowInSidebar: string
     readonly sessionCleanupDaysSuffix: (days: number) => string
     readonly sessionCleanupManageNow: string
     /** 时间感知子菜单。 */
@@ -112,6 +113,7 @@ export type Messages = {
   readonly panel: {
     readonly noTools: string
     readonly scheduling: string
+    readonly sessionCleanup: string
     readonly next: string
     readonly hitRate: string
     readonly input: string
@@ -225,11 +227,13 @@ export type Messages = {
     readonly pruneMatchedDetail: (count: number) => string
     readonly pruneNone: (days: number) => string
     readonly pruneConfirm: (count: number, days: number) => string
+    readonly pruneRunning: (done: number, total: number) => string
     readonly pruneSuccess: (count: number) => string
     readonly prunePartial: (deleted: number, failed: number) => string
     readonly pruneFailed: string
     readonly deleteTitle: string
     readonly deleteConfirm: (title: string, id: string) => string
+    readonly deleting: (title: string) => string
     readonly deleteSuccess: (title: string) => string
     readonly deleteFailed: string
     readonly confirmDeleteLabel: string

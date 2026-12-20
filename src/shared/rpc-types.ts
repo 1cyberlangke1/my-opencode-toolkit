@@ -73,6 +73,8 @@ export type PanelData = {
   readonly jobs: readonly PanelJob[]
   readonly stats: PanelStats
   readonly subagents: readonly PanelSubagent[]
+  /** 下次后台自动清理过期会话的计划时刻（ms epoch）。 */
+  readonly sessionPruneNextAt?: number
 }
 
 /** toast 事件的载荷。 */
@@ -110,6 +112,14 @@ export type SessionsPruneResult = {
   readonly error?: string
 }
 
+/** 批量清理过期会话的实时进度事件。 */
+export type SessionsPruneProgressEvent = {
+  readonly done: number
+  readonly total: number
+  readonly deleted: number
+  readonly failed: number
+}
+
 /** RPC 调用选项：`location` 决定请求路由到哪个 location 实例。 */
 export type RpcCallOptions = {
   readonly location?: { readonly directory: string }
@@ -141,6 +151,10 @@ export type ToolkitRpcClient = {
     on(
       name: "settingsUpdated",
       handler: (event: { readonly data: Settings }) => void,
+    ): () => void
+    on(
+      name: "sessionsPruneProgress",
+      handler: (event: { readonly data: SessionsPruneProgressEvent }) => void,
     ): () => void
   }
 }

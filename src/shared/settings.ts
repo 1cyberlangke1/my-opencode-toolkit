@@ -100,6 +100,8 @@ export type SessionCleanupSettings = {
   readonly enabled: boolean
   /** 超过多少天未更新的会话将被清理（1 ~ 365，默认 30）。 */
   readonly retentionDays: number
+  /** 是否在侧栏显示下次自动清理倒计时（默认关闭）。 */
+  readonly showInSidebar: boolean
 }
 
 /** 插件全部设置。 */
@@ -168,6 +170,7 @@ export const DEFAULT_SETTINGS: Settings = {
   sessionCleanup: {
     enabled: false,
     retentionDays: DEFAULT_SESSION_RETENTION_DAYS,
+    showInSidebar: false,
   },
 }
 
@@ -273,6 +276,10 @@ export function normalizeSettings(raw: unknown): Settings {
         DEFAULT_SETTINGS.sessionCleanup.retentionDays,
         MIN_SESSION_RETENTION_DAYS,
         MAX_SESSION_RETENTION_DAYS,
+      ),
+      showInSidebar: readBoolean(
+        sessionCleanup["showInSidebar"],
+        DEFAULT_SETTINGS.sessionCleanup.showInSidebar,
       ),
     },
   }

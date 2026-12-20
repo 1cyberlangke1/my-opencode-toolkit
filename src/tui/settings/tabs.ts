@@ -271,6 +271,12 @@ export function buildSettingsTabs(input: BuildToolkitTabsInput): readonly Settin
     "scheduling.showInSidebar": toggleRow("scheduling", "showInSidebar", copy.menu.scheduling, {
       dimmed: !settings.scheduling.enabled,
     }),
+    "sessionCleanup.showInSidebar": toggleRow(
+      "sessionCleanup",
+      "showInSidebar",
+      copy.menu.sessionCleanupShowInSidebar,
+      { dimmed: !settings.sessionCleanup.enabled },
+    ),
     "sidebar.showTools": toggleRow("sidebar", "showTools", copy.menu.showTools),
     "sidebar.showSubagents": toggleRow("sidebar", "showSubagents", copy.menu.showSubagents),
     "contextStats.enabled": toggleRow("contextStats", "enabled", copy.menu.contextStats),
@@ -438,6 +444,7 @@ export function buildSettingsTabs(input: BuildToolkitTabsInput): readonly Settin
         rowByPath.lang,
         { kind: "header", id: "header-sidebar", label: copy.menu.sidebar },
         rowByPath["scheduling.showInSidebar"],
+        rowByPath["sessionCleanup.showInSidebar"],
         rowByPath["sidebar.showTools"],
         rowByPath["sidebar.showSubagents"],
         { kind: "header", id: "header-footer", label: copy.menu.footerHeader },

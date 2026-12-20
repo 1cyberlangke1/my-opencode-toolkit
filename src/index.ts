@@ -59,6 +59,18 @@ export default Plugin.define({
     const directory = ctx.location.directory
     const configFiles = resolveConfigFiles(directory, undefined)
     const selfSaveRef: { mark?: (filePath: string) => void } = {}
+    const sessionPrunerRef: {
+      runNow?: () => Promise<unknown>
+      nextRunAt?: () => number | undefined
+    } = {}
+    const pruneProgressRef: {
+      emit?: (progress: {
+        readonly done: number
+        readonly total: number
+        readonly deleted: number
+        readonly failed: number
+      }) => void
+    } = {}
 
     const providerService = new ProviderService({
       listKnownModels: () => listKnownModels(ctx),
@@ -70,12 +82,25 @@ export default Plugin.define({
       stats,
       subagents: subagentCache,
       providerService,
+      onPruneProgress(progress) {
+        pruneProgressRef.emit?.(progress)
+      },
+      getSessionPruneNextAt() {
+        return sessionPrunerRef.nextRunAt?.()
+      },
       async onSettingsSaved(next, target) {
         if (target !== undefined) selfSaveRef.mark?.(target)
         // 命令描述在注册时生成；语言变了必须重注册，否则 /cron /loop 一直显示旧语言。
         await scheduling.refreshCommands(next.lang).catch(() => undefined)
+        // 在设置里开启自动清理后立即后台巡检一次，避免干等 6 小时周期。
+        if (next.enabled && next.sessionCleanup.enabled) {
+          void sessionPrunerRef.runNow?.().catch(() => undefined)
+        }
       },
     })
+    pruneProgressRef.emit = (progress) => {
+      void rpc.events.emit("sessionsPruneProgress", progress).catch(() => undefined)
+    }
 
     const panelEmitter = createCoalescedPanelEmitter((sessionID) => {
       void rpc.events.emit("panelUpdated", { sessionID }).catch(() => undefined)
@@ -129,6 +154,8 @@ export default Plugin.define({
       sessionApi: ctx.session,
       readSettings: () => loadSettings(ctx),
     })
+    sessionPrunerRef.runNow = () => sessionPruner.runNow()
+    sessionPrunerRef.nextRunAt = () => sessionPruner.nextRunAt()
 
     // 提交共作者署名：自动识别当前模型与派出的子代理，在 OpenCode 执行 git commit 时注入 trailer。
     const commitAttribution = await createCommitAttribution({

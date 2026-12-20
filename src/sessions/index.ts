@@ -9,7 +9,7 @@
 import type { Plugin } from "@opencode/plugin"
 
 import { asRecord, errorMessage } from "../shared/json.ts"
-import type { ManagedSessionSummary, SessionsPruneResult } from "../shared/rpc-types.ts"
+import type { ManagedSessionSummary, SessionsPruneProgressEvent, SessionsPruneResult } from "../shared/rpc-types.ts"
 import {
   DEFAULT_SESSION_RETENTION_DAYS,
   MAX_SESSION_RETENTION_DAYS,
@@ -20,6 +20,8 @@ import {
 const MS_PER_DAY = 24 * 60 * 60 * 1000
 const PAGE_LIMIT = 100
 const MAX_PAGES = 20
+const DEFAULT_PRUNE_CONCURRENCY = 8
+const PROGRESS_EMIT_MIN_INTERVAL_MS = 50
 
 /** 默认首次延迟清理时间：启动后 60 秒，避免阻塞插件初始化。 */
 export const DEFAULT_PRUNE_INITIAL_DELAY_MS = 60_000
@@ -41,10 +43,13 @@ export type PruneSessionsOptions = {
   readonly dryRun?: boolean
   readonly excludeSessionIDs?: readonly string[]
   readonly nowMs?: number
+  readonly concurrency?: number
+  readonly onProgress?: (progress: SessionsPruneProgressEvent) => void
 }
 
 export type SessionPruneSchedulerHandle = {
   readonly runNow: () => Promise<SessionsPruneResult | undefined>
+  readonly nextRunAt: () => number | undefined
   readonly dispose: () => void
 }
 
@@ -275,14 +280,50 @@ export async function pruneExpiredSessions(
 
   const deletedIDs: string[] = []
   let failedCount = 0
+  let doneCount = 0
+  const total = candidates.length
+  const onProgress = options.onProgress
+  let lastEmitAt = 0
 
-  for (const candidate of candidates) {
-    try {
-      await sessionApi.remove({ sessionID: candidate.id })
-      deletedIDs.push(candidate.id)
-    } catch {
-      failedCount += 1
+  const emitProgress = (force: boolean): void => {
+    if (onProgress === undefined) return
+    const now = Date.now()
+    if (!force && now - lastEmitAt < PROGRESS_EMIT_MIN_INTERVAL_MS) return
+    lastEmitAt = now
+    onProgress({
+      done: doneCount,
+      total,
+      deleted: deletedIDs.length,
+      failed: failedCount,
+    })
+  }
+
+  emitProgress(true)
+
+  const workerCount = Math.max(
+    1,
+    Math.min(total, Math.floor(options.concurrency ?? DEFAULT_PRUNE_CONCURRENCY)),
+  )
+  let nextIndex = 0
+  const runWorker = async (): Promise<void> => {
+    for (;;) {
+      const idx = nextIndex
+      if (idx >= total) return
+      nextIndex += 1
+      const candidate = candidates[idx]
+      if (candidate === undefined) return
+      try {
+        await sessionApi.remove({ sessionID: candidate.id })
+        deletedIDs.push(candidate.id)
+      } catch {
+        failedCount += 1
+      }
+      doneCount += 1
+      emitProgress(doneCount >= total)
     }
+  }
+  if (total > 0) {
+    await Promise.all(Array.from({ length: workerCount }, () => runWorker()))
   }
 
   return {
@@ -314,6 +355,23 @@ export function createSessionPruneScheduler(args: {
 
   let disposed = false
   let running = false
+  let nextAt: number | undefined
+  let timer: ReturnType<typeof setTimeout> | undefined
+
+  const scheduleNext = (delayMs: number): void => {
+    if (timer !== undefined) clearTimeout(timer)
+    if (disposed) {
+      nextAt = undefined
+      timer = undefined
+      return
+    }
+    const safeDelay = Math.max(0, delayMs)
+    nextAt = now() + safeDelay
+    timer = setTimeout(() => {
+      void runNow()
+    }, safeDelay)
+    timer.unref()
+  }
 
   const runNow = async (): Promise<SessionsPruneResult | undefined> => {
     if (disposed || running) return undefined
@@ -329,25 +387,22 @@ export function createSessionPruneScheduler(args: {
       return undefined
     } finally {
       running = false
+      scheduleNext(intervalMs)
     }
   }
 
-  const initialTimer = setTimeout(() => {
-    void runNow()
-  }, initialDelayMs)
-  initialTimer.unref()
-
-  const periodicTimer = setInterval(() => {
-    void runNow()
-  }, intervalMs)
-  periodicTimer.unref()
+  scheduleNext(initialDelayMs)
 
   return {
     runNow,
+    nextRunAt: () => (disposed ? undefined : nextAt),
     dispose() {
       disposed = true
-      clearTimeout(initialTimer)
-      clearInterval(periodicTimer)
+      nextAt = undefined
+      if (timer !== undefined) {
+        clearTimeout(timer)
+        timer = undefined
+      }
     },
   }
 }

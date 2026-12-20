@@ -120,8 +120,9 @@ const SettingsFields = {
     properties: {
       enabled: { type: "boolean" },
       retentionDays: { type: "number" },
+      showInSidebar: { type: "boolean" },
     },
-    required: ["enabled", "retentionDays"],
+    required: ["enabled", "retentionDays", "showInSidebar"],
     additionalProperties: false,
   },
 } as const

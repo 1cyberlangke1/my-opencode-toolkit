@@ -6,7 +6,7 @@ import type { SchedulingHandle } from "./scheduling/index.ts"
 import { DEFAULT_MAX_AGE_DAYS } from "./scheduling/types.ts"
 import { deleteManagedSession, listManagedSessions, pruneExpiredSessions } from "./sessions/index.ts"
 import { asRecord } from "./shared/json.ts"
-import { ToolkitRpc, type PanelData, type PanelSubagentDetail } from "./shared/rpc.ts"
+import { ToolkitRpc, type PanelData, type PanelSubagentDetail, type SessionsPruneProgressEvent } from "./shared/rpc.ts"
 import { clearSettingsCache, loadSettings, saveSettings } from "./shared/settings-store.ts"
 import { applyEditorEnvironment, normalizeSettings, type Settings } from "./shared/settings.ts"
 import { ownsSession } from "./shared/session.ts"
@@ -108,6 +108,10 @@ export type ToolkitRpcArgs = {
   readonly providerService: ProviderService
   /** 设置写盘成功后刷新命令/工具并标记自写；失败也要继续返回新设置。 */
   readonly onSettingsSaved: (next: Settings, target: string | undefined) => Promise<void>
+  /** 批量清理过期会话时的实时进度广播回调。 */
+  readonly onPruneProgress?: (progress: SessionsPruneProgressEvent) => void
+  /** 读取下次后台自动清理过期会话的计划时刻（ms epoch）。 */
+  readonly getSessionPruneNextAt?: () => number | undefined
 }
 
 /**
@@ -147,6 +151,7 @@ export async function registerToolkitRpc(args: ToolkitRpcArgs) {
         subagentCache.list(sessionID),
       ])
       const statsValue = currentStats ?? emptyStats()
+      const sessionPruneNextAt = args.getSessionPruneNextAt?.()
 
       return {
         loops: scheduling.scheduler.listLoops(sessionID).map((loop) => ({
@@ -168,6 +173,7 @@ export async function registerToolkitRpc(args: ToolkitRpcArgs) {
         })),
         stats: panelStats(statsValue, subagents.length),
         subagents,
+        ...(sessionPruneNextAt === undefined ? {} : { sessionPruneNextAt }),
       }
     },
     subagentGet: async (input) => {
@@ -258,6 +264,7 @@ export async function registerToolkitRpc(args: ToolkitRpcArgs) {
         retentionDays,
         dryRun,
         ...(excludeSessionIDs !== undefined ? { excludeSessionIDs } : {}),
+        ...(!dryRun && args.onPruneProgress !== undefined ? { onProgress: args.onPruneProgress } : {}),
       })
     },
   })

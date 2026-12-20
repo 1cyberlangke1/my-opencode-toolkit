@@ -251,12 +251,20 @@ try {
 
   // 5. 验证 sessionCleanup 配置项持久化读写
   const currentSettings = await rpc("settingsGet", {})
-  assert.deepEqual(currentSettings.sessionCleanup, { enabled: false, retentionDays: 30 })
+  assert.deepEqual(currentSettings.sessionCleanup, {
+    enabled: false,
+    retentionDays: 30,
+    showInSidebar: false,
+  })
   const savedSettings = await rpc("settingsSet", {
     ...currentSettings,
-    sessionCleanup: { enabled: true, retentionDays: 14 },
+    sessionCleanup: { enabled: true, retentionDays: 14, showInSidebar: true },
   })
-  assert.deepEqual(savedSettings.sessionCleanup, { enabled: true, retentionDays: 14 })
+  assert.deepEqual(savedSettings.sessionCleanup, {
+    enabled: true,
+    retentionDays: 14,
+    showInSidebar: true,
+  })
   console.log("case 4 passed: sessionCleanup settings round-trip via RPC")
 } finally {
   fake.stop()

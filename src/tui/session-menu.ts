@@ -12,6 +12,7 @@ import { errorMessage } from "../shared/json.ts"
 import type { ManagedSessionSummary, RpcCallOptions, ToolkitRpcClient } from "../shared/rpc-types.ts"
 import {
   showUnifiedConfirm,
+  showUnifiedProgress,
   showUnifiedSelect,
   type UnifiedSelectOption,
 } from "./settings/sub-dialogs.tsx"
@@ -147,10 +148,27 @@ export async function openSessionMenu(opts: SessionMenuOptions): Promise<void> {
         })
         if (!confirmed) continue
 
-        const result = await client.sessionsPrune(
-          { retentionDays, dryRun: false, excludeSessionIDs },
-          rpcOptions(),
+        const progress = showUnifiedProgress(
+          context,
+          text.sessions.pruneAction(retentionDays),
+          text.sessions.pruneRunning(0, preview.matchedCount),
+          0,
         )
+        const offProgress = client.events.on("sessionsPruneProgress", (event) => {
+          const { done, total } = event.data
+          const ratio = total > 0 ? done / total : 1
+          progress.update(text.sessions.pruneRunning(done, total), ratio)
+        })
+        let result
+        try {
+          result = await client.sessionsPrune(
+            { retentionDays, dryRun: false, excludeSessionIDs },
+            rpcOptions(),
+          )
+        } finally {
+          offProgress()
+          progress.close()
+        }
         if (result.ok) {
           context.ui.toast.show({
             message: text.sessions.pruneSuccess(result.deletedIDs.length),
@@ -186,7 +204,13 @@ export async function openSessionMenu(opts: SessionMenuOptions): Promise<void> {
       })
       if (!confirmed) continue
 
-      const delRes = await client.sessionDelete({ sessionID: selected.id }, rpcOptions())
+      const progress = showUnifiedProgress(context, text.sessions.deleteTitle, text.sessions.deleting(selected.title))
+      let delRes
+      try {
+        delRes = await client.sessionDelete({ sessionID: selected.id }, rpcOptions())
+      } finally {
+        progress.close()
+      }
       if (delRes.ok) {
         context.ui.toast.show({
           message: text.sessions.deleteSuccess(selected.title),

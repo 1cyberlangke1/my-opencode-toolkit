@@ -25,6 +25,7 @@ import {
   SessionsListOutputJson,
   SessionsPruneInputJson,
   SessionsPruneOutputJson,
+  SessionsPruneProgressEventJson,
 } from "./rpc-sessions.ts"
 import { SettingsGetInputJson, SettingsJson, SettingsSetInputJson } from "./rpc-settings.ts"
 import type { ToolkitRpcClient } from "./rpc-types.ts"
@@ -39,6 +40,7 @@ export type {
   PanelUpdatedEvent,
   ManagedSessionSummary,
   RpcCallOptions,
+  SessionsPruneProgressEvent,
   SessionsPruneResult,
   ToolkitRpcClient,
   ToolkitToastEvent,
@@ -71,6 +73,7 @@ export const ToolkitRpc: Rpc.PortableDefinition = {
     toast: { schema: ToastEventJson },
     panelUpdated: { schema: PanelUpdatedEventJson },
     settingsUpdated: { schema: SettingsJson },
+    sessionsPruneProgress: { schema: SessionsPruneProgressEventJson },
   },
 }
 
