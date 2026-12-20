@@ -205,6 +205,14 @@ export function watchConfigFiles(options: SettingsWatcherOptions): SettingsWatch
   let disposed = false
   const isDisposed = (): boolean => disposed
 
+  const closeQuietly = (watcher: FSWatcher): void => {
+    try {
+      watcher.close()
+    } catch {
+      // 已关闭则忽略喵。
+    }
+  }
+
   const triggerChange = (): void => {
     timer = undefined
     const file = pendingFile
@@ -233,7 +241,6 @@ export function watchConfigFiles(options: SettingsWatcherOptions): SettingsWatch
     if (isDisposed()) return
 
     let matchedPath: string | undefined
-
     if (typeof filename === "string" && filename.length > 0) {
       const candidates = matchAllTargetFiles(targetFiles, filename)
       // 严格限定回退范围：无关文件写入只回退到“忽略”，绝不猜测某个目标文件变了喵。
@@ -245,15 +252,12 @@ export function watchConfigFiles(options: SettingsWatcherOptions): SettingsWatch
           ? candidates
           : [preferred, ...candidates.filter((item) => item !== preferred)]
       matchedPath = await pickChangedTargetFile(ordered, fingerprints)
-      if (matchedPath === undefined) return
     } else {
       // 只有 filename == null（系统没有给出文件名）时才做全目标指纹回退核对喵。
       matchedPath = await pickChangedTargetFile([...targetFiles.keys()], fingerprints)
-      if (matchedPath === undefined) return
     }
 
-    if (isDisposed() || isSelfSaved(matchedPath)) return
-
+    if (matchedPath === undefined || isDisposed() || isSelfSaved(matchedPath)) return
     scheduleChange(matchedPath)
   }
 
@@ -265,11 +269,7 @@ export function watchConfigFiles(options: SettingsWatcherOptions): SettingsWatch
       attachWatcherErrorHandler(watcher, () => {
         const index = watchers.indexOf(watcher)
         if (index >= 0) watchers.splice(index, 1)
-        try {
-          watcher.close()
-        } catch {
-          // 已关闭则忽略喵。
-        }
+        closeQuietly(watcher)
       })
       watchers.push(watcher)
     } catch {
@@ -289,13 +289,7 @@ export function watchConfigFiles(options: SettingsWatcherOptions): SettingsWatch
         timer = undefined
       }
       pendingFile = undefined
-      for (const watcher of watchers) {
-        try {
-          watcher.close()
-        } catch {
-          // ignore
-        }
-      }
+      for (const watcher of watchers) closeQuietly(watcher)
       watchers.length = 0
       selfSavedAt.clear()
       fingerprints.clear()

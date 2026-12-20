@@ -65,6 +65,24 @@ function resolveDialogWidth(context: Context): number {
   return Math.max(44, Math.min(84, width - 4))
 }
 
+function hoverProps(setActive: (active: boolean) => void) {
+  return {
+    onMouseOver: () => { setActive(true) },
+    onMouseOut: () => { setActive(false) },
+  }
+}
+
+function DialogText(props: { readonly context: Context; readonly text: string; readonly muted?: boolean }) {
+  const theme = () => props.context.theme
+  return (
+    <box paddingLeft={1} paddingRight={1}>
+      <text fg={props.muted ? theme().text.muted : theme().text.base} wrapMode="word" selectable={false}>
+        {props.text}
+      </text>
+    </box>
+  )
+}
+
 function DialogHeader(props: {
   readonly context: Context
   readonly title: string
@@ -73,7 +91,6 @@ function DialogHeader(props: {
 }) {
   const [escHovered, setEscHovered] = createSignal(false)
   const theme = () => props.context.theme
-  const maxTitleCols = () => Math.max(12, props.width - 10)
   return (
     <box
       flexDirection="row"
@@ -86,22 +103,15 @@ function DialogHeader(props: {
       gap={2}
     >
       <text fg={theme().text.base} wrapMode="none" selectable={false}>
-        <b>{fitSingleLine(props.title, maxTitleCols())}</b>
+        <b>{fitSingleLine(props.title, Math.max(12, props.width - 10))}</b>
       </text>
       <text
         flexShrink={0}
         fg={escHovered() ? theme().text.feedback.error.base : theme().text.muted}
         wrapMode="none"
         selectable={false}
-        onMouseOver={() => {
-          setEscHovered(true)
-        }}
-        onMouseOut={() => {
-          setEscHovered(false)
-        }}
-        onMouseUp={() => {
-          props.onClose()
-        }}
+        {...hoverProps(setEscHovered)}
+        onMouseUp={props.onClose}
       >
         esc
       </text>
@@ -167,12 +177,7 @@ function runUnifiedDialog<T>(
     const bindModal = (entries: (copy: ReturnType<typeof resolveMessages>["dialog"]) => readonly KeyCommandSpec[]) => {
       context.keymap.layer(() => {
         const copy = dk()
-        return {
-          mode: "modal",
-          enabled: !settled,
-          priority: 30,
-          commands: bindKeys(copy.groupDialog, entries(copy)),
-        }
+        return { mode: "modal", enabled: !settled, priority: 30, commands: bindKeys(copy.groupDialog, entries(copy)) }
       })
     }
     context.ui.dialog.show(() =>
@@ -196,27 +201,17 @@ function DialogButton(props: {
   const theme = () => props.context.theme
   const activeOrHovered = () => props.active === true || hovered()
   const fg = () => {
-    if (props.accent === "danger") {
-      return activeOrHovered() ? theme().text.feedback.error.base : theme().text.base
-    }
-    if (props.accent === "success") {
-      return activeOrHovered() ? theme().text.feedback.success.base : theme().text.base
-    }
+    if (props.accent === "danger") return activeOrHovered() ? theme().text.feedback.error.base : theme().text.base
+    if (props.accent === "success") return activeOrHovered() ? theme().text.feedback.success.base : theme().text.base
     if (hovered()) return theme().text.feedback.info.base
-    if (props.active === true || props.mutedWhenIdle !== true) return theme().text.base
-    return theme().text.muted
+    return props.active === true || props.mutedWhenIdle !== true ? theme().text.base : theme().text.muted
   }
   return (
     <box
       paddingLeft={1}
       paddingRight={1}
       backgroundColor={activeOrHovered() ? theme().background.raised.high : theme().background.base}
-      onMouseOver={() => {
-        setHovered(true)
-      }}
-      onMouseOut={() => {
-        setHovered(false)
-      }}
+      {...hoverProps(setHovered)}
       onMouseUp={props.onPress}
     >
       <text fg={fg()} wrapMode="none" selectable={false}>
@@ -296,11 +291,7 @@ export function showUnifiedSelect<V extends string>(
           hint={options.hint ?? dk().selectHint}
         >
           <Show when={options.description !== undefined && options.description.length > 0}>
-            <box paddingLeft={1} paddingRight={1}>
-              <text fg={theme().text.muted} wrapMode="word" selectable={false}>
-                {options.description}
-              </text>
-            </box>
+            <DialogText context={context} text={options.description ?? ""} muted />
           </Show>
           <Show when={searchable}>
             <box
@@ -356,10 +347,17 @@ export function showUnifiedSelect<V extends string>(
                 {(item, idx) => {
                   const active = () => idx() === cursor()
                   const hovered = () => hoveredIdx() === idx()
+                  const highlighted = () => active() || hovered()
                   const isAdd = item.tone === "add" || item.title.trimStart().startsWith("+")
                   const isDanger = item.tone === "danger"
-                  const labelCols = 2 + displayWidth(item.title)
-                  const maxDetailCols = Math.max(8, width() - labelCols - 8)
+                  const maxDetailCols = Math.max(8, width() - 2 - displayWidth(item.title) - 8)
+                  const titleFg = () => {
+                    if (isDanger) return highlighted() ? theme().text.feedback.error.base : theme().text.feedback.warning.base
+                    if (isAdd) return highlighted() ? theme().text.feedback.success.base : theme().text.feedback.info.base
+                    return theme().text.base
+                  }
+                  const markerFg = () =>
+                    active() ? theme().text.feedback.success.base : hovered() ? theme().text.feedback.info.base : theme().text.muted
                   return (
                     <box
                       flexDirection="row"
@@ -369,49 +367,17 @@ export function showUnifiedSelect<V extends string>(
                       gap={2}
                       paddingLeft={1}
                       paddingRight={1}
-                      backgroundColor={
-                        active() || hovered() ? theme().background.raised.high : theme().background.base
-                      }
+                      backgroundColor={highlighted() ? theme().background.raised.high : theme().background.base}
                       onMouseOver={() => setHoveredIdx(idx())}
-                      onMouseOut={() => {
-                        if (hoveredIdx() === idx()) setHoveredIdx(undefined)
-                      }}
+                      onMouseOut={() => { if (hoveredIdx() === idx()) setHoveredIdx(undefined) }}
                       onMouseUp={() => {
                         setCursor(idx())
                         finish(item.value)
                       }}
                     >
                       <box flexDirection="row" flexShrink={0}>
-                        <text
-                          fg={
-                            active()
-                              ? theme().text.feedback.success.base
-                              : hovered()
-                                ? theme().text.feedback.info.base
-                                : theme().text.muted
-                          }
-                          wrapMode="none"
-                          selectable={false}
-                        >
-                          {active() ? "▸ " : "  "}
-                        </text>
-                        <text
-                          fg={
-                            isDanger
-                              ? hovered() || active()
-                                ? theme().text.feedback.error.base
-                                : theme().text.feedback.warning.base
-                              : isAdd
-                                ? hovered() || active()
-                                  ? theme().text.feedback.success.base
-                                  : theme().text.feedback.info.base
-                                : theme().text.base
-                          }
-                          wrapMode="none"
-                          selectable={false}
-                        >
-                          {item.title}
-                        </text>
+                        <text fg={markerFg()} wrapMode="none" selectable={false}>{active() ? "▸ " : "  "}</text>
+                        <text fg={titleFg()} wrapMode="none" selectable={false}>{item.title}</text>
                       </box>
                       <Show when={item.detail !== undefined && item.detail.length > 0}>
                         <text fg={theme().text.muted} wrapMode="none" selectable={false}>
@@ -441,7 +407,6 @@ export function showUnifiedPrompt(
     ({ finish, bindModal, dk, width }) => {
       const [textValue, setTextValue] = createSignal(options.value ?? "")
       let inputRef: TextareaRenderable | undefined
-      const theme = () => context.theme
 
       bindModal((copy) => [
         ["enter", copy.keyCommit, () => { finish(inputRef?.plainText ?? textValue()) }],
@@ -457,11 +422,7 @@ export function showUnifiedPrompt(
           hint={options.hint ?? dk().promptHint}
         >
           <Show when={options.description !== undefined && options.description.length > 0}>
-            <box paddingLeft={1} paddingRight={1}>
-              <text fg={theme().text.muted} wrapMode="word" selectable={false}>
-                {options.description}
-              </text>
-            </box>
+            <DialogText context={context} text={options.description ?? ""} muted />
           </Show>
           <box
             flexDirection="row"
@@ -469,15 +430,13 @@ export function showUnifiedPrompt(
             height={1}
             paddingLeft={1}
             paddingRight={1}
-            backgroundColor={theme().background.raised.high}
+            backgroundColor={context.theme.background.raised.high}
           >
             <FocusTextarea
               context={context}
               value={textValue()}
               placeholder={options.placeholder ?? ""}
-              refCb={(node) => {
-                inputRef = node
-              }}
+              refCb={(node) => { inputRef = node }}
               onChange={setTextValue}
             />
           </box>
@@ -497,7 +456,6 @@ export function showUnifiedConfirm(
     (value) => !value,
     ({ finish, bindModal, dk, width }) => {
       const [selected, setSelected] = createSignal<"confirm" | "cancel">("cancel")
-      const theme = () => context.theme
 
       bindModal((copy) => [
         ["left", copy.keyPrev, () => setSelected("confirm")],
@@ -516,11 +474,7 @@ export function showUnifiedConfirm(
           onClose={() => { finish(false) }}
           hint={options.hint ?? dialogCopy.confirmHint}
         >
-          <box paddingLeft={1} paddingRight={1}>
-            <text fg={theme().text.base} wrapMode="word" selectable={false}>
-              {options.message}
-            </text>
-          </box>
+          <DialogText context={context} text={options.message} />
           <box flexDirection="row" gap={2} paddingLeft={1}>
             <DialogButton
               context={context}
@@ -566,17 +520,9 @@ export function showUnifiedAlert(
           onClose={() => { finish(undefined) }}
           hint={options.hint ?? dialogCopy.alertHint}
         >
-          <box paddingLeft={1} paddingRight={1}>
-            <text fg={context.theme.text.base} wrapMode="word" selectable={false}>
-              {options.message}
-            </text>
-          </box>
+          <DialogText context={context} text={options.message} />
           <box flexDirection="row" paddingLeft={1}>
-            <DialogButton
-              context={context}
-              label={options.okLabel ?? dialogCopy.ok}
-              onPress={() => { finish(undefined) }}
-            />
+            <DialogButton context={context} label={options.okLabel ?? dialogCopy.ok} onPress={() => { finish(undefined) }} />
           </box>
         </DialogShell>
       )
@@ -618,17 +564,8 @@ export function showUnifiedProgress(
       return current === undefined ? undefined : formatProgressBar(current, barCells())
     }
     return (
-      <DialogShell
-        context={context}
-        title={title}
-        width={width()}
-        onClose={() => { context.ui.dialog.clear() }}
-      >
-        <box paddingLeft={1} paddingRight={1}>
-          <text fg={context.theme.text.muted} wrapMode="word" selectable={false}>
-            {message()}
-          </text>
-        </box>
+      <DialogShell context={context} title={title} width={width()} onClose={() => { context.ui.dialog.clear() }}>
+        <DialogText context={context} text={message()} muted />
         <Show when={bar()}>
           {(parts) => (
             <box flexDirection="row" gap={1} paddingLeft={1} paddingRight={1}>

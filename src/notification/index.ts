@@ -124,6 +124,25 @@ export function createNotifier(args: {
    */
   const inLocation = (sessionID: string): Promise<boolean> => ownsSession(ctx, sessionID)
 
+  const NOTIFY_FLAG = {
+    completed: "onComplete",
+    permission: "onPermission",
+    question: "onQuestion",
+  } as const satisfies Record<NotificationKind, keyof Settings["notification"]>
+
+  /** 输入：会话 ID + 通知类型；输出：允许发送时的设置，否则 undefined。 */
+  const resolveNotifiableSettings = async (
+    sessionID: string,
+    kind: NotificationKind,
+  ): Promise<Settings | undefined> => {
+    const settings = await currentSettings()
+    if (!settings.enabled || !settings.notification.enabled || !settings.notification[NOTIFY_FLAG[kind]]) {
+      return undefined
+    }
+    if (!(await inLocation(sessionID)) || !(await allowed(sessionID, settings))) return undefined
+    return settings
+  }
+
   return {
     async handle(event) {
       const sessionID = readEventSessionID(event)
@@ -134,44 +153,34 @@ export function createNotifier(args: {
         return
       }
 
-      const isComplete =
+      const kind: NotificationKind | undefined =
         event.type === "session.idle" || event.type === "session.execution.succeeded"
-      const isPermission = event.type === "permission.asked"
+          ? "completed"
+          : event.type === "permission.asked"
+            ? "permission"
+            : undefined
       // step/usage 等高频事件与通知无关：先过滤，避免无谓的 settings 读取和 session.get。
-      if (!isComplete && !isPermission) return
+      if (kind === undefined) return
 
-      const settings = await currentSettings()
-      if (!settings.enabled || !settings.notification.enabled) return
-
-      if (!(await inLocation(sessionID))) return
-      if (!(await allowed(sessionID, settings))) return
+      const settings = await resolveNotifiableSettings(sessionID, kind)
+      if (settings === undefined) return
 
       // idle 与 execution.succeeded 是同一轮结束的两个信号，合并成一次通知。
-      if (isComplete) {
-        if (!settings.notification.onComplete) return
+      if (kind === "completed") {
         const at = clock()
         const last = lastCompleteAt.get(sessionID)
         if (last !== undefined && Number.isFinite(at) && Number.isFinite(last) && at >= last && at - last < COMPLETE_DEDUPE_MS) {
           return
         }
         if (Number.isFinite(at)) setBounded(lastCompleteAt, sessionID, at, MAX_DEDUPE_ENTRIES)
-        await notify(sessionID, settings, "completed")
-        return
       }
-
-      if (isPermission) {
-        if (!settings.notification.onPermission) return
-        await notify(sessionID, settings, "permission")
-      }
+      await notify(sessionID, settings, kind)
     },
 
     async handleToolBefore(input) {
       if (typeof input.tool !== "string" || input.tool.toLowerCase() !== "question") return
-
-      const settings = await currentSettings()
-      if (!settings.enabled || !settings.notification.enabled || !settings.notification.onQuestion) return
-      if (!(await inLocation(input.sessionID))) return
-      if (!(await allowed(input.sessionID, settings))) return
+      const settings = await resolveNotifiableSettings(input.sessionID, "question")
+      if (settings === undefined) return
       await notify(input.sessionID, settings, "question")
     },
 

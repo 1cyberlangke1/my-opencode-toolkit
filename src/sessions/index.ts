@@ -57,26 +57,16 @@ export type SessionPruneSchedulerHandle = {
  * 输入：OpenCode SDK 返回的时间字段（可能是 epoch ms、ISO 字符串、Date 或 Effect DateTimeUtc）。
  * 输出：毫秒时间戳；无法解析时返回 0。
  */
+function positiveMs(value: number): number {
+  return Number.isFinite(value) && value > 0 ? value : 0
+}
+
 export function toEpochMs(value: unknown): number {
-  if (typeof value === "number") {
-    return Number.isFinite(value) && value > 0 ? value : 0
-  }
-  if (value instanceof Date) {
-    const ms = value.getTime()
-    return Number.isFinite(ms) && ms > 0 ? ms : 0
-  }
-  if (typeof value === "string") {
-    const ms = Date.parse(value)
-    return Number.isFinite(ms) && ms > 0 ? ms : 0
-  }
-  const record = asRecord(value)
-  if (record !== undefined) {
-    const epochMillis = record["epochMillis"]
-    if (typeof epochMillis === "number" && Number.isFinite(epochMillis) && epochMillis > 0) {
-      return epochMillis
-    }
-  }
-  return 0
+  if (typeof value === "number") return positiveMs(value)
+  if (value instanceof Date) return positiveMs(value.getTime())
+  if (typeof value === "string") return positiveMs(Date.parse(value))
+  const epochMillis = asRecord(value)?.["epochMillis"]
+  return typeof epochMillis === "number" ? positiveMs(epochMillis) : 0
 }
 
 /**
@@ -176,12 +166,11 @@ export async function listManagedSessions(
 > {
   try {
     const search = options.search?.trim()
+    const base = search !== undefined && search.length > 0 ? { search } : {}
     const includeArchived = options.includeArchived !== false
     const [activeSessions, archivedSessions] = await Promise.all([
-      collectPages(sessionApi, { ...(search !== undefined && search.length > 0 ? { search } : {}), archived: false }),
-      includeArchived
-        ? collectPages(sessionApi, { ...(search !== undefined && search.length > 0 ? { search } : {}), archived: true })
-        : Promise.resolve([]),
+      collectPages(sessionApi, { ...base, archived: false }),
+      includeArchived ? collectPages(sessionApi, { ...base, archived: true }) : Promise.resolve([]),
     ])
 
     const byID = new Map<string, ManagedSessionSummary>()

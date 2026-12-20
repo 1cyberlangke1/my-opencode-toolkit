@@ -8,8 +8,7 @@ import type { SessionRoles } from "../shared/session-role.ts"
 import { claimCronMessage, releaseCronMessage, releaseSessionClaims } from "./fire-lock.ts"
 import { createSyntheticInjector } from "./inject.ts"
 import { isPlanSession } from "./plan.ts"
-import type { SchedulingStore } from "./store.ts"
-import { isRecurringTaskAged } from "./store.ts"
+import { isRecurringTaskAged, type SchedulingStore } from "./store.ts"
 import type { ScheduledJob } from "./types.ts"
 
 /** 注入消息的 metadata 标记。 */
@@ -126,52 +125,45 @@ export function createSchedulingContinuation(args: {
     }
   }
 
-  /**
-   * 输入：无。
-   * 输出：无。
-   * 预期：有待触发任务且尚未武装保活 timer 时，按 LOCATION_KEEPALIVE_MS 武装下一拍；
-   *       已有 timer 不重置；任务清空或插件卸载时取消，避免无意义的建删临时 session。
-   */
+  /** 输入：无；输出：无。预期：取消并清空保活 timer。 */
+  const clearKeepAlive = (): void => {
+    if (keepAliveTimer !== undefined) clearTimeout(keepAliveTimer)
+    keepAliveTimer = undefined
+  }
+
+  /** 有待触发任务时按 LOCATION_KEEPALIVE_MS 武装保活；任务清空或卸载时取消。 */
   const syncKeepAlive = (): void => {
     if (isDisposed()) return
     if (!hasScheduledJobs()) {
-      if (keepAliveTimer !== undefined) {
-        clearTimeout(keepAliveTimer)
-        keepAliveTimer = undefined
-      }
+      clearKeepAlive()
       return
     }
     if (keepAliveTimer !== undefined) return
     const handle = setTimeout(() => {
       keepAliveTimer = undefined
       if (isDisposed() || !hasScheduledJobs()) return
-      void beatLocationKeepAlive().finally(() => {
-        syncKeepAlive()
-      })
+      void beatLocationKeepAlive().finally(syncKeepAlive)
     }, capTimerDelay(LOCATION_KEEPALIVE_MS))
     handle.unref()
     keepAliveTimer = handle
   }
 
-  /**
-   * 输入：任务 + 触发时刻。
-   * 输出：该次触发对应的 synthetic 消息 ID。
-   * 预期：同一任务同一次计划触发在多个插件实例里得到相同 ID；OpenCode 按 ID 幂等入队，
-   *       避免热重载/多实例重复注入。
-   */
+  /** 输入：任务 + 触发时刻；输出：幂等 synthetic 消息 ID，避免热重载/多实例重复注入。 */
   const messageIDFor = (job: ScheduledJob, at: number): string =>
     `msg_cron_${job.id}_${String(job.nextRunAt ?? at)}`
 
-  /**
-   * 输入：任务 + 延迟毫秒。
-   * 输出：无。
-   * 预期：只给该任务武装 timer，不改 nextRunAt；已有 timer 时先替换。
-   *       回调发现任务已被顺延到未来时回到全局武装，而不是提前触发。
-   */
+  /** 输入：任务 ID；输出：无。预期：取消并移除对应 timer。 */
+  const clearTimer = (id: string): void => {
+    const timer = timers.get(id)
+    if (timer === undefined) return
+    clearTimeout(timer)
+    timers.delete(id)
+  }
+
+  /** 只给该任务武装 timer；回调发现任务已顺延到未来时回到全局武装。 */
   const armJob = (job: ScheduledJob, delayMs: number): void => {
     if (isDisposed()) return
-    const existing = timers.get(job.id)
-    if (existing !== undefined) clearTimeout(existing)
+    clearTimer(job.id)
     const handle = setTimeout(() => {
       timers.delete(job.id)
       const fresh = store.getJob(job.id)
@@ -202,11 +194,7 @@ export function createSchedulingContinuation(args: {
     syncKeepAlive()
   }
 
-  /**
-   * 输入：会话 ID。
-   * 输出：归属状态。
-   * 预期：查询失败返回 unknown（不能清理或改写），别的 location 返回 foreign，只有本实例返回 owner。
-   */
+  /** 输入：会话 ID；输出：归属状态（owner / unknown / foreign）。 */
   const ownershipOf = async (sessionID: string): Promise<"owner" | "unknown" | "foreign"> => {
     if (locateSession === undefined) return "owner"
     const located = await locateSession(sessionID)
@@ -218,13 +206,7 @@ export function createSchedulingContinuation(args: {
   /** 输入：会话 ID；输出：该会话任务 id 列表。预期：清掉 timer 与运行时状态，供 forget 与 deleted 复用。 */
   const clearSessionRuntime = (sessionID: string): string[] => {
     const ids = store.listJobs(sessionID).map((job) => job.id)
-    for (const id of ids) {
-      const timer = timers.get(id)
-      if (timer !== undefined) {
-        clearTimeout(timer)
-        timers.delete(id)
-      }
-    }
+    for (const id of ids) clearTimer(id)
     inFlight.delete(sessionID)
     pending.delete(sessionID)
     return ids
@@ -248,15 +230,14 @@ export function createSchedulingContinuation(args: {
   const handleCronFire = async (job: ScheduledJob): Promise<void> => {
     if (isDisposed()) return
     const at = now()
-    const aged = isRecurringTaskAged(job, at)
-    const recurring = job.recurring === true && !aged
+    const recurring = job.recurring === true && !isRecurringTaskAged(job, at)
 
     // 归属检查必须抢在任何共享 store 写入之前：否则非归属实例会先 postpone，
     // 把属于别的 location 的任务改写掉（缺归属实例反而看不到最新 nextRunAt）。
     const ownership = await ownershipOf(job.sessionID)
     if (isDisposed()) return
+    // 查询失败不能落盘顺延；只在内存里退避重试，避免污染共享任务。
     if (ownership === "unknown") {
-      // 查询失败不能落盘顺延；只在内存里退避重试，避免污染共享任务。
       armJob(job, DELIVERY_RETRY_MS)
       return
     }
@@ -266,16 +247,8 @@ export function createSchedulingContinuation(args: {
     }
 
     // 关闭或让路时先不消费任务：否则 one-shot 会在用户重新开启前被静默丢掉。
-    const on = await enabled().catch(() => false)
-    if (!on) {
-      await postpone(job, DISABLED_RETRY_MS)
-      return
-    }
-    const defer = await shouldDefer(job.sessionID).catch(() => false)
-    if (defer) {
-      await postpone(job, DEFERRED_RETRY_MS)
-      return
-    }
+    if (!(await enabled().catch(() => false))) return postpone(job, DISABLED_RETRY_MS)
+    if (await shouldDefer(job.sessionID).catch(() => false)) return postpone(job, DEFERRED_RETRY_MS)
     if (isDisposed()) return
 
     if (await isPlanSession(ctx, job.sessionID)) {
@@ -300,11 +273,8 @@ export function createSchedulingContinuation(args: {
       armJob(job, CLAIM_LOST_RETRY_MS)
       return
     }
-    if (outcome === "skipped") {
-      // 会话忙或末条是用户输入：保留任务稍后重试（one-shot 的顺延时刻会落盘）。
-      await postpone(job, DELIVERY_RETRY_MS)
-      return
-    }
+    // 会话忙或末条是用户输入：保留任务稍后重试（one-shot 的顺延时刻会落盘）。
+    if (outcome === "skipped") return postpone(job, DELIVERY_RETRY_MS)
 
     if (recurring) await store.markFired([job.id], at)
     else await store.removeJobs([job.id])
@@ -322,15 +292,11 @@ export function createSchedulingContinuation(args: {
     }
     if (!(await enabled().catch(() => false))) return
     const at = now()
-    const due = store
+    const job = store
       .listJobs(sessionID)
-      .filter((job) => job.nextRunAt !== undefined && job.nextRunAt <= at)
-      .sort((a, b) => (a.nextRunAt ?? Number.POSITIVE_INFINITY) - (b.nextRunAt ?? Number.POSITIVE_INFINITY))
-    const job = due[0]
-    if (job !== undefined) {
-      await handleCronFire(job)
-      return
-    }
+      .filter((item) => item.nextRunAt !== undefined && item.nextRunAt <= at)
+      .sort((a, b) => (a.nextRunAt ?? Number.POSITIVE_INFINITY) - (b.nextRunAt ?? Number.POSITIVE_INFINITY))[0]
+    if (job !== undefined) return handleCronFire(job)
     armTimers()
   }
 
@@ -354,8 +320,7 @@ export function createSchedulingContinuation(args: {
           return
         }
         await store.relocate(sessionID, location)
-        if (isDisposed()) return
-        armTimers()
+        if (!isDisposed()) armTimers()
         return
       }
       if (event.type === "session.deleted") {
@@ -363,13 +328,12 @@ export function createSchedulingContinuation(args: {
         roles.forget(sessionID)
         return
       }
-      if (event.type === "session.step.ended" || event.type === "session.usage.updated") {
-        pending.delete(sessionID)
-      }
       // 注入后模型失败/被打断时清掉 pending，并释放本次触发声明，允许同一次任务重试。
       if (event.type === "session.execution.failed" || event.type === "session.execution.interrupted") {
         pending.delete(sessionID)
         releaseSessionClaims(sessionID)
+      } else if (event.type === "session.step.ended" || event.type === "session.usage.updated") {
+        pending.delete(sessionID)
       }
     },
 
@@ -377,10 +341,7 @@ export function createSchedulingContinuation(args: {
 
     dispose() {
       lifecycle.disposed = true
-      if (keepAliveTimer !== undefined) {
-        clearTimeout(keepAliveTimer)
-        keepAliveTimer = undefined
-      }
+      clearKeepAlive()
       for (const timer of timers.values()) clearTimeout(timer)
       timers.clear()
       inFlight.clear()

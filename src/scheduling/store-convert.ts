@@ -17,7 +17,7 @@ export function computeNext(job: ScheduledJob, fromMs: number): number | null {
 }
 
 /** 输入：任务 + 本实例 directory/workspaceID；输出：可持久化形状。预期：剥离 durable/nextRunAt 等运行时字段。 */
-export function toStored(job: ScheduledJob, directory?: string, workspaceID?: string): StoredJob {
+export function toStored(job: Omit<ScheduledJob, "durable">, directory?: string, workspaceID?: string): StoredJob {
   return {
     id: job.id,
     sessionID: job.sessionID,
@@ -46,49 +46,42 @@ export function parseStored(value: unknown): StoredJob | null {
   if (typeof cron !== "string" || parseCronExpression(cron) === null) return null
   if (typeof prompt !== "string") return null
   if (typeof createdAt !== "number" || !Number.isFinite(createdAt)) return null
-  const lastFiredAt = record["lastFiredAt"]
-  const fireAt = record["fireAt"]
-  const retryAt = record["retryAt"]
-  const requestedAt = record["requestedAt"]
-  const lastAttemptAt = record["lastAttemptAt"]
-  const directory = record["directory"]
-  const workspaceID = record["workspaceID"]
+  const num = (key: string): number | undefined => {
+    const v = record[key]
+    return typeof v === "number" && Number.isFinite(v) ? v : undefined
+  }
+  const str = (key: string): string | undefined => {
+    const v = record[key]
+    return typeof v === "string" && v.length > 0 ? v : undefined
+  }
+  const lastFiredAt = num("lastFiredAt")
+  const fireAt = num("fireAt")
+  const retryAt = num("retryAt")
+  const requestedAt = num("requestedAt")
+  const lastAttemptAt = num("lastAttemptAt")
+  const directory = str("directory")
+  const workspaceID = str("workspaceID")
   return {
     id,
     sessionID,
     cron,
     prompt,
     createdAt,
-    ...(typeof lastFiredAt === "number" && Number.isFinite(lastFiredAt) ? { lastFiredAt } : {}),
-    ...(typeof fireAt === "number" && Number.isFinite(fireAt) ? { fireAt } : {}),
-    ...(typeof retryAt === "number" && Number.isFinite(retryAt) ? { retryAt } : {}),
-    ...(typeof requestedAt === "number" && Number.isFinite(requestedAt) ? { requestedAt } : {}),
-    ...(typeof lastAttemptAt === "number" && Number.isFinite(lastAttemptAt) ? { lastAttemptAt } : {}),
+    ...(lastFiredAt === undefined ? {} : { lastFiredAt }),
+    ...(fireAt === undefined ? {} : { fireAt }),
+    ...(retryAt === undefined ? {} : { retryAt }),
+    ...(requestedAt === undefined ? {} : { requestedAt }),
+    ...(lastAttemptAt === undefined ? {} : { lastAttemptAt }),
     ...(record["recurring"] === true ? { recurring: true } : {}),
     ...(record["permanent"] === true ? { permanent: true } : {}),
-    ...(typeof directory === "string" && directory.length > 0 ? { directory } : {}),
-    ...(typeof workspaceID === "string" && workspaceID.length > 0 ? { workspaceID } : {}),
+    ...(directory === undefined ? {} : { directory }),
+    ...(workspaceID === undefined ? {} : { workspaceID }),
   }
 }
 
 /** 输入：持久化任务 + 目标 location；输出：位置字段已改写的副本。预期：不丢其它字段。 */
 export function relocateStored(stored: StoredJob, location: SessionIdentity): StoredJob {
-  return {
-    id: stored.id,
-    sessionID: stored.sessionID,
-    cron: stored.cron,
-    prompt: stored.prompt,
-    createdAt: stored.createdAt,
-    ...(stored.lastFiredAt === undefined ? {} : { lastFiredAt: stored.lastFiredAt }),
-    ...(stored.fireAt === undefined ? {} : { fireAt: stored.fireAt }),
-    ...(stored.retryAt === undefined ? {} : { retryAt: stored.retryAt }),
-    ...(stored.requestedAt === undefined ? {} : { requestedAt: stored.requestedAt }),
-    ...(stored.lastAttemptAt === undefined ? {} : { lastAttemptAt: stored.lastAttemptAt }),
-    ...(stored.recurring === true ? { recurring: true } : {}),
-    ...(stored.permanent === true ? { permanent: true } : {}),
-    directory: location.directory,
-    ...(location.workspaceID === undefined ? {} : { workspaceID: location.workspaceID }),
-  }
+  return toStored(stored, location.directory, location.workspaceID)
 }
 
 /**

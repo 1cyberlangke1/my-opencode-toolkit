@@ -100,6 +100,12 @@ export type CoauthorContext = {
   readonly subagent?: string
 }
 
+const COMPILED_DEFAULT_COAUTHOR_RULES: readonly { readonly keywords: readonly string[]; readonly email: string }[] =
+  DEFAULT_COAUTHOR_RULES.map((rule) => ({
+    keywords: rule.keywords.map((keyword) => keyword.trim().toLowerCase()).filter((keyword) => keyword.length > 0),
+    email: rule.email.trim(),
+  }))
+
 /**
  * 输入：规则列表 + modelID + 默认邮箱。
  * 输出：首个命中规则的邮箱；没有命中则默认邮箱；空字符串表示不生成 trailer。
@@ -111,9 +117,17 @@ export function resolveCoauthorEmail(
   defaultEmail: string,
 ): string {
   const target = modelID.toLowerCase()
+  if (rules === DEFAULT_COAUTHOR_RULES) {
+    for (const rule of COMPILED_DEFAULT_COAUTHOR_RULES) {
+      for (const keyword of rule.keywords) {
+        if (target.includes(keyword)) return rule.email
+      }
+    }
+    return defaultEmail.trim()
+  }
   for (const rule of rules) {
-    for (const keyword of rule.keywords) {
-      const normalized = keyword.trim().toLowerCase()
+    for (const raw of rule.keywords) {
+      const normalized = raw.trim().toLowerCase()
       if (normalized.length > 0 && target.includes(normalized)) return rule.email.trim()
     }
   }
@@ -141,6 +155,8 @@ function modelSlug(modelID: string): string {
     .replace(/^-+|-+$/g, "")
 }
 
+const COAUTHOR_TEMPLATE_RE = /\{\{|\}\}|\{([A-Za-z_][A-Za-z0-9_]*)\}/g
+
 /**
  * 输入：模板字符串 + 上下文。
  * 输出：替换占位符后的名字。
@@ -148,19 +164,29 @@ function modelSlug(modelID: string): string {
  *       {{ / }} 输出字面量花括号；未知占位符原样保留。
  */
 export function renderCoauthorTemplate(template: string, context: CoauthorContext): string {
-  const values: Readonly<Record<string, string>> = {
-    model: modelBaseName(context.modelID),
-    model_id: context.modelID,
-    model_slug: modelSlug(context.modelID),
-    provider: context.providerID ?? "",
-    agent: context.agent ?? "",
-    subagent: context.subagent ?? context.agent ?? "",
-  }
-  return template.replace(/\{\{|\}\}|\{([A-Za-z_][A-Za-z0-9_]*)\}/g, (match, token: string | undefined) => {
+  if (!template.includes("{") && !template.includes("}")) return template
+  let cachedBase: string | undefined
+  let cachedSlug: string | undefined
+  return template.replace(COAUTHOR_TEMPLATE_RE, (match, token: string | undefined) => {
     if (match === "{{") return "{"
     if (match === "}}") return "}"
     if (token === undefined) return match
-    return Object.prototype.hasOwnProperty.call(values, token) ? (values[token] ?? "") : match
+    switch (token) {
+      case "model":
+        return (cachedBase ??= modelBaseName(context.modelID))
+      case "model_id":
+        return context.modelID
+      case "model_slug":
+        return (cachedSlug ??= modelSlug(context.modelID))
+      case "provider":
+        return context.providerID ?? ""
+      case "agent":
+        return context.agent ?? ""
+      case "subagent":
+        return context.subagent ?? context.agent ?? ""
+      default:
+        return match
+    }
   })
 }
 

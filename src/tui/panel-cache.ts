@@ -55,24 +55,23 @@ export function createPanelReader(
   }
 }
 
+const OWN_SESSION_EVENTS = new Set([
+  "session.idle",
+  "session.compaction.ended",
+  "session.execution.succeeded",
+  "session.execution.failed",
+  "session.execution.interrupted",
+  "session.step.ended",
+  "session.step.failed",
+  "session.usage.updated",
+])
+
 /** 输入：事件 + 当前会话；输出：是否该刷新当前会话的面板。预期：别的会话/子代理的事件一律忽略。 */
 export function isOwnSessionEvent(
   event: { readonly type: string; readonly data: unknown },
   sessionID: string,
 ): boolean {
-  if (
-    event.type !== "session.idle" &&
-    event.type !== "session.compaction.ended" &&
-    event.type !== "session.execution.succeeded" &&
-    event.type !== "session.execution.failed" &&
-    event.type !== "session.execution.interrupted" &&
-    event.type !== "session.step.ended" &&
-    event.type !== "session.step.failed" &&
-    event.type !== "session.usage.updated"
-  ) {
-    return false
-  }
-  return readEventSessionID(event) === sessionID
+  return OWN_SESSION_EVENTS.has(event.type) && readEventSessionID(event) === sessionID
 }
 
 /** 呼吸灯帧间隔（毫秒）。 */

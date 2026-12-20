@@ -17,23 +17,32 @@ export function parseStoredStats(value: unknown): SessionStats | null {
   const tools: Record<string, number> = {}
   const rawTools = asRecord(record["tools"])
   if (rawTools === undefined) return null
-  for (const [name, value] of Object.entries(rawTools)) {
-    tools[name] = count(value)
+  for (const name in rawTools) {
+    if (Object.hasOwn(rawTools, name)) tools[name] = count(rawTools[name])
   }
   const lastInput = count(record["lastInput"])
   const lastCachedAt = count(record["lastCachedAt"])
-  return {
+  const lastTool = record["lastTool"]
+  const result: {
+    steps: number
+    input: number
+    output: number
+    cached: number
+    lastInput?: number
+    lastCachedAt?: number
+    lastTool?: string
+    tools: Record<string, number>
+  } = {
     steps: count(record["steps"]),
     input: count(record["input"]),
     output: count(record["output"]),
     cached: count(record["cached"]),
-    ...(lastInput > 0 ? { lastInput } : {}),
-    ...(lastCachedAt > 0 ? { lastCachedAt } : {}),
-    ...(typeof record["lastTool"] === "string" && record["lastTool"].length > 0
-      ? { lastTool: record["lastTool"] }
-      : {}),
     tools,
   }
+  if (lastInput > 0) result.lastInput = lastInput
+  if (lastCachedAt > 0) result.lastCachedAt = lastCachedAt
+  if (typeof lastTool === "string" && lastTool.length > 0) result.lastTool = lastTool
+  return result
 }
 
 /**

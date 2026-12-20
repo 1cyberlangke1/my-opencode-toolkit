@@ -90,28 +90,28 @@ export default Plugin.define({
     const [settings, setSettings] = createSignal<Settings>(initial)
     const [updateResult, setUpdateResult] = createSignal<UpdateCheckResult | undefined>(undefined)
 
+    const applySettings = (next: Settings): void => {
+      setSettings(next)
+      applyEditorEnvironment(next.editor)
+    }
+
     /** 输入：新设置；输出：无；预期：先乐观更新，失败回滚；启动未读到真实配置前绝不拿默认值覆盖磁盘。 */
     const update = async (next: Settings): Promise<void> => {
       if (!settingsReady) {
         try {
           const reloaded = await rpc.settingsGet({ layers }, callOptions())
           settingsReady = true
-          setSettings(reloaded)
-          applyEditorEnvironment(reloaded.editor)
+          applySettings(reloaded)
         } catch {
           return
         }
       }
       const previous = settings()
-      setSettings(next)
-      applyEditorEnvironment(next.editor)
+      applySettings(next)
       try {
-        const saved = await rpc.settingsSet({ ...next, layers }, callOptions())
-        setSettings(saved)
-        applyEditorEnvironment(saved.editor)
+        applySettings(await rpc.settingsSet({ ...next, layers }, callOptions()))
       } catch {
-        setSettings(previous)
-        applyEditorEnvironment(previous.editor)
+        applySettings(previous)
       }
     }
 
@@ -129,8 +129,7 @@ export default Plugin.define({
 
     const offSettingsUpdated = rpc.events.on("settingsUpdated", (event) => {
       settingsReady = true
-      setSettings(event.data)
-      applyEditorEnvironment(event.data.editor)
+      applySettings(event.data)
     })
 
     const { openMenu } = createSettingsMenu({

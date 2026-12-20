@@ -180,8 +180,8 @@ function getCanonicalMeta(canonRaw: string): CanonicalMeta {
   return meta
 }
 
-/** 输入：已分词 token；输出：剥离末尾渠道/日期后缀后的核心 token。 */
-function stripTrailingChannelTokens(tokens: readonly string[]): readonly string[] {
+/** 输入：已分词 token；输出：剥离末尾渠道/日期后缀后的有效长度。 */
+function stripTrailingChannelEnd(tokens: readonly string[]): number {
   let end = tokens.length
   while (end > 1) {
     const last = tokens[end - 1]
@@ -192,7 +192,138 @@ function stripTrailingChannelTokens(tokens: readonly string[]): readonly string[
     }
     break
   }
-  return tokens.slice(0, end)
+  return end
+}
+
+type VariantMeta = {
+  readonly tokens: readonly string[]
+  readonly compact: string
+  versions: readonly string[] | undefined
+  core: string | undefined
+}
+
+function tokenizeLowerTrimmed(variant: string): readonly string[] {
+  const parts = variant.split(/[^a-z0-9]+/)
+  let write = 0
+  for (const token of parts) {
+    if (token.length > 0) {
+      parts[write] = token
+      write += 1
+    }
+  }
+  parts.length = write
+  return parts
+}
+
+function buildVariantMeta(variant: string): VariantMeta | null {
+  const tokens = tokenizeLowerTrimmed(variant)
+  if (tokens.length === 0) return null
+  return {
+    tokens,
+    compact: tokens.join(""),
+    versions: undefined,
+    core: undefined,
+  }
+}
+
+function getVariantVersions(variant: VariantMeta): readonly string[] {
+  let versions = variant.versions
+  if (versions !== undefined) return versions
+  const out: string[] = []
+  for (const token of variant.tokens) {
+    if (SERIES_VERSION_RE.test(token)) out.push(token)
+  }
+  versions = out
+  variant.versions = versions
+  return versions
+}
+
+function getVariantCore(variant: VariantMeta): string {
+  let core = variant.core
+  if (core !== undefined) return core
+  const end = stripTrailingChannelEnd(variant.tokens)
+  core = end === variant.tokens.length ? variant.tokens.join("-") : variant.tokens.slice(0, end).join("-")
+  variant.core = core
+  return core
+}
+
+function matchVariantWithCanonical(variant: VariantMeta, meta: CanonicalMeta): boolean {
+  const cTokens = meta.tokens
+  const cCompact = meta.compact
+  const cVersions = meta.versions
+  const cNumeric = meta.numeric
+  const vTokens = variant.tokens
+
+  // 1. 紧凑无符号精确匹配，或多段标准名的紧凑子串匹配（如 deepseek-v41-flash-free ↔ deepseek-v4.1-flash）
+  if (variant.compact === cCompact) return true
+  if (cTokens.length >= 2 && variant.compact.includes(cCompact)) return true
+
+  // 版本护栏：双方都带显式代际版本（v3 / v4 / r1）时必须一致
+  if (cVersions.length > 0) {
+    const vVersions = getVariantVersions(variant)
+    if (vVersions.length > 0) {
+      for (const cv of cVersions) {
+        if (!vVersions.includes(cv)) return false
+      }
+    }
+  }
+
+  // 2. 有序分词匹配：兼容分隔符、空格、Free/日期后缀与中间小版本号（如 deepseek-v4.2-flash 命中 deepseek-v4-flash）
+  let cursor = 0
+  let firstMatched = -1
+  let lastMatched = -1
+  let allMatched = true
+  for (const token of cTokens) {
+    const idx = vTokens.indexOf(token, cursor)
+    if (idx === -1) {
+      allMatched = false
+      break
+    }
+    if (firstMatched === -1) firstMatched = idx
+    lastMatched = idx
+    cursor = idx + 1
+  }
+  if (allMatched) {
+    // 无版本标准名（如 deepseek-flash）不得跨越候选里的显式版本词（避免 deepseek-v3-flash 误命中）
+    if (cTokens.length >= 2 && cVersions.length === 0 && firstMatched >= 0 && lastMatched > firstMatched) {
+      let skippedHasVersion = false
+      for (let i = firstMatched + 1; i < lastMatched; i += 1) {
+        const token = vTokens[i]
+        if (token !== undefined && SERIES_VERSION_RE.test(token)) {
+          skippedHasVersion = true
+          break
+        }
+      }
+      if (!skippedHasVersion) return true
+    } else {
+      return true
+    }
+  }
+
+  // 3. 拼写容错兜底：仅用于多段标准名，且要求所有含数字分词完全一致，避免跨代/跨版本误判
+  if (cTokens.length >= 2) {
+    for (const num of cNumeric) {
+      if (!vTokens.includes(num)) return false
+    }
+    const vCore = getVariantCore(variant)
+    if (similarityScoreLower(vCore, meta.core, 0.85) >= 0.85) return true
+  }
+
+  return false
+}
+
+function buildCandidateVariants(candRaw: string): readonly VariantMeta[] {
+  const slashIdx = candRaw.lastIndexOf("/")
+  if (slashIdx >= 0 && slashIdx < candRaw.length - 1) {
+    const tail = buildVariantMeta(candRaw.slice(slashIdx + 1))
+    const full = buildVariantMeta(candRaw)
+    if (tail !== null && full !== null) return [tail, full]
+    if (tail !== null) return [tail]
+    if (full !== null) return [full]
+    return []
+  }
+  const single = buildVariantMeta(candRaw)
+  return single !== null ? [single] : []
 }
 
 /**
@@ -210,66 +341,17 @@ export function fuzzyMatchCanonicalModel(candidate: string, canonical: string): 
   if (candRaw.length === 0 || canonRaw.length === 0) return false
 
   const meta = getCanonicalMeta(canonRaw)
-  const cTokens = meta.tokens
-  if (cTokens.length === 0) return false
-  const cCompact = meta.compact
-  const cVersions = meta.versions
-  const cNumeric = meta.numeric
+  if (meta.tokens.length === 0) return false
 
   const slashIdx = candRaw.lastIndexOf("/")
-  const variants = slashIdx >= 0 && slashIdx < candRaw.length - 1 ? [candRaw.slice(slashIdx + 1), candRaw] : [candRaw]
-
-  for (const variant of variants) {
-    const vTokens = tokenizeModelName(variant)
-    if (vTokens.length === 0) continue
-    const vCompact = vTokens.join("")
-
-    // 1. 紧凑无符号精确匹配，或多段标准名的紧凑子串匹配（如 deepseek-v41-flash-free ↔ deepseek-v4.1-flash）
-    if (vCompact === cCompact) return true
-    if (cTokens.length >= 2 && vCompact.includes(cCompact)) return true
-
-    // 版本护栏：双方都带显式代际版本（v3 / v4 / r1）时必须一致
-    const vVersions = vTokens.filter((token) => SERIES_VERSION_RE.test(token))
-    if (cVersions.length > 0 && vVersions.length > 0 && !cVersions.every((cv) => vVersions.includes(cv))) {
-      continue
-    }
-
-    // 2. 有序分词匹配：兼容分隔符、空格、Free/日期后缀与中间小版本号（如 deepseek-v4.2-flash 命中 deepseek-v4-flash）
-    let cursor = 0
-    let firstMatched = -1
-    let lastMatched = -1
-    let allMatched = true
-    for (const token of cTokens) {
-      const idx = vTokens.indexOf(token, cursor)
-      if (idx === -1) {
-        allMatched = false
-        break
-      }
-      if (firstMatched === -1) firstMatched = idx
-      lastMatched = idx
-      cursor = idx + 1
-    }
-    if (allMatched) {
-      // 无版本标准名（如 deepseek-flash）不得跨越候选里的显式版本词（避免 deepseek-v3-flash 误命中）
-      if (cTokens.length >= 2 && cVersions.length === 0 && firstMatched >= 0 && lastMatched > firstMatched) {
-        const skippedHasVersion = vTokens
-          .slice(firstMatched + 1, lastMatched)
-          .some((token) => SERIES_VERSION_RE.test(token))
-        if (!skippedHasVersion) return true
-      } else {
-        return true
-      }
-    }
-
-    // 3. 拼写容错兜底：仅用于多段标准名，且要求所有含数字分词完全一致，避免跨代/跨版本误判
-    if (cTokens.length >= 2 && cNumeric.every((num) => vTokens.includes(num))) {
-      const vCore = stripTrailingChannelTokens(vTokens).join("-")
-      const cCore = cTokens.join("-")
-      if (similarityScore(vCore, cCore) >= 0.85) return true
-    }
+  if (slashIdx >= 0 && slashIdx < candRaw.length - 1) {
+    const tail = buildVariantMeta(candRaw.slice(slashIdx + 1))
+    if (tail !== null && matchVariantWithCanonical(tail, meta)) return true
+    const full = buildVariantMeta(candRaw)
+    return full !== null && matchVariantWithCanonical(full, meta)
   }
-
-  return false
+  const single = buildVariantMeta(candRaw)
+  return single !== null && matchVariantWithCanonical(single, meta)
 }
 
 /**
@@ -281,10 +363,29 @@ export function matchesAnyCanonicalModel(
   canonicals: readonly string[],
 ): boolean {
   if (canonicals.length === 0) return true
+  let metas: CanonicalMeta[] | undefined
   for (const candidate of candidates) {
-    if (candidate === undefined || candidate.trim().length === 0) continue
-    for (const canonical of canonicals) {
-      if (fuzzyMatchCanonicalModel(candidate, canonical)) return true
+    if (candidate === undefined) continue
+    const candRaw = candidate.toLowerCase().trim()
+    if (candRaw.length === 0) continue
+    const variants = buildCandidateVariants(candRaw)
+    if (variants.length === 0) continue
+
+    if (metas === undefined) {
+      metas = []
+      for (const canon of canonicals) {
+        const canonRaw = canon.toLowerCase().trim()
+        if (canonRaw.length === 0) continue
+        const meta = getCanonicalMeta(canonRaw)
+        if (meta.tokens.length > 0) metas.push(meta)
+      }
+      if (metas.length === 0) return false
+    }
+
+    for (const meta of metas) {
+      for (const variant of variants) {
+        if (matchVariantWithCanonical(variant, meta)) return true
+      }
     }
   }
   return false

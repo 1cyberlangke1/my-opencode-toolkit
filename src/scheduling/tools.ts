@@ -78,6 +78,8 @@ function cronDiagnostic(cron: string): Diagnostic | undefined {
   })
 }
 
+const fail = (fields: Parameters<typeof diagnostic>[0]) => diagnosticResult(diagnostic(fields), {})
+
 /**
  * 输入：插件上下文、任务存储、循环调度器、会话角色、任务新增回调。
  * 输出：注册 cron_create / cron_list / cron_delete / schedule_wakeup。
@@ -94,30 +96,24 @@ export async function registerSchedulingTools(
   const unavailable = async (tool: string, sessionID: string) => {
     const settings = await loadSettings(ctx)
     if (!settings.enabled || !settings.scheduling.enabled) {
-      return diagnosticResult(
-        diagnostic({
-          tool,
-          code: "FEATURE_DISABLED",
-          summary: "the scheduling feature is disabled in settings",
-          expected: "scheduling.enabled=true",
-          got: "scheduling.enabled=false",
-          fix: "turn the scheduling feature on in settings, then call again",
-        }),
-        {},
-      )
+      return fail({
+        tool,
+        code: "FEATURE_DISABLED",
+        summary: "the scheduling feature is disabled in settings",
+        expected: "scheduling.enabled=true",
+        got: "scheduling.enabled=false",
+        fix: "turn the scheduling feature on in settings, then call again",
+      })
     }
     if (await roles.isSubagent(sessionID)) {
-      return diagnosticResult(
-        diagnostic({
-          tool,
-          code: "SUBAGENT_DENIED",
-          summary: "scheduling tools are not available to subagents",
-          expected: "a top-level session",
-          got: "a subagent session (parentID set)",
-          fix: "call scheduling tools from the main session, not from a subagent",
-        }),
-        {},
-      )
+      return fail({
+        tool,
+        code: "SUBAGENT_DENIED",
+        summary: "scheduling tools are not available to subagents",
+        expected: "a top-level session",
+        got: "a subagent session (parentID set)",
+        fix: "call scheduling tools from the main session, not from a subagent",
+      })
     }
     return null
   }
@@ -136,18 +132,15 @@ export async function registerSchedulingTools(
 
         const prompt = input.prompt.trim()
         if (prompt.length === 0) {
-          return diagnosticResult(
-            diagnostic({
-              tool: "cron_create",
-              code: "EMPTY_PROMPT",
-              summary: "prompt cannot be empty",
-              at: "input.prompt",
-              expected: "a non-empty prompt to inject at the scheduled time",
-              got: "empty",
-              fix: "describe what to run, e.g. { \"prompt\": \"check the build\" }",
-            }),
-            {},
-          )
+          return fail({
+            tool: "cron_create",
+            code: "EMPTY_PROMPT",
+            summary: "prompt cannot be empty",
+            at: "input.prompt",
+            expected: "a non-empty prompt to inject at the scheduled time",
+            got: "empty",
+            fix: "describe what to run, e.g. { \"prompt\": \"check the build\" }",
+          })
         }
 
         // 先做字段级精确校验：越界/步进/非法字段直接给出第几段、期望范围。
@@ -163,17 +156,14 @@ export async function registerSchedulingTools(
           durable: input.durable ?? true,
         })
         if (!result.ok) {
-          return diagnosticResult(
-            diagnostic({
-              tool: "cron_create",
-              code: "ADD_JOB_FAILED",
-              summary: result.error,
-              expected: "a schedulable job within limits",
-              got: result.error,
-              fix: "adjust the cron/prompt or cancel an existing job, then retry",
-            }),
-            {},
-          )
+          return fail({
+            tool: "cron_create",
+            code: "ADD_JOB_FAILED",
+            summary: result.error,
+            expected: "a schedulable job within limits",
+            got: result.error,
+            fix: "adjust the cron/prompt or cancel an existing job, then retry",
+          })
         }
         onJobAdded?.()
 
@@ -225,32 +215,26 @@ export async function registerSchedulingTools(
 
         const job = store.getJob(input.id)
         if (job === undefined) {
-          return diagnosticResult(
-            diagnostic({
-              tool: "cron_delete",
-              code: "JOB_NOT_FOUND",
-              summary: `no scheduled job with id '${input.id}'`,
-              at: "input.id",
-              expected: "an existing 8-char job id",
-              got: JSON.stringify(input.id),
-              fix: "call cron_list first and copy an existing id",
-            }),
-            {},
-          )
+          return fail({
+            tool: "cron_delete",
+            code: "JOB_NOT_FOUND",
+            summary: `no scheduled job with id '${input.id}'`,
+            at: "input.id",
+            expected: "an existing 8-char job id",
+            got: JSON.stringify(input.id),
+            fix: "call cron_list first and copy an existing id",
+          })
         }
         if (job.sessionID !== sessionID) {
-          return diagnosticResult(
-            diagnostic({
-              tool: "cron_delete",
-              code: "JOB_OTHER_SESSION",
-              summary: `cron job '${input.id}' is owned by another session`,
-              at: "input.id",
-              expected: "a job belonging to this session",
-              got: `job owned by session ${job.sessionID}`,
-              fix: "call cron_list in this session and delete one of its own jobs",
-            }),
-            {},
-          )
+          return fail({
+            tool: "cron_delete",
+            code: "JOB_OTHER_SESSION",
+            summary: `cron job '${input.id}' is owned by another session`,
+            at: "input.id",
+            expected: "a job belonging to this session",
+            got: `job owned by session ${job.sessionID}`,
+            fix: "call cron_list in this session and delete one of its own jobs",
+          })
         }
         await store.removeJobs([input.id])
         return { output: {}, content: `Cancelled job ${input.id}.` }
@@ -271,36 +255,30 @@ export async function registerSchedulingTools(
         if (input.stop === true) {
           const stopped = scheduler.stopLoopByPrompt(sessionID, input.prompt)
           if (!stopped) {
-            return diagnosticResult(
-              diagnostic({
-                tool: "schedule_wakeup",
-                code: "LOOP_NOT_FOUND",
-                summary: `no active dynamic loop for prompt '${input.prompt}'`,
-                at: "input.prompt",
-                expected: "the exact prompt of an active dynamic loop",
-                got: JSON.stringify(input.prompt),
-                fix: "pass the same prompt that started the loop, or omit stop to schedule instead",
-              }),
-              {},
-            )
+            return fail({
+              tool: "schedule_wakeup",
+              code: "LOOP_NOT_FOUND",
+              summary: `no active dynamic loop for prompt '${input.prompt}'`,
+              at: "input.prompt",
+              expected: "the exact prompt of an active dynamic loop",
+              got: JSON.stringify(input.prompt),
+              fix: "pass the same prompt that started the loop, or omit stop to schedule instead",
+            })
           }
           return { output: {}, content: `Loop stopped: ${input.prompt}` }
         }
 
         const result = scheduler.scheduleWakeup(sessionID, input.prompt, input.delaySeconds, input.reason)
         if (!result.ok) {
-          return diagnosticResult(
-            diagnostic({
-              tool: "schedule_wakeup",
-              code: "WAKEUP_REJECTED",
-              summary: result.error,
-              at: "input.delaySeconds",
-              expected: "60..3600 seconds with an active dynamic loop",
-              got: String(input.delaySeconds),
-              fix: "start a dynamic loop first and pass delaySeconds within 60-3600",
-            }),
-            {},
-          )
+          return fail({
+            tool: "schedule_wakeup",
+            code: "WAKEUP_REJECTED",
+            summary: result.error,
+            at: "input.delaySeconds",
+            expected: "60..3600 seconds with an active dynamic loop",
+            got: String(input.delaySeconds),
+            fix: "start a dynamic loop first and pass delaySeconds within 60-3600",
+          })
         }
         return {
           output: {},

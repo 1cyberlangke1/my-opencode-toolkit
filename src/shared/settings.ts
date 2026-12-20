@@ -181,6 +181,7 @@ export const DEFAULT_SETTINGS: Settings = {
  */
 export function normalizeSettings(raw: unknown): Settings {
   const record = asRecord(raw) ?? {}
+  const d = DEFAULT_SETTINGS
   const notification = asRecord(record["notification"]) ?? {}
   const scheduling = asRecord(record["scheduling"]) ?? {}
   const sidebar = asRecord(record["sidebar"]) ?? {}
@@ -193,94 +194,64 @@ export function normalizeSettings(raw: unknown): Settings {
   const legacyShowCache = typeof sidebar["showCache"] === "boolean" ? sidebar["showCache"] : undefined
 
   return {
-    lang: readEnum(record["lang"], ["auto", "zh", "en"], DEFAULT_SETTINGS.lang),
-    enabled: readBoolean(record["enabled"], DEFAULT_SETTINGS.enabled),
+    lang: readEnum(record["lang"], ["auto", "zh", "en"], d.lang),
+    enabled: readBoolean(record["enabled"], d.enabled),
     notification: {
-      enabled: readBoolean(notification["enabled"], DEFAULT_SETTINGS.notification.enabled),
-      onComplete: readBoolean(notification["onComplete"], DEFAULT_SETTINGS.notification.onComplete),
-      onQuestion: readBoolean(notification["onQuestion"], DEFAULT_SETTINGS.notification.onQuestion),
-      onPermission: readBoolean(notification["onPermission"], DEFAULT_SETTINGS.notification.onPermission),
-      onlyMainSession: readBoolean(
-        notification["onlyMainSession"],
-        DEFAULT_SETTINGS.notification.onlyMainSession,
-      ),
+      enabled: readBoolean(notification["enabled"], d.notification.enabled),
+      onComplete: readBoolean(notification["onComplete"], d.notification.onComplete),
+      onQuestion: readBoolean(notification["onQuestion"], d.notification.onQuestion),
+      onPermission: readBoolean(notification["onPermission"], d.notification.onPermission),
+      onlyMainSession: readBoolean(notification["onlyMainSession"], d.notification.onlyMainSession),
     },
     scheduling: {
-      enabled: readBoolean(scheduling["enabled"], DEFAULT_SETTINGS.scheduling.enabled),
-      showInSidebar: readBoolean(scheduling["showInSidebar"], DEFAULT_SETTINGS.scheduling.showInSidebar),
+      enabled: readBoolean(scheduling["enabled"], d.scheduling.enabled),
+      showInSidebar: readBoolean(scheduling["showInSidebar"], d.scheduling.showInSidebar),
     },
     sidebar: {
-      showTools: readBoolean(sidebar["showTools"], DEFAULT_SETTINGS.sidebar.showTools),
-      showSubagents: readBoolean(sidebar["showSubagents"], DEFAULT_SETTINGS.sidebar.showSubagents),
+      showTools: readBoolean(sidebar["showTools"], d.sidebar.showTools),
+      showSubagents: readBoolean(sidebar["showSubagents"], d.sidebar.showSubagents),
     },
     contextStats: {
-      enabled: readBoolean(
-        contextStats["enabled"],
-        legacyShowCache ?? DEFAULT_SETTINGS.contextStats.enabled,
-      ),
-      showInput: readBoolean(contextStats["showInput"], DEFAULT_SETTINGS.contextStats.showInput),
-      showOutput: readBoolean(contextStats["showOutput"], DEFAULT_SETTINGS.contextStats.showOutput),
-      showCache: readBoolean(contextStats["showCache"], DEFAULT_SETTINGS.contextStats.showCache),
-      showHitRate: readBoolean(contextStats["showHitRate"], DEFAULT_SETTINGS.contextStats.showHitRate),
+      enabled: readBoolean(contextStats["enabled"], legacyShowCache ?? d.contextStats.enabled),
+      showInput: readBoolean(contextStats["showInput"], d.contextStats.showInput),
+      showOutput: readBoolean(contextStats["showOutput"], d.contextStats.showOutput),
+      showCache: readBoolean(contextStats["showCache"], d.contextStats.showCache),
+      showHitRate: readBoolean(contextStats["showHitRate"], d.contextStats.showHitRate),
     },
     time: {
-      enabled: readBoolean(time["enabled"], DEFAULT_SETTINGS.time.enabled),
-      mode: readEnum(time["mode"], ["interval", "steps"], DEFAULT_SETTINGS.time.mode),
-      intervalSeconds: readBoundedInt(time["intervalSeconds"], DEFAULT_SETTINGS.time.intervalSeconds, MIN_TIME_INTERVAL_SECONDS, 30 * 86_400),
-      intervalSteps: readBoundedInt(time["intervalSteps"], DEFAULT_SETTINGS.time.intervalSteps, 1, Number.MAX_SAFE_INTEGER),
-      format: readString(time["format"], DEFAULT_SETTINGS.time.format),
-      timezone: readString(time["timezone"], DEFAULT_SETTINGS.time.timezone),
+      enabled: readBoolean(time["enabled"], d.time.enabled),
+      mode: readEnum(time["mode"], ["interval", "steps"], d.time.mode),
+      intervalSeconds: readBoundedInt(time["intervalSeconds"], d.time.intervalSeconds, MIN_TIME_INTERVAL_SECONDS, 30 * 86_400),
+      intervalSteps: readBoundedInt(time["intervalSteps"], d.time.intervalSteps, 1, Number.MAX_SAFE_INTEGER),
+      format: readString(time["format"], d.time.format),
+      timezone: readString(time["timezone"], d.time.timezone),
     },
     editor: {
-      enabled: readBoolean(editor["enabled"], DEFAULT_SETTINGS.editor.enabled),
-      command: readString(editor["command"], DEFAULT_SETTINGS.editor.command),
-      showHint: readBoolean(editor["showHint"], DEFAULT_SETTINGS.editor.showHint),
+      enabled: readBoolean(editor["enabled"], d.editor.enabled),
+      command: readString(editor["command"], d.editor.command),
+      showHint: readBoolean(editor["showHint"], d.editor.showHint),
     },
     billingGuard: {
-      enabled: readBoolean(billingGuard["enabled"], DEFAULT_SETTINGS.billingGuard.enabled),
+      enabled: readBoolean(billingGuard["enabled"], d.billingGuard.enabled),
     },
     commitAttribution: {
-      enabled: readBoolean(
-        commitAttribution["enabled"],
-        DEFAULT_SETTINGS.commitAttribution.enabled,
-      ),
-      mainEnabled: readBoolean(
-        commitAttribution["mainEnabled"],
-        DEFAULT_SETTINGS.commitAttribution.mainEnabled,
-      ),
-      subagentEnabled: readBoolean(
-        commitAttribution["subagentEnabled"],
-        DEFAULT_SETTINGS.commitAttribution.subagentEnabled,
-      ),
-      mainTemplate: readNonEmptyString(
-        commitAttribution["mainTemplate"],
-        DEFAULT_SETTINGS.commitAttribution.mainTemplate,
-      ),
-      subagentTemplate: readNonEmptyString(
-        commitAttribution["subagentTemplate"],
-        DEFAULT_SETTINGS.commitAttribution.subagentTemplate,
-      ),
-      defaultEmail: readString(
-        commitAttribution["defaultEmail"],
-        DEFAULT_SETTINGS.commitAttribution.defaultEmail,
-      ).trim(),
-      rules: normalizeCoauthorRules(
-        commitAttribution["rules"],
-        DEFAULT_SETTINGS.commitAttribution.rules,
-      ),
+      enabled: readBoolean(commitAttribution["enabled"], d.commitAttribution.enabled),
+      mainEnabled: readBoolean(commitAttribution["mainEnabled"], d.commitAttribution.mainEnabled),
+      subagentEnabled: readBoolean(commitAttribution["subagentEnabled"], d.commitAttribution.subagentEnabled),
+      mainTemplate: readNonEmptyString(commitAttribution["mainTemplate"], d.commitAttribution.mainTemplate),
+      subagentTemplate: readNonEmptyString(commitAttribution["subagentTemplate"], d.commitAttribution.subagentTemplate),
+      defaultEmail: readString(commitAttribution["defaultEmail"], d.commitAttribution.defaultEmail).trim(),
+      rules: normalizeCoauthorRules(commitAttribution["rules"], d.commitAttribution.rules),
     },
     sessionCleanup: {
-      enabled: readBoolean(sessionCleanup["enabled"], DEFAULT_SETTINGS.sessionCleanup.enabled),
+      enabled: readBoolean(sessionCleanup["enabled"], d.sessionCleanup.enabled),
       retentionDays: readBoundedInt(
         sessionCleanup["retentionDays"],
-        DEFAULT_SETTINGS.sessionCleanup.retentionDays,
+        d.sessionCleanup.retentionDays,
         MIN_SESSION_RETENTION_DAYS,
         MAX_SESSION_RETENTION_DAYS,
       ),
-      showInSidebar: readBoolean(
-        sessionCleanup["showInSidebar"],
-        DEFAULT_SETTINGS.sessionCleanup.showInSidebar,
-      ),
+      showInSidebar: readBoolean(sessionCleanup["showInSidebar"], d.sessionCleanup.showInSidebar),
     },
   }
 }

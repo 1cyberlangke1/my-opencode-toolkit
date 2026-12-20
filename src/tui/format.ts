@@ -38,13 +38,16 @@ function coarseDuration(ms: number): string {
   return rest === 0 ? `${hours.toString()}h` : `${hours.toString()}h${rest.toString()}m`
 }
 
+function pad2(value: number): string {
+  return value < 10 ? `0${value.toString()}` : value.toString()
+}
+
 /** 输入：毫秒时间戳；输出：`MM-DD HH:MM`（本地时区）。预期：一次性任务显示用。 */
 export function formatDateTime(ms: number): string {
   if (!Number.isFinite(ms)) return "--"
   const at = new Date(ms)
   if (!Number.isFinite(at.getTime())) return "--"
-  const pad = (value: number): string => value.toString().padStart(2, "0")
-  return `${pad(at.getMonth() + 1)}-${pad(at.getDate())} ${pad(at.getHours())}:${pad(at.getMinutes())}`
+  return `${pad2(at.getMonth() + 1)}-${pad2(at.getDate())} ${pad2(at.getHours())}:${pad2(at.getMinutes())}`
 }
 
 /** 输入：过去的时间戳 + 当前时间；输出：`2m` / `3h` 这类相对时间。 */

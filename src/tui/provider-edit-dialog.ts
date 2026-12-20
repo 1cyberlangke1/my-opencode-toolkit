@@ -29,61 +29,39 @@ export async function editProviderDialog(
     models: { ...initialProvider.models },
   }
 
+  const displayName = () => (draft.name && draft.name.length > 0 ? draft.name : draft.id)
+  const toast = (message: string, variant: "info" | "success" | "warning" | "error") => {
+    context.ui.toast.show({ message, variant })
+  }
+
   const persist = async (): Promise<void> => {
     const saveRes = await client.providerSave({ provider: draft }, rpcOptions())
     if (!saveRes.ok) {
-      context.ui.toast.show({
-        message: `${copy().provider.saveFailed}: ${saveRes.error ?? copy().provider.unknownError}`,
-        variant: "error",
-      })
+      toast(`${copy().provider.saveFailed}: ${saveRes.error ?? copy().provider.unknownError}`, "error")
     }
   }
+
+  const promptField = (title: string, value?: string): Promise<string | undefined> =>
+    showUnifiedPrompt(context, {
+      title,
+      ...(value !== undefined ? { value } : {}),
+      hint: copy().menu.footerHintEditing,
+    })
 
   for (;;) {
     const text = copy()
     const options = [
-      {
-        title: text.provider.manageModels,
-        value: "models",
-        detail: text.provider.modelsCount(Object.keys(draft.models).length),
-      },
-      {
-        title: text.provider.refetchModels,
-        value: "refetch",
-      },
-      {
-        title: text.provider.fieldName,
-        value: "name",
-        detail: draft.name && draft.name.length > 0 ? draft.name : draft.id,
-      },
-      {
-        title: text.provider.fieldBaseUrl,
-        value: "baseURL",
-        detail: draft.options.baseURL,
-      },
-      {
-        title: text.provider.fieldApiKey,
-        value: "apiKey",
-        detail: draft.options.apiKey && draft.options.apiKey.length > 0 ? "******" : text.provider.notSet,
-      },
-      {
-        title: text.provider.fieldNpm,
-        value: "npm",
-        detail: draft.npm,
-      },
-      ...(!isNew
-        ? [
-            {
-              title: text.provider.delete,
-              value: "delete",
-              tone: "danger" as const,
-            },
-          ]
-        : []),
+      { title: text.provider.manageModels, value: "models", detail: text.provider.modelsCount(Object.keys(draft.models).length) },
+      { title: text.provider.refetchModels, value: "refetch" },
+      { title: text.provider.fieldName, value: "name", detail: displayName() },
+      { title: text.provider.fieldBaseUrl, value: "baseURL", detail: draft.options.baseURL },
+      { title: text.provider.fieldApiKey, value: "apiKey", detail: draft.options.apiKey && draft.options.apiKey.length > 0 ? "******" : text.provider.notSet },
+      { title: text.provider.fieldNpm, value: "npm", detail: draft.npm },
+      ...(!isNew ? [{ title: text.provider.delete, value: "delete", tone: "danger" as const }] : []),
     ]
 
     const choice = await showUnifiedSelect<string>(context, {
-      title: `${text.provider.editTitle}: ${draft.name && draft.name.length > 0 ? draft.name : draft.id}`,
+      title: `${text.provider.editTitle}: ${displayName()}`,
       options,
       hint: text.menu.footerHintPicker,
     })
@@ -91,37 +69,22 @@ export async function editProviderDialog(
     if (choice === undefined) return
 
     if (choice === "name") {
-      const newName = await showUnifiedPrompt(context, {
-        title: text.provider.promptName,
-        ...(draft.name !== undefined ? { value: draft.name } : {}),
-        hint: text.menu.footerHintEditing,
-      })
+      const newName = await promptField(text.provider.promptName, draft.name)
       if (newName !== undefined) {
         draft.name = newName.trim()
         await persist()
       }
     } else if (choice === "baseURL") {
-      const newUrl = await showUnifiedPrompt(context, {
-        title: text.provider.promptBaseUrl,
-        value: draft.options.baseURL,
-        hint: text.menu.footerHintEditing,
-      })
+      const newUrl = await promptField(text.provider.promptBaseUrl, draft.options.baseURL)
       if (newUrl !== undefined && newUrl.trim().length > 0) {
         draft.options = { ...draft.options, baseURL: newUrl.trim() }
         await persist()
       }
     } else if (choice === "apiKey") {
-      const newKey = await showUnifiedPrompt(context, {
-        title: text.provider.promptApiKey,
-        ...(draft.options.apiKey !== undefined ? { value: draft.options.apiKey } : {}),
-        hint: text.menu.footerHintEditing,
-      })
+      const newKey = await promptField(text.provider.promptApiKey, draft.options.apiKey)
       if (newKey !== undefined) {
         const trimmed = newKey.trim()
-        draft.options = {
-          ...draft.options,
-          ...(trimmed.length > 0 ? { apiKey: trimmed } : { apiKey: undefined }),
-        }
+        draft.options = { ...draft.options, ...(trimmed.length > 0 ? { apiKey: trimmed } : { apiKey: undefined }) }
         await persist()
       }
     } else if (choice === "npm") {
@@ -131,63 +94,41 @@ export async function editProviderDialog(
         current: draft.npm,
         hint: text.menu.footerHintPicker,
       })
-      if (selectedNpm === "__custom__") {
-        const customNpm = await showUnifiedPrompt(context, {
-          title: text.provider.fieldNpm,
-          value: draft.npm,
-          hint: text.menu.footerHintEditing,
-        })
-        if (customNpm !== undefined && customNpm.trim().length > 0) {
-          draft.npm = customNpm.trim()
-          await persist()
-        }
-      } else if (selectedNpm !== undefined) {
-        draft.npm = selectedNpm
+      const nextNpm =
+        selectedNpm === "__custom__" ? (await promptField(text.provider.fieldNpm, draft.npm))?.trim() : selectedNpm
+      if (nextNpm !== undefined && nextNpm.length > 0) {
+        draft.npm = nextNpm
         await persist()
       }
     } else if (choice === "refetch") {
-      context.ui.toast.show({ message: text.provider.refetching, variant: "info" })
+      toast(text.provider.refetching, "info")
       const res = await client.providerModelsFetch(
         { baseURL: draft.options.baseURL, ...(draft.options.apiKey ? { apiKey: draft.options.apiKey } : {}) },
         rpcOptions(),
       )
       if (res.ok && res.models !== undefined) {
-        for (const m of res.models) {
-          draft.models[m.id] = m
-        }
+        for (const m of res.models) draft.models[m.id] = m
         await persist()
-        context.ui.toast.show({
-          message: text.provider.refetchSuccess(res.models.length),
-          variant: "success",
-        })
+        toast(text.provider.refetchSuccess(res.models.length), "success")
       } else {
-        context.ui.toast.show({
-          message: `${text.provider.refetchFailed}: ${res.error ?? text.provider.unknownError}`,
-          variant: "warning",
-        })
+        toast(`${text.provider.refetchFailed}: ${res.error ?? text.provider.unknownError}`, "warning")
       }
     } else if (choice === "models") {
       await manageModelsDialog(opts, draft, persist)
     } else if (choice === "delete") {
       const confirmed = await showUnifiedConfirm(context, {
         title: text.provider.delete,
-        message: text.provider.confirmDelete(draft.name && draft.name.length > 0 ? draft.name : draft.id),
+        message: text.provider.confirmDelete(displayName()),
         danger: true,
         hint: text.menu.footerHintEditing,
       })
       if (confirmed) {
         const delRes = await client.providerDelete({ providerID: draft.id }, rpcOptions())
         if (delRes.ok) {
-          context.ui.toast.show({
-            message: text.provider.deleteSuccess,
-            variant: "success",
-          })
+          toast(text.provider.deleteSuccess, "success")
           return
         }
-        context.ui.toast.show({
-          message: delRes.error ?? text.panel.error,
-          variant: "error",
-        })
+        toast(delRes.error ?? text.panel.error, "error")
       }
     }
   }

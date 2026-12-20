@@ -14,17 +14,17 @@ import type {
 export { similarityScore }
 
 /** 兜底上下文上限：128,000 (128k)。 */
-export const FALLBACK_LIMIT: CustomModelLimit = {
+export const FALLBACK_LIMIT: CustomModelLimit = Object.freeze({
   context: 128000,
   output: 4096,
-}
+})
 
 /** 兜底能力：开启工具调用，纯文本输入输出。 */
-export const FALLBACK_CAPABILITIES: CustomModelCapabilities = {
+export const FALLBACK_CAPABILITIES: CustomModelCapabilities = Object.freeze({
   tools: true,
-  input: ["text"],
-  output: ["text"],
-}
+  input: Object.freeze(["text"]),
+  output: Object.freeze(["text"]),
+})
 
 type NormalizedKnownModel = {
   readonly ref: KnownModelRef

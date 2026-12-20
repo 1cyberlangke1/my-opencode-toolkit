@@ -85,6 +85,8 @@ export async function manageModelsDialog(
   }
 }
 
+const DEFAULT_MODEL_LIMIT = { context: 128000, output: 4096 } as const
+
 /**
  * 单个模型的细粒度微调弹窗（满足“支持直接选中模型自定义修改”）。
  */
@@ -96,51 +98,27 @@ async function editSingleModelDialog(
 ): Promise<void> {
   const { context, client, copy, rpcOptions } = opts
   let current: CustomModelConfig = { ...initialModel }
+  const apply = (patch: Partial<CustomModelConfig>): void => {
+    current = { ...current, ...patch }
+    onUpdate(current)
+  }
 
   for (;;) {
     const text = copy()
+    const flag = (on: boolean) => (on ? text.menu.on : text.menu.off)
+    const inputs = current.capabilities?.input ?? []
+    const limit = current.limit ?? DEFAULT_MODEL_LIMIT
     const options = [
-      {
-        title: `${text.provider.modelEnabled}: ${current.enabled !== false ? text.menu.on : text.menu.off}`,
-        value: "enabled",
-      },
-      {
-        title: `${text.provider.modelName}: ${current.name && current.name.length > 0 ? current.name : current.id}`,
-        value: "name",
-      },
-      {
-        title: `🪟 ${text.provider.modelContextWindow}: ${(current.limit?.context ?? 128000).toLocaleString()}`,
-        value: "context",
-      },
-      {
-        title: `📤 ${text.provider.modelMaxOutput}: ${(current.limit?.output ?? 4096).toLocaleString()}`,
-        value: "output",
-      },
-      {
-        title: `🛠️ ${text.provider.modelTools}: ${current.capabilities?.tools !== false ? text.menu.on : text.menu.off}`,
-        value: "tools",
-      },
-      {
-        title: `👁️ ${text.provider.modelVision}: ${current.capabilities?.input.includes("image") ?? false ? text.menu.on : text.menu.off}`,
-        value: "vision",
-      },
-      {
-        title: `🎙️ ${text.provider.modelAudio}: ${current.capabilities?.input.includes("audio") ?? false ? text.menu.on : text.menu.off}`,
-        value: "audio",
-      },
-      {
-        title: `🎬 ${text.provider.modelVideo}: ${current.capabilities?.input.includes("video") ?? false ? text.menu.on : text.menu.off}`,
-        value: "video",
-      },
-      {
-        title: `🔍 ${text.provider.modelRematch}`,
-        value: "rematch",
-      },
-      {
-        title: `🗑️ ${text.provider.deleteModel}`,
-        value: "delete",
-        tone: "danger" as const,
-      },
+      { title: `${text.provider.modelEnabled}: ${flag(current.enabled !== false)}`, value: "enabled" },
+      { title: `${text.provider.modelName}: ${current.name && current.name.length > 0 ? current.name : current.id}`, value: "name" },
+      { title: `🪟 ${text.provider.modelContextWindow}: ${limit.context.toLocaleString()}`, value: "context" },
+      { title: `📤 ${text.provider.modelMaxOutput}: ${limit.output.toLocaleString()}`, value: "output" },
+      { title: `🛠️ ${text.provider.modelTools}: ${flag(current.capabilities?.tools !== false)}`, value: "tools" },
+      { title: `👁️ ${text.provider.modelVision}: ${flag(inputs.includes("image"))}`, value: "vision" },
+      { title: `🎙️ ${text.provider.modelAudio}: ${flag(inputs.includes("audio"))}`, value: "audio" },
+      { title: `🎬 ${text.provider.modelVideo}: ${flag(inputs.includes("video"))}`, value: "video" },
+      { title: `🔍 ${text.provider.modelRematch}`, value: "rematch" },
+      { title: `🗑️ ${text.provider.deleteModel}`, value: "delete", tone: "danger" as const },
     ]
 
     const choice = await showUnifiedSelect<string>(context, {
@@ -155,73 +133,37 @@ async function editSingleModelDialog(
     }
 
     if (choice === "enabled") {
-      current = { ...current, enabled: current.enabled === false }
-      onUpdate(current)
+      apply({ enabled: current.enabled === false })
     } else if (choice === "name") {
       const newName = await showUnifiedPrompt(context, {
         title: text.provider.modelName,
         ...(current.name !== undefined ? { value: current.name } : {}),
         hint: text.menu.footerHintEditing,
       })
-      if (newName !== undefined) {
-        current = { ...current, name: newName.trim() }
-        onUpdate(current)
-      }
+      if (newName !== undefined) apply({ name: newName.trim() })
     } else if (choice === "context" || choice === "output") {
       const isContext = choice === "context"
-      const currentLimit = current.limit ?? { context: 128000, output: 4096 }
       const rawNum = await showUnifiedPrompt(context, {
         title: isContext ? text.provider.modelContextWindow : text.provider.modelMaxOutput,
-        value: (isContext ? currentLimit.context : currentLimit.output).toString(),
+        value: (isContext ? limit.context : limit.output).toString(),
         hint: text.menu.footerHintEditing,
       })
       if (rawNum !== undefined && /^\d+$/.test(rawNum.trim())) {
         const num = Number.parseInt(rawNum.trim(), 10)
-        current = {
-          ...current,
-          limit: isContext
-            ? { context: num, output: currentLimit.output }
-            : { context: currentLimit.context, output: num },
-        }
-        onUpdate(current)
+        apply({ limit: isContext ? { context: num, output: limit.output } : { context: limit.context, output: num } })
       }
-    } else if (choice === "tools") {
-      const tools = current.capabilities?.tools === false
-      current = {
-        ...current,
-        capabilities: {
-          tools,
-          input: current.capabilities?.input ?? ["text"],
-          output: current.capabilities?.output ?? ["text"],
-        },
-      }
-      onUpdate(current)
-    } else if (choice === "vision" || choice === "audio" || choice === "video") {
-      // 三种输入模态共用一套开关逻辑：vision 对应 image，其余直接用选项名。
-      const modality = choice === "vision" ? "image" : choice
-      current = {
-        ...current,
-        capabilities: {
-          tools: current.capabilities?.tools !== false,
-          input: toggleInputModality(current.capabilities, modality),
-          output: current.capabilities?.output ?? ["text"],
-        },
-      }
-      onUpdate(current)
+    } else if (choice === "tools" || choice === "vision" || choice === "audio" || choice === "video") {
+      const prev = current.capabilities
+      const tools = choice === "tools" ? prev?.tools === false : prev?.tools !== false
+      const input =
+        choice === "tools"
+          ? (prev?.input ?? ["text"])
+          : toggleInputModality(prev, choice === "vision" ? "image" : choice)
+      apply({ capabilities: { tools, input, output: prev?.output ?? ["text"] } })
     } else if (choice === "rematch") {
-      // 重新在已知库匹配一次该模型能力
-      const matchRes = await client.providerModelMatch({ modelID: current.id }, rpcOptions())
-      current = {
-        ...current,
-        name: matchRes.model.name,
-        limit: matchRes.model.limit,
-        capabilities: matchRes.model.capabilities,
-      }
-      onUpdate(current)
-      context.ui.toast.show({
-        message: text.provider.refetchSuccess(1),
-        variant: "success",
-      })
+      const { model } = await client.providerModelMatch({ modelID: current.id }, rpcOptions())
+      apply({ name: model.name, limit: model.limit, capabilities: model.capabilities })
+      context.ui.toast.show({ message: text.provider.refetchSuccess(1), variant: "success" })
     } else if (choice === "delete") {
       onDelete()
       return

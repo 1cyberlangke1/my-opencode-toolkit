@@ -45,11 +45,14 @@ function expandField(field: string, range: FieldRange): FieldResult {
   const { min, max } = range
   const out = new Set<number>()
 
+  const isDow = min === 0 && max === 6
+  const validStep = (step: number, span: number): boolean => Number.isSafeInteger(step) && step >= 1 && step <= span
+
   for (const [index, part] of field.split(",").entries()) {
     const stepMatch = /^\*(?:\/(\d+))?$/.exec(part)
     if (stepMatch !== null) {
       const step = stepMatch[1] === undefined ? 1 : Number.parseInt(stepMatch[1], 10)
-      if (!Number.isSafeInteger(step) || step < 1 || step > max - min + 1)
+      if (!validStep(step, max - min + 1))
         return { ok: false, index, part, reason: `step must be between 1 and ${String(max - min + 1)}` }
       for (let i = min; i <= max; i += step) out.add(i)
       continue
@@ -61,9 +64,8 @@ function expandField(field: string, range: FieldRange): FieldResult {
       const hi = Number.parseInt(rangeMatch[2] ?? "", 10)
       const step = rangeMatch[3] === undefined ? 1 : Number.parseInt(rangeMatch[3], 10)
       // dayOfWeek: 范围里 7 作为周日别名（5-7 → [5,6,0]）
-      const isDow = min === 0 && max === 6
       const effMax = isDow ? 7 : max
-      if (!Number.isSafeInteger(step) || step < 1 || step > effMax - min + 1)
+      if (!validStep(step, effMax - min + 1))
         return { ok: false, index, part, reason: `step must be between 1 and ${String(effMax - min + 1)}` }
       if (lo > hi) return { ok: false, index, part, reason: `range start ${String(lo)} > end ${String(hi)}` }
       if (lo < min || hi > effMax)
@@ -74,7 +76,7 @@ function expandField(field: string, range: FieldRange): FieldResult {
 
     if (/^\d+$/.test(part)) {
       let n = Number.parseInt(part, 10)
-      if (min === 0 && max === 6 && n === 7) n = 0
+      if (isDow && n === 7) n = 0
       if (n < min || n > max)
         return { ok: false, index, part, reason: `${String(n)} is out of range ${String(min)}-${String(max)}` }
       out.add(n)
@@ -162,14 +164,8 @@ function parseCronExpressionUncached(expr: string): CronFields | null {
 
   const [minute, hour, dayOfMonth, month, dayOfWeek] = expanded
   if (
-    minute === undefined ||
-    hour === undefined ||
-    dayOfMonth === undefined ||
-    month === undefined ||
-    dayOfWeek === undefined
-  ) {
-    return null
-  }
+    minute === undefined || hour === undefined || dayOfMonth === undefined || month === undefined || dayOfWeek === undefined
+  ) return null
   return { minute, hour, dayOfMonth, month, dayOfWeek }
 }
 
@@ -198,18 +194,29 @@ type CompiledCron = {
 
 const compiledCronCache = new WeakMap<CronFields, CompiledCron>()
 
+function toBitmask(values: readonly number[]): number {
+  let mask = 0
+  for (const v of values) mask |= 1 << v
+  return mask
+}
+
+function buildNextTable(size: number, values: readonly number[]): Int8Array {
+  const table = new Int8Array(size).fill(-1)
+  for (let i = 0; i < size; i += 1) {
+    for (const candidate of values) {
+      if (candidate > i) {
+        table[i] = candidate
+        break
+      }
+    }
+  }
+  return table
+}
+
 function compileCronFields(fields: CronFields): CompiledCron {
   const cached = compiledCronCache.get(fields)
   if (cached !== undefined) return cached
 
-  let monthMask = 0
-  for (const m of fields.month) monthMask |= 1 << m
-  let domMask = 0
-  for (const d of fields.dayOfMonth) domMask |= 1 << d
-  let dowMask = 0
-  for (const d of fields.dayOfWeek) dowMask |= 1 << d
-  let hourMask = 0
-  for (const h of fields.hour) hourMask |= 1 << h
   let minuteLo = 0
   let minuteHi = 0
   for (const m of fields.minute) {
@@ -217,39 +224,17 @@ function compileCronFields(fields: CronFields): CompiledCron {
     else minuteHi |= 1 << (m - 32)
   }
 
-  const nextHour = new Int8Array(24)
-  nextHour.fill(-1)
-  for (let h = 0; h < 24; h += 1) {
-    for (const candidate of fields.hour) {
-      if (candidate > h) {
-        nextHour[h] = candidate
-        break
-      }
-    }
-  }
-
-  const nextMinute = new Int8Array(60)
-  nextMinute.fill(-1)
-  for (let m = 0; m < 60; m += 1) {
-    for (const candidate of fields.minute) {
-      if (candidate > m) {
-        nextMinute[m] = candidate
-        break
-      }
-    }
-  }
-
   const compiled: CompiledCron = {
-    monthMask,
-    domMask,
-    dowMask,
-    hourMask,
+    monthMask: toBitmask(fields.month),
+    domMask: toBitmask(fields.dayOfMonth),
+    dowMask: toBitmask(fields.dayOfWeek),
+    hourMask: toBitmask(fields.hour),
     minuteLo,
     minuteHi,
     domWild: fields.dayOfMonth.length === 31,
     dowWild: fields.dayOfWeek.length === 7,
-    nextHour,
-    nextMinute,
+    nextHour: buildNextTable(24, fields.hour),
+    nextMinute: buildNextTable(60, fields.minute),
   }
   compiledCronCache.set(fields, compiled)
   return compiled
@@ -401,28 +386,23 @@ function formatTime(hour: number, minute: number): string {
   return `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`
 }
 
+const ENGLISH_CRON_COPY: CronCopy = {
+  everyMinute: "every minute",
+  everyNMinutes: (n) => `every ${n} minutes`,
+  everyHour: "every hour",
+  everyHourAt: (minute) => `every hour at :${minute}`,
+  everyNHoursAt: (n, minute) => `every ${n} hours at :${minute}`,
+  daily: (time) => `daily at ${time}`,
+  weekly: (day, time) => `weekly on ${day} at ${time}`,
+  weekdays: (time) => `weekdays at ${time}`,
+}
+
 /**
  * 输入：cron 字符串。
  * 输出：英文人类可读描述（给模型看的工具输出）。
  */
 export function cronToHuman(cron: string): string {
-  const human = parseCronHuman(cron)
-  switch (human.kind) {
-    case "every_minute":
-      return human.n === 1 ? "every minute" : `every ${String(human.n)} minutes`
-    case "every_hour":
-      return human.minute === 0 ? "every hour" : `every hour at :${String(human.minute).padStart(2, "0")}`
-    case "every_n_hours":
-      return `every ${String(human.n)} hours at :${String(human.minute).padStart(2, "0")}`
-    case "daily":
-      return `daily at ${formatTime(human.hour, human.minute)}`
-    case "weekly":
-      return `weekly on ${DAY_NAMES[human.day] ?? String(human.day)} at ${formatTime(human.hour, human.minute)}`
-    case "weekdays":
-      return `weekdays at ${formatTime(human.hour, human.minute)}`
-    case "raw":
-      return human.text
-  }
+  return formatCronHuman(cron, ENGLISH_CRON_COPY, DAY_NAMES)
 }
 
 /** 本地化 cron 描述所需文案；由 i18n 的 cron 组提供。 */

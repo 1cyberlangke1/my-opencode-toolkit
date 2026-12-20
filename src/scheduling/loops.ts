@@ -112,11 +112,18 @@ export function createLoopScheduler(args: {
     return (await inject(loop.sessionID, loop.prompt)) === "sent"
   }
 
+  /** 输入：循环 ID；输出：无。预期：取消并移除对应 timer。 */
+  const clearTimer = (id: string): void => {
+    const timer = timers.get(id)
+    if (timer === undefined) return
+    clearTimeout(timer)
+    timers.delete(id)
+  }
+
   /** 输入：循环 + 延迟毫秒；输出：无。预期：重设 timer，`unref` 不阻止进程退出。 */
   const armLoop = (loop: Loop, delayMs: number): void => {
     if (lifecycle.disposed) return
-    const existing = timers.get(loop.id)
-    if (existing !== undefined) clearTimeout(existing)
+    clearTimer(loop.id)
     const target = Number.isFinite(delayMs) ? Math.max(0, delayMs) : MAX_TIMER_DELAY_MS
     loop.nextFireAt = Date.now() + target
     const handle = setTimeout(() => {
@@ -145,9 +152,8 @@ export function createLoopScheduler(args: {
       armLoop(loop, loop.intervalSeconds * 1000)
       return
     }
-
+    // 功能关闭 / 让路 / Plan 模式：保留 pendingWakeup，过一会儿再试，绝不销毁循环。
     if (!consumed) {
-      // 功能关闭 / 让路 / Plan 模式：保留 pendingWakeup，过一会儿再试，绝不销毁循环。
       armLoop(loop, SKIPPED_RETRY_MS)
       return
     }
@@ -189,32 +195,28 @@ export function createLoopScheduler(args: {
     return loop
   }
 
+  const listLoops = (sessionID: string): Loop[] => [...loops.values()].filter((loop) => loop.sessionID === sessionID)
+
   const stopLoop = (sessionID: string, id?: string): boolean => {
     const target = id === undefined ? [...loops.values()].find((loop) => loop.sessionID === sessionID) : loops.get(id)
     if (target?.sessionID !== sessionID) return false
-    const timer = timers.get(target.id)
-    if (timer !== undefined) {
-      clearTimeout(timer)
-      timers.delete(target.id)
-    }
+    clearTimer(target.id)
     loops.delete(target.id)
     return true
   }
 
   const stopLoopByPrompt = (sessionID: string, prompt: string): boolean => {
     const loop = findLoop(sessionID, prompt)
-    return loop === undefined ? false : stopLoop(sessionID, loop.id)
+    return loop !== undefined && stopLoop(sessionID, loop.id)
   }
 
   const stopAllLoops = (sessionID: string): number => {
     let count = 0
-    for (const loop of [...loops.values()].filter((item) => item.sessionID === sessionID)) {
+    for (const loop of listLoops(sessionID)) {
       if (stopLoop(sessionID, loop.id)) count += 1
     }
     return count
   }
-
-  const listLoops = (sessionID: string): Loop[] => [...loops.values()].filter((loop) => loop.sessionID === sessionID)
 
   const scheduleWakeup = (
     sessionID: string,
@@ -239,7 +241,7 @@ export function createLoopScheduler(args: {
   }
 
   const clearSession = (sessionID: string): void => {
-    for (const loop of listLoops(sessionID)) stopLoop(sessionID, loop.id)
+    stopAllLoops(sessionID)
     inFlight.delete(sessionID)
     pending.delete(sessionID)
   }
@@ -261,11 +263,10 @@ export function createLoopScheduler(args: {
         clearSession(sessionID)
         return Promise.resolve()
       }
-      if (event.type === "session.step.ended" || event.type === "session.usage.updated") {
-        pending.delete(sessionID)
-      }
-      // 注入后模型失败/被打断/直接 idle 时清掉 pending，否则循环会被永久卡住。
+      // 注入后模型失败/被打断/直接 idle 或 step 结束时清掉 pending，否则循环会被永久卡住。
       if (
+        event.type === "session.step.ended" ||
+        event.type === "session.usage.updated" ||
         event.type === "session.execution.failed" ||
         event.type === "session.execution.interrupted" ||
         isIdleEvent(event)

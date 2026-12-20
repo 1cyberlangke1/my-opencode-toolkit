@@ -89,6 +89,13 @@ export function FocusTextarea(props: {
   )
 }
 
+function hoverProps(setActive: (active: boolean) => void) {
+  return {
+    onMouseOver: () => { setActive(true) },
+    onMouseOut: () => { setActive(false) },
+  }
+}
+
 export function StepperButton(props: {
   readonly label: string
   readonly hovered: boolean
@@ -100,21 +107,10 @@ export function StepperButton(props: {
   const theme = () => props.context.theme
   return (
     <text
-      fg={
-        props.hovered
-          ? theme().text.feedback.info.base
-          : props.muted
-            ? theme().text.muted
-            : theme().text.base
-      }
+      fg={props.hovered ? theme().text.feedback.info.base : props.muted ? theme().text.muted : theme().text.base}
       wrapMode="none"
       selectable={false}
-      onMouseOver={() => {
-        props.onHover(true)
-      }}
-      onMouseOut={() => {
-        props.onHover(false)
-      }}
+      {...hoverProps(props.onHover)}
       onMouseUp={(event: MouseEvent) => {
         event.stopPropagation()
         props.onPress()
@@ -295,51 +291,30 @@ export function SettingsPanel(props: SettingsPanelProps) {
     void current.row.onCommit(raw)
   }
 
+  const cycleRow = (row: Extract<SettingsRow, { kind: "segment" | "select" }>, delta: -1 | 1): void => {
+    const next = cycleValue(row.options, row.value, delta)
+    if (next !== undefined) void row.onChange(next)
+  }
+
   const activateRow = (row: SettingsRow): void => {
     if (row.kind === "header" || row.kind === "note") return
-    if (row.kind === "toggle") {
-      void row.onToggle()
-      return
-    }
-    if (row.kind === "segment") {
-      const next = cycleValue(row.options, row.value, 1)
-      if (next !== undefined) void row.onChange(next)
-      return
-    }
+    if (row.kind === "toggle") { void row.onToggle(); return }
+    if (row.kind === "segment") { cycleRow(row, 1); return }
     if (row.kind === "select") {
-      openPicker({
-        title: row.label,
-        current: row.value,
-        options: row.options,
-        onPick: (value) => row.onChange(value),
-      })
+      openPicker({ title: row.label, current: row.value, options: row.options, onPick: (value) => row.onChange(value) })
       return
     }
-    if (row.kind === "stepper" || row.kind === "text") {
-      startInlineEdit(row)
-      return
-    }
+    if (row.kind === "stepper" || row.kind === "text") { startInlineEdit(row); return }
     deferSubDialog(() => row.onRun())
   }
 
   const adjustRow = (row: SettingsRow, delta: -1 | 1): void => {
-    if (row.kind === "toggle") {
-      void row.onToggle()
+    if (row.kind === "toggle") { void row.onToggle(); return }
+    if (row.kind === "segment" || (row.kind === "select" && row.options.length <= INLINE_CYCLE_LIMIT)) {
+      cycleRow(row, delta)
       return
     }
-    if (row.kind === "segment") {
-      const next = cycleValue(row.options, row.value, delta)
-      if (next !== undefined) void row.onChange(next)
-      return
-    }
-    if (row.kind === "select" && row.options.length <= INLINE_CYCLE_LIMIT) {
-      const next = cycleValue(row.options, row.value, delta)
-      if (next !== undefined) void row.onChange(next)
-      return
-    }
-    if (row.kind === "stepper") {
-      void row.onStep(delta)
-    }
+    if (row.kind === "stepper") void row.onStep(delta)
   }
 
   props.context.keymap.layer(() => {
@@ -464,24 +439,13 @@ export function SettingsPanel(props: SettingsPanelProps) {
   const renderControl = (row: SettingsRow, rowHovered: () => boolean, maxValueCols: number) => {
     if (row.kind === "header" || row.kind === "note") return null
     const muted = row.dimmed === true
+    const valueFg = () => (rowHovered() ? theme.text.feedback.info.base : muted ? theme.text.muted : theme.text.base)
     if (row.kind === "toggle") {
-      return (
-        <text
-          fg={
-            row.value
-              ? muted
-                ? theme.text.muted
-                : theme.text.feedback.success.base
-              : rowHovered()
-                ? theme.text.base
-                : theme.text.muted
-          }
-          wrapMode="none"
-          selectable={false}
-        >
-          {row.value ? "[●]" : "[○]"}
-        </text>
-      )
+      const fg = () =>
+        row.value
+          ? muted ? theme.text.muted : theme.text.feedback.success.base
+          : rowHovered() ? theme.text.base : theme.text.muted
+      return <text fg={fg()} wrapMode="none" selectable={false}>{row.value ? "[●]" : "[○]"}</text>
     }
     if (row.kind === "segment") {
       return (
@@ -494,9 +458,7 @@ export function SettingsPanel(props: SettingsPanelProps) {
               return (
                 <>
                   <Show when={idx() > 0}>
-                    <text fg={theme.text.muted} wrapMode="none" selectable={false}>
-                      {" │ "}
-                    </text>
+                    <text fg={theme.text.muted} wrapMode="none" selectable={false}>{" │ "}</text>
                   </Show>
                   <text
                     fg={
@@ -508,12 +470,8 @@ export function SettingsPanel(props: SettingsPanelProps) {
                     }
                     wrapMode="none"
                     selectable={false}
-                    onMouseOver={() => {
-                      setHoveredSeg(segKey)
-                    }}
-                    onMouseOut={() => {
-                      if (hoveredSeg() === segKey) setHoveredSeg(undefined)
-                    }}
+                    onMouseOver={() => { setHoveredSeg(segKey) }}
+                    onMouseOut={() => { if (hoveredSeg() === segKey) setHoveredSeg(undefined) }}
                     onMouseUp={(event: MouseEvent) => {
                       event.stopPropagation()
                       void row.onChange(opt.value)
@@ -531,11 +489,7 @@ export function SettingsPanel(props: SettingsPanelProps) {
     if (row.kind === "select") {
       return (
         <box flexDirection="row" gap={1} flexShrink={0}>
-          <text
-            fg={rowHovered() ? theme.text.feedback.info.base : muted ? theme.text.muted : theme.text.base}
-            wrapMode="none"
-            selectable={false}
-          >
+          <text fg={valueFg()} wrapMode="none" selectable={false}>
             {fitSingleLine(row.display, Math.max(8, maxValueCols - 2))}
           </text>
           <text
@@ -549,72 +503,35 @@ export function SettingsPanel(props: SettingsPanelProps) {
       )
     }
     if (row.kind === "stepper") {
-      const minusKey = `${row.id}:-`
-      const valKey = `${row.id}:val`
-      const plusKey = `${row.id}:+`
       const hoverFor = (key: string) => (active: boolean) => {
         if (active) setHoveredStep(key)
         else if (hoveredStep() === key) setHoveredStep(undefined)
       }
+      const btn = (suffix: string, label: string, onPress: () => void) => (
+        <StepperButton
+          label={label}
+          hovered={hoveredStep() === `${row.id}:${suffix}`}
+          muted={muted}
+          context={props.context}
+          onHover={hoverFor(`${row.id}:${suffix}`)}
+          onPress={onPress}
+        />
+      )
       return (
         <box flexDirection="row" gap={1} flexShrink={0}>
-          <StepperButton
-            label="◀"
-            hovered={hoveredStep() === minusKey}
-            muted={muted}
-            context={props.context}
-            onHover={hoverFor(minusKey)}
-            onPress={() => {
-              void row.onStep(-1)
-            }}
-          />
-          <StepperButton
-            label={row.display}
-            hovered={hoveredStep() === valKey}
-            muted={muted}
-            context={props.context}
-            onHover={hoverFor(valKey)}
-            onPress={() => {
-              startInlineEdit(row)
-            }}
-          />
-          <StepperButton
-            label="▶"
-            hovered={hoveredStep() === plusKey}
-            muted={muted}
-            context={props.context}
-            onHover={hoverFor(plusKey)}
-            onPress={() => {
-              void row.onStep(1)
-            }}
-          />
+          {btn("-", "◀", () => { void row.onStep(-1) })}
+          {btn("val", row.display, () => { startInlineEdit(row) })}
+          {btn("+", "▶", () => { void row.onStep(1) })}
           <Show when={row.preview !== undefined}>
-            <text fg={theme.text.muted} wrapMode="none" selectable={false}>
-              {row.preview}
-            </text>
+            <text fg={theme.text.muted} wrapMode="none" selectable={false}>{row.preview}</text>
           </Show>
         </box>
       )
     }
     if (row.kind === "text") {
-      return (
-        <text
-          fg={
-            rowHovered()
-              ? theme.text.feedback.info.base
-              : muted
-                ? theme.text.muted
-                : theme.text.base
-          }
-          wrapMode="none"
-          selectable={false}
-        >
-          {fitSingleLine(row.display, maxValueCols)}
-        </text>
-      )
+      return <text fg={valueFg()} wrapMode="none" selectable={false}>{fitSingleLine(row.display, maxValueCols)}</text>
     }
-    const detail =
-      row.detail !== undefined ? fitSingleLine(row.detail, Math.max(8, maxValueCols - 2)) : undefined
+    const detail = row.detail !== undefined ? fitSingleLine(row.detail, Math.max(8, maxValueCols - 2)) : undefined
     return (
       <box flexDirection="row" gap={1} flexShrink={0}>
         <Show when={detail !== undefined}>
@@ -638,38 +555,18 @@ export function SettingsPanel(props: SettingsPanelProps) {
   }
 
   return (
-    <box
-      flexDirection="column"
-      width="100%"
-      paddingLeft={2}
-      paddingRight={2}
-      paddingBottom={1}
-      gap={1}
-    >
+    <box flexDirection="column" width="100%" paddingLeft={2} paddingRight={2} paddingBottom={1} gap={1}>
       <box flexDirection="row" justifyContent="space-between" width="100%" gap={2}>
-        <text fg={theme.text.base} wrapMode="none" flexShrink={1}>
-          <b>{props.title}</b>
-        </text>
+        <text fg={theme.text.base} wrapMode="none" flexShrink={1}><b>{props.title}</b></text>
         <box flexDirection="row" gap={2} flexShrink={0}>
           <Show when={props.updateBadge?.()}>
             {(badge) => (
               <box
                 backgroundColor={badgeHovered() ? theme.background.raised.high : theme.background.base}
-                onMouseOver={() => {
-                  setBadgeHovered(true)
-                }}
-                onMouseOut={() => {
-                  setBadgeHovered(false)
-                }}
-                onMouseUp={() => {
-                  deferSubDialog(() => badge().onTrigger())
-                }}
+                {...hoverProps(setBadgeHovered)}
+                onMouseUp={() => { deferSubDialog(() => badge().onTrigger()) }}
               >
-                <text
-                  fg={badgeColor(badge().tone, badgeHovered())}
-                  wrapMode="none"
-                  selectable={false}
-                >
+                <text fg={badgeColor(badge().tone, badgeHovered())} wrapMode="none" selectable={false}>
                   {badge().label}
                 </text>
               </box>
@@ -679,15 +576,8 @@ export function SettingsPanel(props: SettingsPanelProps) {
             fg={escHovered() ? theme.text.feedback.error.base : theme.text.muted}
             wrapMode="none"
             selectable={false}
-            onMouseOver={() => {
-              setEscHovered(true)
-            }}
-            onMouseOut={() => {
-              setEscHovered(false)
-            }}
-            onMouseUp={() => {
-              props.context.ui.dialog.clear()
-            }}
+            {...hoverProps(setEscHovered)}
+            onMouseUp={() => { props.context.ui.dialog.clear() }}
           >
             esc
           </text>
@@ -697,9 +587,7 @@ export function SettingsPanel(props: SettingsPanelProps) {
       <Show when={picker()}>
         {(current) => (
           <box flexDirection="column" gap={1} height={bodyHeight()} width="100%">
-            <text fg={theme.text.base} wrapMode="none">
-              <b>{current().title}</b>
-            </text>
+            <text fg={theme.text.base} wrapMode="none"><b>{current().title}</b></text>
             <FocusTextarea
               context={props.context}
               value={pickerQuery()}
@@ -731,15 +619,9 @@ export function SettingsPanel(props: SettingsPanelProps) {
                       gap={2}
                       paddingLeft={1}
                       paddingRight={1}
-                      backgroundColor={
-                        active() || hovered() ? theme.background.raised.high : theme.background.base
-                      }
-                      onMouseOver={() => {
-                        setHoveredPickerIdx(idx())
-                      }}
-                      onMouseOut={() => {
-                        if (hoveredPickerIdx() === idx()) setHoveredPickerIdx(undefined)
-                      }}
+                      backgroundColor={active() || hovered() ? theme.background.raised.high : theme.background.base}
+                      onMouseOver={() => { setHoveredPickerIdx(idx()) }}
+                      onMouseOut={() => { if (hoveredPickerIdx() === idx()) setHoveredPickerIdx(undefined) }}
                       onMouseUp={pick}
                     >
                       <text
@@ -750,9 +632,7 @@ export function SettingsPanel(props: SettingsPanelProps) {
                         {`${isCurrent() ? "● " : "  "}${opt.label}`}
                       </text>
                       <Show when={opt.detail !== undefined}>
-                        <text fg={theme.text.muted} wrapMode="none" selectable={false}>
-                          {opt.detail}
-                        </text>
+                        <text fg={theme.text.muted} wrapMode="none" selectable={false}>{opt.detail}</text>
                       </Show>
                     </box>
                   )
@@ -764,12 +644,7 @@ export function SettingsPanel(props: SettingsPanelProps) {
       </Show>
 
       <Show when={picker() === undefined}>
-        <box
-          flexDirection={isWide() ? "row" : "column"}
-          gap={isWide() ? 2 : 1}
-          height={bodyHeight()}
-          width="100%"
-        >
+        <box flexDirection={isWide() ? "row" : "column"} gap={isWide() ? 2 : 1} height={bodyHeight()} width="100%">
           <box
             flexDirection={isWide() ? "column" : "row"}
             gap={isWide() ? 0 : 1}
@@ -785,27 +660,13 @@ export function SettingsPanel(props: SettingsPanelProps) {
                     height={1}
                     paddingLeft={1}
                     paddingRight={1}
-                    backgroundColor={
-                      selected() || hovered() ? theme.background.raised.high : theme.background.base
-                    }
-                    onMouseOver={() => {
-                      setHoveredTabId(tab.id)
-                    }}
-                    onMouseOut={() => {
-                      if (hoveredTabId() === tab.id) setHoveredTabId(undefined)
-                    }}
-                    onMouseUp={() => {
-                      setTabId(tab.id)
-                    }}
+                    backgroundColor={selected() || hovered() ? theme.background.raised.high : theme.background.base}
+                    onMouseOver={() => { setHoveredTabId(tab.id) }}
+                    onMouseOut={() => { if (hoveredTabId() === tab.id) setHoveredTabId(undefined) }}
+                    onMouseUp={() => { setTabId(tab.id) }}
                   >
                     <text
-                      fg={
-                        selected()
-                          ? theme.text.base
-                          : hovered()
-                            ? theme.text.feedback.info.base
-                            : theme.text.muted
-                      }
+                      fg={selected() ? theme.text.base : hovered() ? theme.text.feedback.info.base : theme.text.muted}
                       wrapMode="none"
                       selectable={false}
                     >
@@ -817,13 +678,7 @@ export function SettingsPanel(props: SettingsPanelProps) {
             </For>
           </box>
 
-          <scrollbox
-            ref={(node: ScrollBoxRenderable) => {
-              listBox = node
-            }}
-            flexGrow={1}
-            width="100%"
-          >
+          <scrollbox ref={(node: ScrollBoxRenderable) => { listBox = node }} flexGrow={1} width="100%">
             <For each={rows()}>
               {(row, idx) => {
                 if (row.kind === "header") {
@@ -834,18 +689,14 @@ export function SettingsPanel(props: SettingsPanelProps) {
                       paddingLeft={1}
                       height={idx() === 0 ? 1 : 2}
                     >
-                      <text fg={theme.text.muted} wrapMode="none" selectable={false}>
-                        <b>{row.label}</b>
-                      </text>
+                      <text fg={theme.text.muted} wrapMode="none" selectable={false}><b>{row.label}</b></text>
                     </box>
                   )
                 }
                 if (row.kind === "note") {
                   return (
                     <box id={`settings-row-${row.id}`} paddingLeft={row.indent === 1 ? 4 : 2}>
-                      <text fg={theme.text.muted} wrapMode="word" selectable={false}>
-                        {row.text}
-                      </text>
+                      <text fg={theme.text.muted} wrapMode="word" selectable={false}>{row.text}</text>
                     </box>
                   )
                 }
@@ -856,6 +707,10 @@ export function SettingsPanel(props: SettingsPanelProps) {
                 const isAdd = row.kind === "action" && isAddLabel(row.label)
                 const labelCols = 2 + displayWidth(prefix) + displayWidth(row.label)
                 const maxValueCols = Math.max(12, listWidth() - labelCols - 4)
+                const labelFg = () => {
+                  if (isAdd) return hovered() || active() ? theme.text.feedback.success.base : theme.text.feedback.info.base
+                  return muted ? theme.text.muted : theme.text.base
+                }
                 return (
                   <box
                     id={`settings-row-${row.id}`}
@@ -866,15 +721,9 @@ export function SettingsPanel(props: SettingsPanelProps) {
                     gap={2}
                     paddingLeft={1}
                     paddingRight={1}
-                    backgroundColor={
-                      active() || hovered() ? theme.background.raised.high : theme.background.base
-                    }
-                    onMouseOver={() => {
-                      setHoveredRowId(row.id)
-                    }}
-                    onMouseOut={() => {
-                      if (hoveredRowId() === row.id) setHoveredRowId(undefined)
-                    }}
+                    backgroundColor={active() || hovered() ? theme.background.raised.high : theme.background.base}
+                    onMouseOver={() => { setHoveredRowId(row.id) }}
+                    onMouseOut={() => { if (hoveredRowId() === row.id) setHoveredRowId(undefined) }}
                     onMouseUp={() => {
                       setCursor(idx())
                       activateRow(row)
@@ -895,25 +744,9 @@ export function SettingsPanel(props: SettingsPanelProps) {
                         {active() ? "▸ " : "  "}
                       </text>
                       <Show when={prefix.length > 0}>
-                        <text fg={theme.text.muted} wrapMode="none" selectable={false}>
-                          {prefix}
-                        </text>
+                        <text fg={theme.text.muted} wrapMode="none" selectable={false}>{prefix}</text>
                       </Show>
-                      <text
-                        fg={
-                          isAdd
-                            ? hovered() || active()
-                              ? theme.text.feedback.success.base
-                              : theme.text.feedback.info.base
-                            : muted
-                              ? theme.text.muted
-                              : theme.text.base
-                        }
-                        wrapMode="none"
-                        selectable={false}
-                      >
-                        {row.label}
-                      </text>
+                      <text fg={labelFg()} wrapMode="none" selectable={false}>{row.label}</text>
                     </box>
                     <box flexDirection="row" gap={1} flexShrink={0}>
                       {renderControl(row, hovered, maxValueCols)}
@@ -928,25 +761,19 @@ export function SettingsPanel(props: SettingsPanelProps) {
         <Show when={editing()}>
           {(current) => (
             <box flexDirection="row" gap={1} paddingLeft={1} paddingRight={1} width="100%">
-              <text fg={theme.text.base} wrapMode="none" flexShrink={0}>
-                <b>{`${current().row.label}:`}</b>
-              </text>
+              <text fg={theme.text.base} wrapMode="none" flexShrink={0}><b>{`${current().row.label}:`}</b></text>
               <FocusTextarea
                 context={props.context}
                 value={editText()}
                 placeholder={current().row.placeholder ?? ""}
-                refCb={(node) => {
-                  editArea = node
-                }}
+                refCb={(node) => { editArea = node }}
                 onChange={(text) => {
                   setEditText(text)
                   setEditError(undefined)
                 }}
               />
               <Show when={editError() !== undefined}>
-                <text fg={theme.text.feedback.error.base} wrapMode="none" selectable={false}>
-                  {editError()}
-                </text>
+                <text fg={theme.text.feedback.error.base} wrapMode="none" selectable={false}>{editError()}</text>
               </Show>
             </box>
           )}
@@ -954,9 +781,7 @@ export function SettingsPanel(props: SettingsPanelProps) {
       </Show>
 
       <box flexDirection="row" width="100%" paddingLeft={1}>
-        <text fg={theme.text.muted} wrapMode="word" selectable={false}>
-          {footerText()}
-        </text>
+        <text fg={theme.text.muted} wrapMode="word" selectable={false}>{footerText()}</text>
       </box>
     </box>
   )

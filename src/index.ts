@@ -223,26 +223,21 @@ export default Plugin.define({
       // 统计累加：token 在 step.ended / step.failed，删除清理在 session.deleted。
       // 所有写路径按会话串行；内存工作副本由 stats-tracker 合并刷盘。
       async (event) => {
-        const data = readEventData(event)
+        const sessionID = readEventSessionID(event)
+        if (sessionID === undefined) return
         if (event.type === "session.step.ended" || event.type === "session.step.failed") {
-          const sessionID = readEventSessionID(event)
-          if (sessionID === undefined) return
-          const step = tokenParts(data?.["tokens"])
+          const step = tokenParts(readEventData(event)?.["tokens"])
           // step.failed 只有部分失败带 tokens；没有就跳过，避免写一条空记录。
           if (event.type === "session.step.failed" && step.input === 0 && step.output === 0) return
           await stats.recordStep(sessionID, step)
           return
         }
         if (event.type === "session.compaction.ended") {
-          const sessionID = readEventSessionID(event)
-          if (sessionID === undefined) return
           await stats.recordCompaction(sessionID)
           emitPanelUpdated(sessionID)
           return
         }
         if (event.type === "session.deleted") {
-          const sessionID = readEventSessionID(event)
-          if (sessionID === undefined) return
           timePulse.forget(sessionID)
           roles.forget(sessionID)
           commitAttribution.forget(sessionID)
@@ -253,8 +248,6 @@ export default Plugin.define({
           return
         }
         if (event.type === "session.moved") {
-          const sessionID = readEventSessionID(event)
-          if (sessionID === undefined) return
           // 移动前先把本实例的脏统计落盘；随后失效归属缓存，避免旧 location 继续记账。
           await stats.flush(sessionID)
           subagentCache.invalidate(sessionID)
@@ -263,11 +256,8 @@ export default Plugin.define({
         }
         // 一轮执行结束（成功/失败/打断/旧 idle）：把工作副本合并刷盘，保证面板与存档一致。
         if (isIdleEvent(event) || event.type === "session.execution.failed" || event.type === "session.execution.interrupted") {
-          const sessionID = readEventSessionID(event)
-          if (sessionID !== undefined) {
-            subagentCache.invalidate(sessionID)
-            await stats.flush(sessionID)
-          }
+          subagentCache.invalidate(sessionID)
+          await stats.flush(sessionID)
         }
       },
     ]

@@ -71,16 +71,25 @@ export function createStatsTracker(ctx: Plugin.Context): StatsTracker {
   const rebuilt = new BoundedSet<string>(MAX_STATS_REBUILT)
   let flushTimer: ReturnType<typeof setTimeout> | undefined
 
+  const setDirty = (sessionID: string, entry: BufferEntry, isDirty: boolean): void => {
+    entry.dirty = isDirty
+    if (isDirty) dirty.add(sessionID)
+    else dirty.delete(sessionID)
+  }
+
+  const dropBuffer = (sessionID: string): void => {
+    buffers.delete(sessionID)
+    dirty.delete(sessionID)
+  }
+
   /** 输入：会话 + 工作副本；输出：无。预期：写入 storage 成功后清脏标记；失败保留以便重试。 */
   const persist = async (sessionID: string, entry: BufferEntry): Promise<void> => {
     try {
       await saveStats(ctx.storage, sessionID, entry.stats)
-      entry.dirty = false
-      dirty.delete(sessionID)
+      setDirty(sessionID, entry, false)
     } catch {
       // 保存失败时保留脏标记，下一次合并刷盘重试；不能把内存标记当成已落盘。
-      entry.dirty = true
-      dirty.add(sessionID)
+      setDirty(sessionID, entry, true)
     }
   }
 
@@ -99,8 +108,7 @@ export function createStatsTracker(ctx: Plugin.Context): StatsTracker {
     if (buffers.size < MAX_BUFFERED_SESSIONS) return
     for (const [sessionID, entry] of buffers) {
       if (sessionID === current || entry.dirty) continue
-      buffers.delete(sessionID)
-      dirty.delete(sessionID)
+      dropBuffer(sessionID)
       return
     }
     for (const sessionID of buffers.keys()) {
@@ -109,8 +117,7 @@ export function createStatsTracker(ctx: Plugin.Context): StatsTracker {
         const entry = buffers.get(sessionID)
         if (entry === undefined) return
         if (entry.dirty) await persist(sessionID, entry)
-        buffers.delete(sessionID)
-        dirty.delete(sessionID)
+        dropBuffer(sessionID)
       })
       return
     }
@@ -134,8 +141,7 @@ export function createStatsTracker(ctx: Plugin.Context): StatsTracker {
       if (!(await ownsSession(ctx, sessionID))) return
       const entry = await ensureBuffer(sessionID)
       apply(entry.stats)
-      entry.dirty = true
-      dirty.add(sessionID)
+      setDirty(sessionID, entry, true)
       scheduleFlush()
     })
 
@@ -168,8 +174,7 @@ export function createStatsTracker(ctx: Plugin.Context): StatsTracker {
       if (rebuilt.has(sessionID)) {
         if (stored !== null) {
           // 工作副本被容量淘汰但存档还在：用存档恢复干净副本。
-          const clean: BufferEntry = { stats: stored, dirty: false }
-          buffers.set(sessionID, clean)
+          buffers.set(sessionID, { stats: stored, dirty: false })
           return copyStats(stored)
         }
         // 完成标记在，但存档被外部清掉了：清标记后重新从完整历史重建。
@@ -201,13 +206,11 @@ export function createStatsTracker(ctx: Plugin.Context): StatsTracker {
       }
       try {
         await saveStats(ctx.storage, sessionID, merged)
-        entry.dirty = false
-        dirty.delete(sessionID)
+        setDirty(sessionID, entry, false)
         rebuilt.add(sessionID)
       } catch {
         // 保存失败时保留脏副本并允许下次重试，不能把内存标记当成已落盘。
-        entry.dirty = true
-        dirty.add(sessionID)
+        setDirty(sessionID, entry, true)
         scheduleFlush()
       }
       return copyStats(merged)
@@ -224,8 +227,7 @@ export function createStatsTracker(ctx: Plugin.Context): StatsTracker {
         // 随后的 remove 会让 key 最终消失，迟到保存也无法复活。
         await persist(sessionID, entry)
       }
-      buffers.delete(sessionID)
-      dirty.delete(sessionID)
+      dropBuffer(sessionID)
       await removeStats(ctx.storage, sessionID).catch(() => undefined)
     })
 
@@ -253,8 +255,7 @@ export function createStatsTracker(ctx: Plugin.Context): StatsTracker {
         const entry = await ensureBuffer(sessionID)
         if (entry.stats.lastInput !== undefined) {
           delete entry.stats.lastInput
-          entry.dirty = true
-          dirty.add(sessionID)
+          setDirty(sessionID, entry, true)
         }
         if (entry.dirty) await persist(sessionID, entry)
       })

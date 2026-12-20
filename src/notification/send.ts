@@ -73,41 +73,18 @@ function createCommandFinder(
   }
 }
 
-/** 输入：执行器；输出：Windows toast 发送函数。 */
-function windowsSender(runner: CommandRunner): NotificationSender {
-  const find = createCommandFinder(POWERSHELL, ["-NoProfile", "-Command", "exit 0"], runner)
+/** 构造按平台探测并发送通知的函数，消除三平台重复的 finder 样板。 */
+function platformSender(
+  commandName: string,
+  probeArgs: readonly string[],
+  runner: CommandRunner,
+  buildArgs: (title: string, message: string) => readonly string[],
+): NotificationSender {
+  const find = createCommandFinder(commandName, probeArgs, runner)
   return async (title, message) => {
     const path = await find()
     if (path === null) return
-    const script = buildWindowsToastScript(truncate(title, TITLE_MAX), truncate(message, MESSAGE_MAX))
-    await runner(path, ["-NoProfile", "-NonInteractive", "-Command", script], SEND_TIMEOUT_MS)
-  }
-}
-
-/** 输入：执行器；输出：macOS 通知发送函数。 */
-function macosSender(runner: CommandRunner): NotificationSender {
-  const find = createCommandFinder(OSASCRIPT, ["-e", "return"], runner)
-  return async (title, message) => {
-    const path = await find()
-    if (path === null) return
-    const safeTitle = escapeAppleScriptText(truncate(title, TITLE_MAX))
-    const safeMessage = escapeAppleScriptText(truncate(message, MESSAGE_MAX))
-    await runner(
-      path,
-      ["-e", `display notification "${safeMessage}" with title "${safeTitle}"`],
-      SEND_TIMEOUT_MS,
-    )
-  }
-}
-
-/** 输入：执行器；输出：Linux 通知发送函数。 */
-function linuxSender(runner: CommandRunner): NotificationSender {
-  const find = createCommandFinder(NOTIFY_SEND, ["--help"], runner)
-  return async (title, message) => {
-    const path = await find()
-    if (path === null) return
-    // 输入：标题/正文；输出：无。预期：先传 `--` 终止选项解析，防止以 `-` 开头的用户文本被当成标志注入。
-    await runner(path, ["--", truncate(title, TITLE_MAX), truncate(message, MESSAGE_MAX)], SEND_TIMEOUT_MS)
+    await runner(path, buildArgs(truncate(title, TITLE_MAX), truncate(message, MESSAGE_MAX)), SEND_TIMEOUT_MS)
   }
 }
 
@@ -122,11 +99,20 @@ export function createSender(
 ): NotificationSender {
   switch (platform) {
     case "win32":
-      return windowsSender(runner)
+      return platformSender(POWERSHELL, ["-NoProfile", "-Command", "exit 0"], runner, (title, message) => [
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        buildWindowsToastScript(title, message),
+      ])
     case "darwin":
-      return macosSender(runner)
+      return platformSender(OSASCRIPT, ["-e", "return"], runner, (title, message) => [
+        "-e",
+        `display notification "${escapeAppleScriptText(message)}" with title "${escapeAppleScriptText(title)}"`,
+      ])
     case "linux":
-      return linuxSender(runner)
+      // 先传 `--` 终止选项解析，防止以 `-` 开头的用户文本被当成标志注入。
+      return platformSender(NOTIFY_SEND, ["--help"], runner, (title, message) => ["--", title, message])
     default:
       return () => Promise.resolve()
   }

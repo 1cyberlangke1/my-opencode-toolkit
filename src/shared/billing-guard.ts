@@ -299,28 +299,22 @@ export function evaluateBillingGuard(input: BillingGuardInput): BillingGuardStat
       ? "prefix-change"
       : undefined
 
-  const crossed = cliffs.filter((cliff) => cliff.status === "crossed")
-  const nearestCliff =
-    crossed.length > 0
-      ? crossed.reduce((best, cliff) => (cliff.thresholdTokens > best.thresholdTokens ? cliff : best))
-      : cliffs.reduce<BillingCliffState | undefined>(
-          (best, cliff) => (best === undefined || cliff.remainingTokens < best.remainingTokens ? cliff : best),
-          undefined,
-        )
-
+  let nearestCliff: BillingCliffState | undefined
   const warnings: BillingWarning[] = []
   for (const cliff of cliffs) {
     if (cliff.status === "crossed") {
+      if (nearestCliff?.status !== "crossed" || cliff.thresholdTokens > nearestCliff.thresholdTokens) {
+        nearestCliff = cliff
+      }
+    } else if (
+      nearestCliff === undefined ||
+      (nearestCliff.status !== "crossed" && cliff.remainingTokens < nearestCliff.remainingTokens)
+    ) {
+      nearestCliff = cliff
+    }
+    if (cliff.status !== "ok") {
       warnings.push({
-        kind: "cliff-crossed",
-        ruleId: cliff.ruleId,
-        label: cliff.label,
-        thresholdTokens: cliff.thresholdTokens,
-        estimatedTokens: cliff.estimatedTokens,
-      })
-    } else if (cliff.status === "approaching") {
-      warnings.push({
-        kind: "cliff-approaching",
+        kind: cliff.status === "crossed" ? "cliff-crossed" : "cliff-approaching",
         ruleId: cliff.ruleId,
         label: cliff.label,
         thresholdTokens: cliff.thresholdTokens,
@@ -330,15 +324,9 @@ export function evaluateBillingGuard(input: BillingGuardInput): BillingGuardStat
   }
   if (cacheLoss !== undefined) warnings.push({ kind: cacheLoss })
   for (const cache of caches) {
-    if (cache.status === "expired") {
+    if (cache.status !== "ok") {
       warnings.push({
-        kind: "cache-expired",
-        ...(cache.ruleId === undefined ? {} : { ruleId: cache.ruleId }),
-        remainingSeconds: cache.remainingSeconds,
-      })
-    } else if (cache.status === "expiring") {
-      warnings.push({
-        kind: "cache-expiring",
+        kind: cache.status === "expired" ? "cache-expired" : "cache-expiring",
         ...(cache.ruleId === undefined ? {} : { ruleId: cache.ruleId }),
         remainingSeconds: cache.remainingSeconds,
       })

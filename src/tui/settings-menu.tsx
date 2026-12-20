@@ -81,14 +81,34 @@ export function createSettingsMenu(deps: SettingsMenuDeps): {
       context.ui.toast.show({ message, variant })
     }
 
-    const promptRuleKeywords = async (title: string, initial?: string): Promise<readonly string[] | undefined> => {
-      const text = copy()
+    const promptRuleField = async (
+      title: string,
+      description: string,
+      invalidMessage: string,
+      initial?: string,
+      placeholder?: string,
+    ): Promise<string | undefined> => {
+      const extra: { value?: string; placeholder?: string } = {}
+      if (initial !== undefined) extra.value = initial
+      else if (placeholder !== undefined) extra.placeholder = placeholder
       const raw = await showUnifiedPrompt(context, {
         title,
-        description: text.menu.commitAttributionRulePromptKeywords,
-        ...(initial !== undefined ? { value: initial } : {}),
-        hint: text.menu.footerHintEditing,
+        description,
+        ...extra,
+        hint: copy().menu.footerHintEditing,
       })
+      if (raw === undefined) return undefined
+      const trimmed = raw.trim()
+      if (trimmed.length === 0) {
+        toast(invalidMessage)
+        return undefined
+      }
+      return trimmed
+    }
+
+    const promptRuleKeywords = async (title: string, initial?: string): Promise<readonly string[] | undefined> => {
+      const text = copy()
+      const raw = await promptRuleField(title, text.menu.commitAttributionRulePromptKeywords, text.menu.commitAttributionRuleInvalidKeywords, initial)
       if (raw === undefined) return undefined
       const keywords = parseRuleKeywords(raw)
       if (keywords.length === 0) {
@@ -98,21 +118,9 @@ export function createSettingsMenu(deps: SettingsMenuDeps): {
       return keywords
     }
 
-    const promptRuleEmail = async (title: string, initial?: string): Promise<string | undefined> => {
+    const promptRuleEmail = (title: string, initial?: string): Promise<string | undefined> => {
       const text = copy()
-      const raw = await showUnifiedPrompt(context, {
-        title,
-        description: text.menu.commitAttributionRulePromptEmail,
-        ...(initial !== undefined ? { value: initial } : { placeholder: "bot@users.noreply.github.com" }),
-        hint: text.menu.footerHintEditing,
-      })
-      if (raw === undefined) return undefined
-      const email = raw.trim()
-      if (email.length === 0) {
-        toast(text.menu.commitAttributionRuleInvalidEmail)
-        return undefined
-      }
-      return email
+      return promptRuleField(title, text.menu.commitAttributionRulePromptEmail, text.menu.commitAttributionRuleInvalidEmail, initial, "bot@users.noreply.github.com")
     }
 
     const updateRules = (nextRules: readonly CoauthorRule[]): Promise<void> => {
@@ -123,14 +131,15 @@ export function createSettingsMenu(deps: SettingsMenuDeps): {
       })
     }
 
+    const replaceRule = (index: number, patch: Partial<CoauthorRule>): Promise<void> =>
+      updateRules(settings().commitAttribution.rules.map((item, i) => (i === index ? { ...item, ...patch } : item)))
+
     const onAddRule = async (): Promise<void> => {
       const text = copy()
       const keywords = await promptRuleKeywords(text.menu.commitAttributionRuleAdd)
       if (keywords !== undefined) {
         const email = await promptRuleEmail(text.menu.commitAttributionRuleAdd)
-        if (email !== undefined) {
-          await updateRules([...settings().commitAttribution.rules, { keywords, email }])
-        }
+        if (email !== undefined) await updateRules([...settings().commitAttribution.rules, { keywords, email }])
       }
       openPanel("commitAttribution")
     }
@@ -139,18 +148,13 @@ export function createSettingsMenu(deps: SettingsMenuDeps): {
       const text = copy()
       const rules = settings().commitAttribution.rules
       type RuleAction = "move_up" | "move_down" | "keywords" | "email" | "delete"
-      const options: UnifiedSelectOption<RuleAction>[] = []
-      if (index > 0) {
-        options.push({ title: text.menu.commitAttributionRuleMoveUp, value: "move_up" })
-      }
-      if (index < rules.length - 1) {
-        options.push({ title: text.menu.commitAttributionRuleMoveDown, value: "move_down" })
-      }
-      options.push(
+      const options: UnifiedSelectOption<RuleAction>[] = [
+        ...(index > 0 ? [{ title: text.menu.commitAttributionRuleMoveUp, value: "move_up" as const }] : []),
+        ...(index < rules.length - 1 ? [{ title: text.menu.commitAttributionRuleMoveDown, value: "move_down" as const }] : []),
         { title: text.menu.commitAttributionRuleEditKeywords, value: "keywords" },
         { title: text.menu.commitAttributionRuleEditEmail, value: "email" },
         { title: text.menu.commitAttributionRuleDelete, value: "delete", tone: "danger" },
-      )
+      ]
       const action = await showUnifiedSelect<RuleAction>(context, {
         title: `${(index + 1).toString()}. ${rule.keywords.join(", ")} → ${rule.email}`,
         options,
@@ -169,18 +173,11 @@ export function createSettingsMenu(deps: SettingsMenuDeps): {
       } else if (action === "delete") {
         await updateRules(rules.filter((_, i) => i !== index))
       } else if (action === "keywords") {
-        const keywords = await promptRuleKeywords(
-          text.menu.commitAttributionRuleEditKeywords,
-          rule.keywords.join(", "),
-        )
-        if (keywords !== undefined) {
-          await updateRules(rules.map((item, i) => (i === index ? { keywords, email: item.email } : item)))
-        }
+        const keywords = await promptRuleKeywords(text.menu.commitAttributionRuleEditKeywords, rule.keywords.join(", "))
+        if (keywords !== undefined) await replaceRule(index, { keywords })
       } else if (action === "email") {
         const email = await promptRuleEmail(text.menu.commitAttributionRuleEditEmail, rule.email)
-        if (email !== undefined) {
-          await updateRules(rules.map((item, i) => (i === index ? { keywords: item.keywords, email } : item)))
-        }
+        if (email !== undefined) await replaceRule(index, { email })
       }
       openPanel("commitAttribution")
     }
@@ -196,15 +193,11 @@ export function createSettingsMenu(deps: SettingsMenuDeps): {
         hint: text.menu.footerHintEditing,
       })
       if (confirmed) {
-        const current = settings()
         await update({
-          ...current,
+          ...settings(),
           commitAttribution: {
             ...DEFAULT_COMMIT_ATTRIBUTION_SETTINGS,
-            rules: DEFAULT_COMMIT_ATTRIBUTION_SETTINGS.rules.map((r) => ({
-              keywords: [...r.keywords],
-              email: r.email,
-            })),
+            rules: DEFAULT_COMMIT_ATTRIBUTION_SETTINGS.rules.map((r) => ({ keywords: [...r.keywords], email: r.email })),
           },
         })
         toast(text.menu.commitAttributionRestored, "success")

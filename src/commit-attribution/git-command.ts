@@ -97,6 +97,21 @@ const COMMIT_FLAGS_WITH_ARG = new Set([
   "-t",
 ])
 
+const WRAPPER_COMMANDS = new Set(["exec", "command", "nice", "nohup"])
+
+const COMMIT_FLAGS_WITH_ARG_PREFIXES = [
+  "--message=",
+  "--file=",
+  "--author=",
+  "--date=",
+  "--cleanup=",
+  "--template=",
+  "--reuse-message=",
+  "--reedit-message=",
+  "--fixup=",
+  "--squash=",
+]
+
 /**
  * 输入：原始命令字符串 + 要注入的完整 trailer 行（例如 "Co-authored-by: name <email>"）。
  * 输出：改写结果。
@@ -114,8 +129,7 @@ export function rewriteGitCommitCommand(command: string, trailers: readonly stri
 
   const edits: { at: number; text: string }[] = []
   for (const statement of scan.statements) {
-    const statementEdits = planStatementEdits(statement, wanted)
-    edits.push(...statementEdits)
+    edits.push(...planStatementEdits(statement, wanted))
   }
   if (edits.length === 0) return { command, changed: false }
 
@@ -150,12 +164,7 @@ function planStatementEdits(
       }
       continue
     }
-    if (
-      token.value === "exec" ||
-      token.value === "command" ||
-      token.value === "nice" ||
-      token.value === "nohup"
-    ) {
+    if (WRAPPER_COMMANDS.has(token.value) || isAssignment(token.value)) {
       idx += 1
       continue
     }
@@ -164,16 +173,11 @@ function planStatementEdits(
       idx += 2
       continue
     }
-    if (isAssignment(token.value)) {
-      idx += 1
-      continue
-    }
     break
   }
 
   const gitToken = tokens[idx]
-  if (gitToken === undefined) return []
-  if (gitToken.value !== "git" && !gitToken.value.endsWith("/git")) return []
+  if (gitToken === undefined || (gitToken.value !== "git" && !gitToken.value.endsWith("/git"))) return []
   idx += 1
 
   // 跳过 git 全局参数，找到子命令。
@@ -186,11 +190,7 @@ function planStatementEdits(
       idx += 2
       continue
     }
-    if (GLOBAL_FLAGS_WITH_ARG_PREFIXES.some((prefix) => value.startsWith(prefix))) {
-      idx += 1
-      continue
-    }
-    if (GLOBAL_FLAGS_NO_ARG.has(value)) {
+    if (GLOBAL_FLAGS_NO_ARG.has(value) || GLOBAL_FLAGS_WITH_ARG_PREFIXES.some((prefix) => value.startsWith(prefix))) {
       idx += 1
       continue
     }
@@ -206,9 +206,8 @@ function planStatementEdits(
 
   for (let cursor = idx + 1; cursor < tokens.length; cursor += 1) {
     const token = tokens[cursor]
-    if (token === undefined) break
+    if (token === undefined || token.value === "--") break
     const value = token.value
-    if (value === "--") break
     if (value === "--amend") {
       amend = true
       continue
@@ -226,29 +225,12 @@ function planStatementEdits(
       existingTrailers.add(value.slice("--trailer=".length).trim())
       continue
     }
-    if (COMMIT_FLAGS_WITH_ARG.has(value)) {
-      cursor += 1
-      continue
-    }
-    if (
-      value.startsWith("--message=") ||
-      value.startsWith("--file=") ||
-      value.startsWith("--author=") ||
-      value.startsWith("--date=") ||
-      value.startsWith("--cleanup=") ||
-      value.startsWith("--template=") ||
-      value.startsWith("--reuse-message=") ||
-      value.startsWith("--reedit-message=") ||
-      value.startsWith("--fixup=") ||
-      value.startsWith("--squash=")
-    ) {
-      continue
-    }
     // 组合短选项（如 -am）：仅当 m 位于末尾时才消耗下一个消息参数；-amfix 之类已自带消息，不能吞掉后面的 --amend。
-    if (/^-[A-Za-z]*m$/.test(value)) {
+    if (COMMIT_FLAGS_WITH_ARG.has(value) || /^-[A-Za-z]*m$/.test(value)) {
       cursor += 1
       continue
     }
+    if (COMMIT_FLAGS_WITH_ARG_PREFIXES.some((prefix) => value.startsWith(prefix))) continue
   }
 
   if (amend) return []
@@ -452,11 +434,10 @@ function readWord(command: string, start: number): { value: string; end: number 
       continue
     }
     if (code === 36) {
-      const nextCode = command.charCodeAt(index + 1)
-      if (nextCode === 40 || nextCode === 123) {
+      const end = skipDollarExpansion(command, index)
+      if (end === -1) return undefined
+      if (end > index) {
         if (index > segStart) value += command.slice(segStart, index)
-        const end = nextCode === 40 ? skipBalanced(command, index + 1, "(", ")") : skipBalanced(command, index + 1, "{", "}")
-        if (end === -1) return undefined
         value += command.slice(index, end)
         index = end
         segStart = index
@@ -494,6 +475,14 @@ function readWord(command: string, start: number): { value: string; end: number 
   return { value, end: index }
 }
 
+/** 输入：`$()` 或 `${}` 的 `$` 位置；输出：闭合后位置、无展开时返回原 index、未闭合时 -1。 */
+function skipDollarExpansion(command: string, index: number): number {
+  const nextCode = command.charCodeAt(index + 1)
+  if (nextCode === 40) return skipBalanced(command, index + 1, "(", ")")
+  if (nextCode === 123) return skipBalanced(command, index + 1, "{", "}")
+  return index
+}
+
 /** 输入：双引号起始位置；输出：内容值与结束偏移，未闭合时 undefined。 */
 function readDoubleQuoted(command: string, start: number): { value: string; end: number } | undefined {
   const length = command.length
@@ -518,11 +507,10 @@ function readDoubleQuoted(command: string, start: number): { value: string; end:
       }
     }
     if (code === 36) {
-      const nextCode = command.charCodeAt(index + 1)
-      if (nextCode === 40 || nextCode === 123) {
+      const end = skipDollarExpansion(command, index)
+      if (end === -1) return undefined
+      if (end > index) {
         if (index > segStart) value += command.slice(segStart, index)
-        const end = nextCode === 40 ? skipBalanced(command, index + 1, "(", ")") : skipBalanced(command, index + 1, "{", "}")
-        if (end === -1) return undefined
         value += command.slice(index, end)
         index = end
         segStart = index

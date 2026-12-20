@@ -17,10 +17,21 @@ import { stripTrailingNulls } from "../shared/atomic-write.ts"
 import { globalConfigDirectory } from "../shared/config-paths.ts"
 import { errorMessage, isNotFound, isRecord } from "../shared/json.ts"
 import { editJsoncAtomic } from "../shared/settings-file.ts"
+import { FALLBACK_CAPABILITIES, FALLBACK_LIMIT } from "./matcher.ts"
 import type {
   CustomModelConfig,
   CustomProviderConfig,
 } from "./types.ts"
+
+const JSONC_FORMAT = { formattingOptions: { insertSpaces: true, tabSize: 2 } } as const
+
+function positiveNumber(value: unknown, fallback: number): number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : fallback
+}
+
+function stringArray(value: unknown, fallback: readonly string[]): readonly string[] {
+  return Array.isArray(value) ? value.filter((x): x is string => typeof x === "string") : fallback
+}
 
 /**
  * 输入：可选配置目录（默认全局配置目录）。
@@ -60,8 +71,7 @@ export async function loadCustomProviders(
     }
   }
 
-  if (!isRecord(parsed)) return { ok: true, providers: [] }
-  const rawProviders = parsed["provider"]
+  const rawProviders = isRecord(parsed) ? parsed["provider"] : undefined
   if (!isRecord(rawProviders)) return { ok: true, providers: [] }
 
   const providers: CustomProviderConfig[] = []
@@ -81,39 +91,26 @@ export async function loadCustomProviders(
     if (isRecord(rawModels)) {
       for (const [modelID, rawModel] of Object.entries(rawModels)) {
         if (!isRecord(rawModel)) continue
-        const modelName = typeof rawModel["name"] === "string" ? rawModel["name"] : modelID
         const rawLimit = rawModel["limit"]
-        const limit = isRecord(rawLimit)
-          ? {
-              context:
-                typeof rawLimit["context"] === "number" && Number.isFinite(rawLimit["context"]) && rawLimit["context"] > 0
-                  ? rawLimit["context"]
-                  : 128000,
-              output:
-                typeof rawLimit["output"] === "number" && Number.isFinite(rawLimit["output"]) && rawLimit["output"] > 0
-                  ? rawLimit["output"]
-                  : 4096,
-            }
-          : { context: 128000, output: 4096 }
-        const capabilities = isRecord(rawModel["capabilities"])
-          ? {
-              tools: rawModel["capabilities"]["tools"] !== false,
-              input: Array.isArray(rawModel["capabilities"]["input"])
-                ? rawModel["capabilities"]["input"].filter((x): x is string => typeof x === "string")
-                : ["text"],
-              output: Array.isArray(rawModel["capabilities"]["output"])
-                ? rawModel["capabilities"]["output"].filter((x): x is string => typeof x === "string")
-                : ["text"],
-            }
-          : { tools: true, input: ["text"], output: ["text"] }
-
+        const rawCaps = rawModel["capabilities"]
         models[modelID] = {
           ...rawModel,
           id: modelID,
-          name: modelName,
+          name: typeof rawModel["name"] === "string" ? rawModel["name"] : modelID,
           enabled: rawModel["enabled"] !== false,
-          limit,
-          capabilities,
+          limit: isRecord(rawLimit)
+            ? {
+                context: positiveNumber(rawLimit["context"], FALLBACK_LIMIT.context),
+                output: positiveNumber(rawLimit["output"], FALLBACK_LIMIT.output),
+              }
+            : FALLBACK_LIMIT,
+          capabilities: isRecord(rawCaps)
+            ? {
+                tools: rawCaps["tools"] !== false,
+                input: stringArray(rawCaps["input"], FALLBACK_CAPABILITIES.input),
+                output: stringArray(rawCaps["output"], FALLBACK_CAPABILITIES.output),
+              }
+            : FALLBACK_CAPABILITIES,
         }
       }
     }
@@ -152,9 +149,8 @@ export async function saveCustomProvider(
 ): Promise<{ readonly ok: true } | { readonly ok: false; readonly error: string }> {
   return editJsoncAtomic(filePath, (text, preParsed) => {
     const rawProviderMap = isRecord(preParsed["provider"]) ? preParsed["provider"] : undefined
-    const rawTarget =
-      rawProviderMap !== undefined && isRecord(rawProviderMap[provider.id]) ? rawProviderMap[provider.id] : undefined
-    const existingProvider: Record<string, unknown> = (rawTarget ?? {}) as Record<string, unknown>
+    const rawTarget = rawProviderMap?.[provider.id]
+    const existingProvider: Record<string, unknown> = isRecord(rawTarget) ? rawTarget : {}
     const existingOptions = isRecord(existingProvider["options"]) ? existingProvider["options"] : {}
     const existingModels = isRecord(existingProvider["models"]) ? existingProvider["models"] : {}
 
@@ -166,13 +162,13 @@ export async function saveCustomProvider(
         ...existingModel,
         name: m.name ?? modelID,
         limit: {
-          context: m.limit?.context ?? 128000,
-          output: m.limit?.output ?? 4096,
+          context: m.limit?.context ?? FALLBACK_LIMIT.context,
+          output: m.limit?.output ?? FALLBACK_LIMIT.output,
         },
         capabilities: {
-          tools: m.capabilities?.tools ?? true,
-          input: m.capabilities?.input ?? ["text"],
-          output: m.capabilities?.output ?? ["text"],
+          tools: m.capabilities?.tools ?? FALLBACK_CAPABILITIES.tools,
+          input: m.capabilities?.input ?? FALLBACK_CAPABILITIES.input,
+          output: m.capabilities?.output ?? FALLBACK_CAPABILITIES.output,
         },
       }
     }
@@ -189,12 +185,7 @@ export async function saveCustomProvider(
       models: modelsRecord,
     }
 
-    return applyEdits(
-      text,
-      modify(text, ["provider", provider.id], providerEntry, {
-        formattingOptions: { insertSpaces: true, tabSize: 2 },
-      }),
-    )
+    return applyEdits(text, modify(text, ["provider", provider.id], providerEntry, JSONC_FORMAT))
   })
 }
 
@@ -211,13 +202,7 @@ export async function deleteCustomProvider(
 ): Promise<{ readonly ok: true } | { readonly ok: false; readonly error: string }> {
   return editJsoncAtomic(
     filePath,
-    (text) =>
-      applyEdits(
-        text,
-        modify(text, ["provider", providerID], undefined, {
-          formattingOptions: { insertSpaces: true, tabSize: 2 },
-        }),
-      ),
+    (text) => applyEdits(text, modify(text, ["provider", providerID], undefined, JSONC_FORMAT)),
     { createIfMissing: false },
   )
 }

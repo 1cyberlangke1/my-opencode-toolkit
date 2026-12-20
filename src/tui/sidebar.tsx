@@ -82,14 +82,18 @@ export function Sidebar(props: {
     return dim(color, 0.45 + 0.55 * (0.5 + 0.5 * Math.sin(phase)))
   }
 
-  /** 输入：状态字符串；输出：本地化状态名。 */
-
   /** 输入：子代理 outcome；输出：状态颜色。预期：跑=绿呼吸，成功=青，失败=红，中断=黄。 */
   const subagentStatusColor = (outcome: PanelSubagent["outcome"]) => {
-    if (outcome === "succeeded") return info()
-    if (outcome === "failed") return error()
-    if (outcome === "interrupted") return warning()
-    return success()
+    switch (outcome) {
+      case "succeeded":
+        return info()
+      case "failed":
+        return error()
+      case "interrupted":
+        return warning()
+      default:
+        return success()
+    }
   }
 
   /** 输入：标签 + 值 + 颜色；输出：对齐后的单行。预期：冒号后至少留一个空格。 */
@@ -118,39 +122,14 @@ export function Sidebar(props: {
    */
   const sectionHeader = (label: string, open: boolean, toggle: () => void, trailing?: JSX.Element) => {
     const [hovered, setHovered] = createSignal(false)
+    const hover = { onMouseOver: () => setHovered(true), onMouseOut: () => setHovered(false) }
     return (
-      <box
-        flexDirection="row"
-        height={1}
-        onMouseDown={toggle}
-        onMouseOver={() => {
-          setHovered(true)
-        }}
-        onMouseOut={() => {
-          setHovered(false)
-        }}
-      >
+      <box flexDirection="row" height={1} onMouseDown={toggle} {...hover}>
         <box flexDirection="row" gap={1}>
-          <text
-            fg={hovered() ? base() : muted()}
-            onMouseOver={() => {
-              setHovered(true)
-            }}
-            onMouseOut={() => {
-              setHovered(false)
-            }}
-          >
+          <text fg={hovered() ? base() : muted()} {...hover}>
             {open ? "▼" : "▶"}
           </text>
-          <text
-            fg={base()}
-            onMouseOver={() => {
-              setHovered(true)
-            }}
-            onMouseOut={() => {
-              setHovered(false)
-            }}
-          >
+          <text fg={base()} {...hover}>
             <b>{label}</b>
           </text>
           {trailing}
@@ -180,8 +159,6 @@ export function Sidebar(props: {
     }
   }
 
-  /** 输入：无；输出：目标已用毫秒。预期：active 时按 updatedAt 每秒递增。 */
-  /** 输入：无；输出：目标用量文本。预期：有拆分时用 ↑/↓/♻ 紧凑格式；♻ 后两个空格。 */
   const subagents = (): readonly PanelSubagent[] => panel()?.subagents ?? []
   /** 输入：无；输出：按状态单趟统计的子代理计数。
    * 预期：面板变化时只扫一遍列表，四盏灯共用同一份结果喵。 */

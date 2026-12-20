@@ -131,16 +131,11 @@ export function nextFocusableIndex(
   current: number,
   delta: -1 | 1,
 ): number {
-  const focusable: number[] = []
-  for (let i = 0; i < rows.length; i += 1) {
-    const row = rows[i]
-    if (row !== undefined && isFocusableRow(row)) focusable.push(i)
-  }
+  const focusable = rows.flatMap((row, i) => (isFocusableRow(row) ? [i] : []))
   if (focusable.length === 0) return -1
   const pos = focusable.indexOf(current)
   if (pos === -1) return focusable[0] ?? -1
-  const nextPos = (pos + delta + focusable.length) % focusable.length
-  return focusable[nextPos] ?? -1
+  return focusable[(pos + delta + focusable.length) % focusable.length] ?? -1
 }
 
 export function cycleValue<V extends string>(
@@ -151,8 +146,7 @@ export function cycleValue<V extends string>(
   if (options.length === 0) return undefined
   const idx = options.findIndex((item) => item.value === current)
   const start = idx === -1 ? 0 : idx
-  const next = options[(start + delta + options.length) % options.length]
-  return next?.value
+  return options[(start + delta + options.length) % options.length]?.value
 }
 
 export function stepInPresets(
@@ -161,12 +155,7 @@ export function stepInPresets(
   delta: -1 | 1,
 ): number {
   if (presets.length === 0) return current
-  if (delta > 0) {
-    for (const preset of presets) {
-      if (preset > current) return preset
-    }
-    return presets.at(-1) ?? current
-  }
+  if (delta > 0) return presets.find((preset) => preset > current) ?? presets.at(-1) ?? current
   for (let i = presets.length - 1; i >= 0; i -= 1) {
     const preset = presets[i]
     if (preset !== undefined && preset < current) return preset
@@ -183,10 +172,7 @@ export function stepLinear(
 ): number {
   const base = Number.isFinite(current) ? current : min
   const offset = Number.isFinite(step) ? delta * step : 0
-  const next = base + offset
-  if (next < min) return min
-  if (next > max) return max
-  return next
+  return Math.min(max, Math.max(min, base + offset))
 }
 
 const LEADING_EMOJI_RE = /^\p{Extended_Pictographic}/u

@@ -265,21 +265,16 @@ export async function createCommitAttribution(args: {
   }
 }
 
+const TOP_LEVEL_TOOL_KEYS = ["command", "agent", "subagent_type", "subagent"] as const
+
 /** 输入：任意工具输入；输出：参数对象。预期：兼容直接参数与 { args: {...} } 包装。 */
 function toolArgs(input: unknown): Record<string, unknown> | undefined {
   const record = asRecord(input)
   if (record === undefined) return undefined
   const nested = asRecord(record["args"])
-  if (
-    nested !== undefined &&
-    record["command"] === undefined &&
-    record["agent"] === undefined &&
-    record["subagent_type"] === undefined &&
-    record["subagent"] === undefined
-  ) {
-    return nested
-  }
-  return record
+  return nested !== undefined && TOP_LEVEL_TOOL_KEYS.every((key) => record[key] === undefined)
+    ? nested
+    : record
 }
 
 /** 输入：任意值列表；输出：第一个非空字符串（已 trim）。 */
@@ -292,27 +287,26 @@ function firstNonEmptyString(...values: readonly unknown[]): string | undefined 
   return undefined
 }
 
+/** 输入：记录字段；输出：非空字符串或 undefined。 */
+function stringField(record: Record<string, unknown> | undefined, key: string): string | undefined {
+  const value = record?.[key]
+  return typeof value === "string" && value.length > 0 ? value : undefined
+}
+
 /** 输入：插件上下文 + 会话 ID；输出：会话信息子集或 undefined。预期：查询失败静默忽略。 */
 async function readSessionInfo(ctx: Plugin.Context, sessionID: string): Promise<SessionInfo | undefined> {
   try {
-    const raw: unknown = await ctx.session.get({ sessionID })
-    const record = asRecord(raw)
+    const record = asRecord(await ctx.session.get({ sessionID }))
     if (record === undefined) return undefined
-    const parentID = typeof record["parentID"] === "string" ? record["parentID"] : undefined
-    const agent = typeof record["agent"] === "string" ? record["agent"] : undefined
+    const parentID = stringField(record, "parentID")
+    const agent = stringField(record, "agent")
     const modelRecord = asRecord(record["model"])
-    const id =
-      typeof modelRecord?.["id"] === "string"
-        ? modelRecord["id"]
-        : typeof modelRecord?.["modelID"] === "string"
-          ? modelRecord["modelID"]
-          : undefined
-    const providerID = typeof modelRecord?.["providerID"] === "string" ? modelRecord["providerID"] : undefined
+    const id = stringField(modelRecord, "id") ?? stringField(modelRecord, "modelID")
     return {
-      ...(parentID !== undefined && parentID.length > 0 ? { parentID } : {}),
-      ...(agent !== undefined && agent.length > 0 ? { agent } : {}),
+      ...(parentID === undefined ? {} : { parentID }),
+      ...(agent === undefined ? {} : { agent }),
       ...(id !== undefined && id.trim().length > 0
-        ? { model: { id, providerID: providerID ?? "" } }
+        ? { model: { id, providerID: stringField(modelRecord, "providerID") ?? "" } }
         : {}),
     }
   } catch {
@@ -354,16 +348,12 @@ async function resolveSubagentModel(
       }
     }
   }
-  if (resolved === undefined && parentModel !== undefined) {
-    resolved = { ...parentModel, agent: entry.agent }
-  }
-  return resolved
+  return resolved ?? (parentModel === undefined ? undefined : { ...parentModel, agent: entry.agent })
 }
 
 /** 输入：execute.after 的 result；输出：子会话 ID 或 undefined。预期：兼容 sessionID/sessionId/session_id。 */
 function readChildSessionID(result: unknown): string | undefined {
-  const record = asRecord(result)
-  const metadata = asRecord(record?.["metadata"])
+  const metadata = asRecord(asRecord(result)?.["metadata"])
   if (metadata === undefined) return undefined
   return firstNonEmptyString(
     metadata["sessionID"],

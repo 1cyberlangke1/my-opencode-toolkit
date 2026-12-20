@@ -70,6 +70,18 @@ function formatSessionTitle(session: ManagedSessionSummary): string {
 export async function openSessionMenu(opts: SessionMenuOptions): Promise<void> {
   const { context, client, copy, rpcOptions, getRetentionDays, getCurrentSessionID } = opts
   const now = opts.now ?? (() => Date.now())
+  const toast = (message: string, variant: "info" | "success" | "warning" | "error"): void => {
+    context.ui.toast.show({ message, variant })
+  }
+  const confirmDelete = (text: Messages, title: string, message: string): Promise<boolean> =>
+    showUnifiedConfirm(context, {
+      title,
+      message,
+      confirmLabel: text.sessions.confirmDeleteLabel,
+      cancelLabel: text.dialog.cancel,
+      danger: true,
+      hint: text.menu.footerHintEditing,
+    })
 
   try {
     for (;;) {
@@ -80,10 +92,7 @@ export async function openSessionMenu(opts: SessionMenuOptions): Promise<void> {
 
       const listed = await client.sessionsList({ includeArchived: true }, rpcOptions())
       if (!listed.ok) {
-        context.ui.toast.show({
-          message: listed.error ?? text.panel.error,
-          variant: "error",
-        })
+        toast(listed.error ?? text.panel.error, "error")
         return
       }
 
@@ -124,29 +133,16 @@ export async function openSessionMenu(opts: SessionMenuOptions): Promise<void> {
           rpcOptions(),
         )
         if (!preview.ok) {
-          context.ui.toast.show({
-            message: preview.error ?? text.sessions.pruneFailed,
-            variant: "error",
-          })
+          toast(preview.error ?? text.sessions.pruneFailed, "error")
           continue
         }
         if (preview.matchedCount === 0) {
-          context.ui.toast.show({
-            message: text.sessions.pruneNone(retentionDays),
-            variant: "info",
-          })
+          toast(text.sessions.pruneNone(retentionDays), "info")
           continue
         }
-
-        const confirmed = await showUnifiedConfirm(context, {
-          title: text.sessions.pruneAction(retentionDays),
-          message: text.sessions.pruneConfirm(preview.matchedCount, retentionDays),
-          confirmLabel: text.sessions.confirmDeleteLabel,
-          cancelLabel: text.dialog.cancel,
-          danger: true,
-          hint: text.menu.footerHintEditing,
-        })
-        if (!confirmed) continue
+        if (!(await confirmDelete(text, text.sessions.pruneAction(retentionDays), text.sessions.pruneConfirm(preview.matchedCount, retentionDays)))) {
+          continue
+        }
 
         const progress = showUnifiedProgress(
           context,
@@ -156,8 +152,7 @@ export async function openSessionMenu(opts: SessionMenuOptions): Promise<void> {
         )
         const offProgress = client.events.on("sessionsPruneProgress", (event) => {
           const { done, total } = event.data
-          const ratio = total > 0 ? done / total : 1
-          progress.update(text.sessions.pruneRunning(done, total), ratio)
+          progress.update(text.sessions.pruneRunning(done, total), total > 0 ? done / total : 1)
         })
         let result
         try {
@@ -169,17 +164,12 @@ export async function openSessionMenu(opts: SessionMenuOptions): Promise<void> {
           offProgress()
           progress.close()
         }
-        if (result.ok) {
-          context.ui.toast.show({
-            message: text.sessions.pruneSuccess(result.deletedIDs.length),
-            variant: "success",
-          })
-        } else {
-          context.ui.toast.show({
-            message: result.error ?? text.sessions.prunePartial(result.deletedIDs.length, result.failedCount),
-            variant: "warning",
-          })
-        }
+        toast(
+          result.ok
+            ? text.sessions.pruneSuccess(result.deletedIDs.length)
+            : (result.error ?? text.sessions.prunePartial(result.deletedIDs.length, result.failedCount)),
+          result.ok ? "success" : "warning",
+        )
         continue
       }
 
@@ -187,22 +177,12 @@ export async function openSessionMenu(opts: SessionMenuOptions): Promise<void> {
       if (selected === undefined) continue
 
       if (selected.running || selected.id === currentSessionID) {
-        context.ui.toast.show({
-          message: text.sessions.cannotDeleteActive,
-          variant: "warning",
-        })
+        toast(text.sessions.cannotDeleteActive, "warning")
         continue
       }
-
-      const confirmed = await showUnifiedConfirm(context, {
-        title: text.sessions.deleteTitle,
-        message: text.sessions.deleteConfirm(selected.title, selected.id),
-        confirmLabel: text.sessions.confirmDeleteLabel,
-        cancelLabel: text.dialog.cancel,
-        danger: true,
-        hint: text.menu.footerHintEditing,
-      })
-      if (!confirmed) continue
+      if (!(await confirmDelete(text, text.sessions.deleteTitle, text.sessions.deleteConfirm(selected.title, selected.id)))) {
+        continue
+      }
 
       const progress = showUnifiedProgress(context, text.sessions.deleteTitle, text.sessions.deleting(selected.title))
       let delRes
@@ -211,22 +191,12 @@ export async function openSessionMenu(opts: SessionMenuOptions): Promise<void> {
       } finally {
         progress.close()
       }
-      if (delRes.ok) {
-        context.ui.toast.show({
-          message: text.sessions.deleteSuccess(selected.title),
-          variant: "success",
-        })
-      } else {
-        context.ui.toast.show({
-          message: delRes.error ?? text.sessions.deleteFailed,
-          variant: "error",
-        })
-      }
+      toast(
+        delRes.ok ? text.sessions.deleteSuccess(selected.title) : (delRes.error ?? text.sessions.deleteFailed),
+        delRes.ok ? "success" : "error",
+      )
     }
   } catch (error) {
-    context.ui.toast.show({
-      message: errorMessage(error),
-      variant: "error",
-    })
+    toast(errorMessage(error), "error")
   }
 }

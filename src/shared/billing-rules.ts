@@ -100,19 +100,24 @@ function readShortString(value: unknown, maxLength: number): string | undefined 
   return trimmed.length === 0 || trimmed.length > maxLength ? undefined : trimmed
 }
 
-/** 输入：任意值；输出：去空、转小写、去重并冻结的关键词数组，非法或空数组返回 undefined。 */
-function readKeywordList(value: unknown): readonly string[] | undefined {
+/** 输入：任意值 + 单项解析器；输出：去重并冻结的数组，非法或空数组返回 undefined。 */
+function readUniqueList<T>(value: unknown, parseItem: (item: unknown) => T | undefined): readonly T[] | undefined {
   if (!Array.isArray(value)) return undefined
-  const seen = new Set<string>()
-  const out: string[] = []
+  const seen = new Set<T>()
+  const out: T[] = []
   for (const item of value) {
-    const keyword = readShortString(item, 64)?.toLowerCase()
-    if (keyword !== undefined && !seen.has(keyword)) {
-      seen.add(keyword)
-      out.push(keyword)
+    const parsed = parseItem(item)
+    if (parsed !== undefined && !seen.has(parsed)) {
+      seen.add(parsed)
+      out.push(parsed)
     }
   }
   return out.length > 0 ? Object.freeze(out) : undefined
+}
+
+/** 输入：任意值；输出：去空、转小写、去重并冻结的关键词数组，非法或空数组返回 undefined。 */
+function readKeywordList(value: unknown): readonly string[] | undefined {
+  return readUniqueList(value, (item) => readShortString(item, 64)?.toLowerCase())
 }
 
 /** 输入：任意值 + 闭区间；输出：区间内的整数（含端点），非法返回 undefined。 */
@@ -129,17 +134,7 @@ function readNumberInRange(value: unknown, min: number, max: number): number | u
 
 /** 输入：任意值；输出：去重并冻结的 UTC 星期几数组（0..6），非法或空数组返回 undefined。 */
 function readDaysOfWeek(value: unknown): readonly number[] | undefined {
-  if (!Array.isArray(value)) return undefined
-  const seen = new Set<number>()
-  const out: number[] = []
-  for (const item of value) {
-    const day = readIntInRange(item, 0, 6)
-    if (day !== undefined && !seen.has(day)) {
-      seen.add(day)
-      out.push(day)
-    }
-  }
-  return out.length > 0 ? Object.freeze(out) : undefined
+  return readUniqueList(value, (item) => readIntInRange(item, 0, 6))
 }
 
 /**

@@ -20,23 +20,17 @@ export async function fetchRemoteModels(
   apiKey?: string,
 ): Promise<{ readonly ok: true; readonly modelIDs: string[] } | { readonly ok: false; readonly error: string }> {
   try {
-    let clean = baseURL.trim()
-    if (!clean.startsWith("http://") && !clean.startsWith("https://")) {
-      clean = `https://${clean}`
-    }
-
+    const raw = baseURL.trim()
+    const clean = /^https?:\/\//.test(raw) ? raw : `https://${raw}`
     const url = clean.endsWith("/models")
       ? clean
       : clean.endsWith("/")
-      ? `${clean}models`
-      : `${clean}/models`
+        ? `${clean}models`
+        : `${clean}/models`
 
-    const headers: Record<string, string> = {
-      Accept: "application/json",
-    }
-    if (apiKey !== undefined && apiKey.trim().length > 0) {
-      headers["Authorization"] = `Bearer ${apiKey.trim()}`
-    }
+    const headers: Record<string, string> = { Accept: "application/json" }
+    const trimmedKey = apiKey?.trim()
+    if (trimmedKey) headers["Authorization"] = `Bearer ${trimmedKey}`
 
     const controller = new AbortController()
     const timer = setTimeout(() => {
@@ -47,11 +41,7 @@ export async function fetchRemoteModels(
     //       慢速滴灌 body 也会被同一个 AbortController 在 10 秒时掐断。
     let data: unknown
     try {
-      const response = await fetch(url, {
-        method: "GET",
-        headers,
-        signal: controller.signal,
-      })
+      const response = await fetch(url, { method: "GET", headers, signal: controller.signal })
       if (!response.ok) {
         return { ok: false, error: `HTTP ${response.status.toString()} ${response.statusText}` }
       }
@@ -59,27 +49,27 @@ export async function fetchRemoteModels(
     } finally {
       clearTimeout(timer)
     }
-    let rawList: unknown[] = []
 
-    if (Array.isArray(data)) {
-      rawList = data
-    } else {
-      const record = asRecord(data)
-      if (Array.isArray(record?.["data"])) rawList = record["data"]
-      else if (Array.isArray(record?.["models"])) rawList = record["models"]
-    }
+    const record = Array.isArray(data) ? undefined : asRecord(data)
+    const rawList = Array.isArray(data)
+      ? data
+      : Array.isArray(record?.["data"])
+        ? record["data"]
+        : Array.isArray(record?.["models"])
+          ? record["models"]
+          : []
 
     const modelIDs: string[] = []
     for (const item of rawList) {
-      if (typeof item === "string" && item.length > 0) {
-        modelIDs.push(item)
-      } else {
-        const entry = asRecord(item)
-        const id = typeof entry?.["id"] === "string" ? entry["id"] : (typeof entry?.["name"] === "string" ? entry["name"] : undefined)
-        if (id !== undefined && id.length > 0) {
-          modelIDs.push(id)
-        }
-      }
+      const entry = typeof item === "string" ? undefined : asRecord(item)
+      const id = typeof item === "string"
+        ? item
+        : typeof entry?.["id"] === "string"
+          ? entry["id"]
+          : typeof entry?.["name"] === "string"
+            ? entry["name"]
+            : ""
+      if (id.length > 0) modelIDs.push(id)
     }
 
     return { ok: true, modelIDs }
