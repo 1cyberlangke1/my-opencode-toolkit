@@ -392,6 +392,38 @@ describe("createSubagentModelGuard", () => {
       }),
     ).rejects.toThrow(/claude-opus-4-6/)
   })
+  it("re-emits fresh policy notice on next prompt after forget (e.g. session.compaction.ended)", async () => {
+    const { ctx, synthetic } = createMockContext()
+    const roles = {
+      isSubagent: vi.fn().mockResolvedValue(false),
+      forget: vi.fn(),
+    }
+    const guard = createSubagentModelGuard({
+      ctx,
+      roles,
+      readSettings: () =>
+        Promise.resolve({
+          enabled: true,
+          allowedModels: ["openai/gpt-5.4-mini"],
+          pruneUnavailableModels: false,
+        }),
+    })
+
+    await guard.triggerPrompt("ses_compact")
+    expect(synthetic).toHaveBeenCalledTimes(1)
+    const firstArg = synthetic.mock.calls[0]?.[0] as { text?: string } | undefined
+    expect(firstArg?.text).toContain("[Subagent Model Policy]")
+
+    await guard.triggerPrompt("ses_compact")
+    expect(synthetic).toHaveBeenCalledTimes(1)
+
+    guard.forget("ses_compact")
+    await guard.triggerPrompt("ses_compact")
+    expect(synthetic).toHaveBeenCalledTimes(2)
+    const secondArg = synthetic.mock.calls[1]?.[0] as { text?: string } | undefined
+    expect(secondArg?.text).toContain("[Subagent Model Policy]")
+    expect(secondArg?.text).not.toContain("[Subagent Model Policy Updated]")
+  })
 })
 
 describe("listAvailableModels", () => {

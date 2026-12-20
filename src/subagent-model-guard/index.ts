@@ -22,7 +22,7 @@ export type SubagentModelGuardHandle = {
   }) => Promise<void>
   /** 收到 model.updated / provider.updated 事件时立即失效可用模型短缓存。 */
   readonly invalidateAvailableModels: () => void
-  /** 会话删除时释放追踪状态。 */
+  /** 会话删除或上下文压缩结束时释放追踪状态，使压缩后的下一轮 prompt 自动补发策略声明。 */
   readonly forget: (sessionID: string) => void
   /** 插件卸载时释放所有状态。 */
   readonly dispose: () => void

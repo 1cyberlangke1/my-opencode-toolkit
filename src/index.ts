@@ -253,6 +253,8 @@ export default Plugin.define({
           return
         }
         if (event.type === "session.compaction.ended") {
+          // 长会话压缩后历史里的尾部白名单声明可能被摘要合并，重置追踪状态让下一轮 prompt 自动补发且不改写前缀缓存。
+          subagentModelGuard.forget(sessionID)
           await stats.recordCompaction(sessionID)
           emitPanelUpdated(sessionID)
           return
