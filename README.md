@@ -8,7 +8,7 @@
 [![license](https://img.shields.io/npm/l/my-opencode-toolkit)](LICENSE)
 [![github stars](https://img.shields.io/github/stars/1cyberlangke1/my-opencode-toolkit)](https://github.com/1cyberlangke1/my-opencode-toolkit)
 
-OpenCode v2 插件，提供系统桌面通知、定时与循环任务、时间感知、提交共作者署名、自定义提供商管理，以及侧栏与底栏的状态面板。
+OpenCode v2 插件，提供系统桌面通知、定时与循环任务、时间感知、提交共作者署名、子代理模型白名单、自定义提供商管理，以及侧栏与底栏的状态面板。
 
 ## 环境要求
 
@@ -68,6 +68,14 @@ OpenCode v2 插件，提供系统桌面通知、定时与循环任务、时间�
 - 模板默认 `opencode-{model}` 与 `opencode-subagent-{model}`，支持 `{model}`、`{model_id}`、`{model_slug}`、`{provider}`、`{agent}`、`{subagent}` 占位符与 `{{` / `}}` 花括号转义。
 - 支持 `-m`、`-F 文件`、`--file`、heredoc 与编辑器提交；跳过 `--amend`、子 shell、反引号等无法可靠解析的命令。
 - 在 `/my-opencode-toolkit` → 功能 → 共同提交作者 中可分别开关主代理/子代理共同提交、编辑提交邮箱配置（默认邮箱、名称模板、关键词邮箱规则），规则按顺序首条命中并可上移/下移调整优先级，也可一键还原为默认值。
+
+### 子代理模型白名单
+
+- 默认关闭；关闭或白名单为空时零注入、零拦截，与原生 OpenCode 行为完全一致。
+- 在 `/my-opencode-toolkit` → 功能 → 子代理模型白名单 中可开启守卫，并在可搜索的多选弹窗中勾选当前已连接提供商的可用模型（格式 `providerID/modelID`，支持键盘与鼠标操作）。
+- 默认开启「自动移除不可用模型」：运行时对照当前活跃提供商的模型列表，自动剔除已下架或被禁用的模型（提供商列表尚未就绪或拉取失败时跳过，避免误删）。
+- **前缀缓存友好**：不改写 system prompt 或工具定义，仅在主会话首次提问或白名单变化时向对话尾部追加一条 `synthetic` 策略声明，明确列出允许列表以及新增/删除（含下架标注）的模型；白名单不变时不重复注入。
+- **硬拦截不静默改写**：在 `subagent` 工具执行前校验目标模型（含未显式传 `model` 时的继承模型）；不在白名单内时直接拒绝并将完整可用模型列表返回给主代理重试，不篡改入参。
 
 ### 自定义提供商管理
 
@@ -165,6 +173,9 @@ OpenCode v2 插件，提供系统桌面通知、定时与循环任务、时间�
 | `commitAttribution.subagentTemplate` | `opencode-subagent-{model}` | 子代理署名名称模板 |
 | `commitAttribution.defaultEmail` | opencode-chan 邮箱 | 未命中关键词规则时的默认邮箱；空字符串表示跳过回落 trailer |
 | `commitAttribution.rules` | 默认关键词规则列表 | `{ keywords: string[], email: string }[]`，只匹配 modelID、大小写不敏感、顺序首条命中 |
+| `subagentModelGuard.enabled` | `false` | 是否启用子代理模型白名单守卫（关闭时与原生一致） |
+| `subagentModelGuard.allowedModels` | `[]` | 允许子代理使用的模型白名单（`providerID/modelID`，可选 `#variant`） |
+| `subagentModelGuard.pruneUnavailableModels` | `true` | 是否自动剔除当前提供商列表中已下架或不可用的模型 |
 
 ## 数据与隐私
 
