@@ -6,7 +6,7 @@ import { createSignal } from "solid-js"
 import { localeOf, resolveMessages, type Messages } from "../i18n/index.ts"
 import { CONFIG_FILE, fallbackConfigFiles, globalConfigDirectory } from "../shared/config-paths.ts"
 import { EditorHint } from "./editor-hint.tsx"
-import { PROVIDER_COMMAND_ID, PROVIDER_SLASH_NAME, SESSIONS_COMMAND_ID, SESSIONS_SLASH_NAME, SETTINGS_COMMAND_ID, SETTINGS_SLASH_NAME, TUI_PLUGIN_ID } from "../shared/identity.ts"
+import { PROVIDER_COMMAND_ID, PROVIDER_SLASH_NAME, SESSIONS_COMMAND_ID, SESSIONS_SLASH_NAME, SETTINGS_COMMAND_ID, SETTINGS_SLASH_NAME, TRACE_COMMAND_ID, TRACE_SLASH_NAME, TUI_PLUGIN_ID } from "../shared/identity.ts"
 import { openProviderMenu } from "./provider-menu.ts"
 import { openSessionMenu } from "./session-menu.ts"
 import { applyEditorEnvironment, DEFAULT_SETTINGS, type Settings } from "../shared/settings.ts"
@@ -17,6 +17,7 @@ import { ContextStats } from "./context-stats.tsx"
 import { Sidebar, type SidebarSection } from "./sidebar.tsx"
 import { registerSidebarItem, SIDEBAR_PRIORITY } from "./sidebar-hub.tsx"
 import { createSettingsMenu } from "./settings-menu.tsx"
+import { openTraceDialog } from "./trace-dialog.tsx"
 
 export { createUpdateMenu } from "./update-menu.tsx"
 export type { UpdateDeps } from "./update-menu.tsx"
@@ -187,6 +188,25 @@ export default Plugin.define({
               copy,
               rpcOptions: callOptions,
               getRetentionDays: () => settings().sessionCleanup.retentionDays,
+            })
+          },
+        },
+        {
+          id: TRACE_COMMAND_ID,
+          title: copy().trace.commandTitle,
+          description: copy().trace.commandDescription,
+          group: copy().command.group,
+          slash: { name: TRACE_SLASH_NAME },
+          palette: true,
+          run() {
+            void openTraceDialog({
+              context,
+              copy,
+              loadTrace: async () => {
+                const route = context.ui.router.current()
+                if (route.type !== "session") return undefined
+                return rpc.contextTraceGet({ sessionID: route.sessionID }, callOptions())
+              },
             })
           },
         },

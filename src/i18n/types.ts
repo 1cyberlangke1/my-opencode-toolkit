@@ -294,4 +294,59 @@ export type Messages = {
     readonly keyNext: string
     readonly keyConfirm: string
   }
+  readonly trace: {
+    readonly commandTitle: string
+    readonly commandDescription: string
+    readonly title: string
+    readonly noSession: string
+    readonly initialSystem: string
+    readonly toolbarDuration: string
+    readonly toolbarTurns: string
+    readonly toolbarCalls: string
+    readonly toolbarSubCalls: string
+    readonly searchLabel: string
+    readonly searchPlaceholder: string
+    readonly refreshLabel: string
+    readonly backLabel: string
+    readonly laneInput: string
+    readonly laneModel: string
+    readonly laneTool: string
+    readonly kindSystem: string
+    readonly kindUser: string
+    readonly kindContext: string
+    readonly kindAssistant: string
+    readonly kindTool: string
+    readonly kindSubtool: string
+    readonly kindCompaction: string
+    readonly tabOverview: string
+    readonly tabPreview: string
+    readonly tabRaw: string
+    readonly tabInput: string
+    readonly tabOutput: string
+    readonly tabSystemPrompt: string
+    readonly tabTools: string
+    readonly statusCompleted: string
+    readonly statusRunning: string
+    readonly statusError: string
+    readonly fieldSource: string
+    readonly fieldStatus: string
+    readonly fieldTokens: string
+    readonly sectionPreview: string
+    readonly thinkingLabel: string
+    readonly sectionTiming: string
+    readonly fieldStartedAt: string
+    readonly fieldTotalDuration: string
+    readonly fieldReasoningDuration: string
+    readonly fieldGenDuration: string
+    readonly fieldThroughput: string
+    readonly emptyTrace: string
+    readonly emptyContent: string
+    readonly emptyTools: string
+    readonly footerHint: string
+    readonly turnBadge: (turn: number) => string
+    readonly turnStep: (turn: number, step: number) => string
+    readonly turnsCount: (count: number) => string
+    readonly requestNumber: (num: number) => string
+    readonly lineRange: (start: number, end: number, total: number) => string
+  }
 }

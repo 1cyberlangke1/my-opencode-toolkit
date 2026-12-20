@@ -1,0 +1,1171 @@
+/**
+ * DeepSeek Harness 风格 TUI 上下文轨迹可视化弹窗（`/trace`）。
+ *
+ * 输入：TUI 上下文、国际化文案与 `ContextTraceData` 加载函数。
+ * 输出：可交互、三档响应式（宽屏左右分栏 / 中屏上下分栏 / 窄屏单栏切换）的轨迹弹窗。
+ * 预期：
+ *   - 复刻 DeepSeek Harness 的顶部工具栏（时长/轮次/调用/子调用/搜索）、三泳道色带（输入/模型/工具）、
+ *     按轮次分组的彩色角色胶囊列表、以及点击即看的右侧/底部/全屏详情检查器（概述/预览/原始内容）；
+ *   - 列表与原文阅读器全程窗口化渲染，数百条消息与超长系统提示词零卡顿；
+ *   - 同时支持鼠标点击/滚轮与纯键盘导航（↑↓/PageUp/PageDown/Enter/Tab/1-3///Esc）。
+ */
+
+import type { Context } from "@opencode/plugin/tui/context"
+import { createEffect, createMemo, createSignal, For, Show } from "solid-js"
+
+import type { Messages } from "../i18n/index.ts"
+import { displayWidth, fitSingleLine } from "../shared/display-width.ts"
+import type { ContextTraceData, TraceEntry, TraceEntryKind } from "../shared/rpc-trace.ts"
+import { FocusTextarea, hoverProps } from "./settings/ui-primitives.tsx"
+import {
+  buildSwimlaneGrid,
+  detailTabsForEntry,
+  filterTraceEntries,
+  formatThroughput,
+  formatTraceDuration,
+  formatTraceTimestamp,
+  resolveTraceLayout,
+  wrapTextLines,
+  type SwimlaneCell,
+  type TraceDetailTabId,
+  type TraceTimelineMode,
+} from "./trace-model.ts"
+
+function padToWidth(text: string, width: number): string {
+  const fitted = fitSingleLine(text, width)
+  const pad = width - displayWidth(fitted)
+  return pad > 0 ? fitted + " ".repeat(pad) : fitted
+}
+
+/** DeepSeek Harness 暗色语义色板（面向终端 TrueColor 优化对比度）。 */
+const PALETTE = {
+  accent: "#4f8ef7",
+  accentBg: "#1d3557",
+  border: "#30363d",
+  panelBg: "#161b22",
+  selectedRowBg: "#1f2937",
+  dimText: "#6e7681",
+  mutedText: "#8b949e",
+  bodyText: "#e6edf3",
+  dimBlock: "#2d333b",
+  pills: {
+    system: { fg: "#c9d1d9", bg: "#373e47", bar: "#8b949e" },
+    user: { fg: "#93c5fd", bg: "#1e3a5f", bar: "#5882c8" },
+    context: { fg: "#6ee7b7", bg: "#174231", bar: "#3fa36c" },
+    assistant: { fg: "#d8b4fe", bg: "#3b2654", bar: "#9b72cf", barReasoning: "#6e5494" },
+    tool: { fg: "#fcd34d", bg: "#4a3614", bar: "#d29922" },
+    subtool: { fg: "#67e8f9", bg: "#163f4a", bar: "#39c5cf" },
+    compaction: { fg: "#d8b4fe", bg: "#3b2654", bar: "#9b72cf" },
+    error: { fg: "#fca5a5", bg: "#521d22", bar: "#f85149" },
+  },
+} as const
+
+type SwimlaneRun = {
+  readonly text: string
+  readonly fg: string
+  readonly bg?: string
+  readonly entryIndex?: number
+}
+
+function cellColor(cell: SwimlaneCell): { readonly fg: string; readonly bg?: string } {
+  if (cell.isDivider === true) return { fg: PALETTE.border }
+  if (cell.kind === undefined) return { fg: PALETTE.border }
+  if (cell.dimmed === true) return { fg: PALETTE.dimBlock }
+  if (cell.selected === true) {
+    return { fg: PALETTE.accent, bg: PALETTE.accentBg }
+  }
+  if (cell.isError === true) return { fg: PALETTE.pills.error.bar }
+  if (cell.kind === "assistant" && cell.isReasoning === true) {
+    return { fg: PALETTE.pills.assistant.barReasoning }
+  }
+  return { fg: PALETTE.pills[cell.kind].bar }
+}
+
+/** 把相邻同色单元格合并成段，大幅减少 OpenTUI 文本节点数。 */
+function compressLaneRuns(cells: readonly SwimlaneCell[]): readonly SwimlaneRun[] {
+  const runs: SwimlaneRun[] = []
+  for (const cell of cells) {
+    const color = cellColor(cell)
+    const prev = runs[runs.length - 1]
+    if (
+      prev?.fg === color.fg &&
+      prev.bg === color.bg &&
+      prev.entryIndex === cell.entryIndex
+    ) {
+      runs[runs.length - 1] = { ...prev, text: prev.text + cell.char }
+    } else {
+      runs.push({
+        text: cell.char,
+        fg: color.fg,
+        ...(color.bg !== undefined ? { bg: color.bg } : {}),
+        ...(cell.entryIndex !== undefined ? { entryIndex: cell.entryIndex } : {}),
+      })
+    }
+  }
+  return runs
+}
+
+function roleLabel(kind: TraceEntryKind, copy: Messages["trace"]): string {
+  switch (kind) {
+    case "system":
+      return copy.kindSystem
+    case "user":
+      return copy.kindUser
+    case "context":
+      return copy.kindContext
+    case "assistant":
+      return copy.kindAssistant
+    case "tool":
+      return copy.kindTool
+    case "subtool":
+      return copy.kindSubtool
+    case "compaction":
+      return copy.kindCompaction
+  }
+}
+
+function roleStyle(entry: TraceEntry): { readonly fg: string; readonly bg: string } {
+  if (entry.isError === true) return PALETTE.pills.error
+  return PALETTE.pills[entry.kind]
+}
+
+function tabLabel(tab: TraceDetailTabId, copy: Messages["trace"]): string {
+  switch (tab) {
+    case "overview":
+      return copy.tabOverview
+    case "preview":
+      return copy.tabPreview
+    case "raw":
+      return copy.tabRaw
+    case "input":
+      return copy.tabInput
+    case "output":
+      return copy.tabOutput
+    case "systemPrompt":
+      return copy.tabSystemPrompt
+    case "tools":
+      return copy.tabTools
+  }
+}
+
+function statusLabel(entry: TraceEntry, copy: Messages["trace"]): string {
+  if (entry.isError === true || entry.status === "error") return copy.statusError
+  if (entry.status === "running" || entry.status === "streaming") return copy.statusRunning
+  return copy.statusCompleted
+}
+
+function formatEntryMetric(entry: TraceEntry): string {
+  const parts: string[] = []
+  const tok = entry.tokens?.total
+  if (tok !== undefined && tok > 0) {
+    parts.push(tok >= 1000 ? `${(tok / 1000).toFixed(1)}k` : String(tok))
+  }
+  if (entry.durationMs !== undefined && entry.durationMs > 0) {
+    parts.push(formatTraceDuration(entry.durationMs))
+  }
+  return parts.join(" · ")
+}
+
+export type TraceDialogViewProps = {
+  readonly context: Context
+  readonly copy: Messages
+  readonly data: ContextTraceData
+  readonly onRefresh?: () => Promise<ContextTraceData | undefined>
+  readonly onClose: () => void
+  /** 测试可覆盖初始聚焦状态（默认列表聚焦）。 */
+  readonly initialSelectedIndex?: number
+  readonly initialDetailOpen?: boolean
+  readonly initialTab?: TraceDetailTabId
+}
+
+/**
+ * 可独立挂载测试的 DeepSeek Harness 风格轨迹弹窗主体组件。
+ */
+export function TraceDialogView(props: TraceDialogViewProps) {
+  const t = () => props.copy.trace
+  const [traceData, setTraceData] = createSignal<ContextTraceData>(props.data)
+  const [timelineMode, setTimelineMode] = createSignal<TraceTimelineMode>("sequence")
+  const [collapseTurns, setCollapseTurns] = createSignal(false)
+  const [collapseCalls, setCollapseCalls] = createSignal(false)
+  const [collapseSubCalls, setCollapseSubCalls] = createSignal(false)
+  const [searchQuery, setSearchQuery] = createSignal("")
+  const [searchFocused, setSearchFocused] = createSignal(false)
+  const [cursor, setCursor] = createSignal(props.initialSelectedIndex ?? 0)
+  const [listOffset, setListOffset] = createSignal(0)
+  const [detailOpen, setDetailOpen] = createSignal(props.initialDetailOpen ?? false)
+  const [focusPane, setFocusPane] = createSignal<"list" | "detail">("list")
+  const [activeTab, setActiveTab] = createSignal<TraceDetailTabId>(props.initialTab ?? "overview")
+  const [detailScroll, setDetailScroll] = createSignal(0)
+  const [thinkingExpanded, setThinkingExpanded] = createSignal(false)
+  const [escHovered, setEscHovered] = createSignal(false)
+  const [refreshing, setRefreshing] = createSignal(false)
+
+  const layout = createMemo(() =>
+    resolveTraceLayout(props.context.renderer.width, props.context.renderer.height, detailOpen()),
+  )
+
+  const filtered = createMemo(() =>
+    filterTraceEntries(traceData().entries, {
+      collapseTurns: collapseTurns(),
+      collapseCalls: collapseCalls(),
+      collapseSubCalls: collapseSubCalls(),
+      searchQuery: searchQuery(),
+    }),
+  )
+
+  const clampedCursor = createMemo(() => {
+    const list = filtered().visible
+    if (list.length === 0) return 0
+    return Math.max(0, Math.min(cursor(), list.length - 1))
+  })
+
+  const selectedEntry = createMemo<TraceEntry | undefined>(
+    () => filtered().visible[clampedCursor()],
+  )
+
+  const availableTabs = createMemo<readonly TraceDetailTabId[]>(() => {
+    const entry = selectedEntry()
+    if (entry === undefined) return ["overview"]
+    return detailTabsForEntry(entry, traceData().tools.length > 0)
+  })
+
+  // 切换条目时确保当前页签合法并重置详情滚动位置
+  createEffect(() => {
+    const tabs = availableTabs()
+    if (!tabs.includes(activeTab())) {
+      setActiveTab(tabs[0] ?? "overview")
+    }
+  })
+
+  // 光标移动时保持列表视口自动跟随
+  const syncListOffset = (nextIdx: number): void => {
+    const h = Math.max(3, layout().listHeight)
+    const total = filtered().visible.length
+    const maxOff = Math.max(0, total - h)
+    let off = Math.min(listOffset(), maxOff)
+    if (nextIdx < off) off = nextIdx
+    else if (nextIdx >= off + h) off = nextIdx - h + 1
+    setListOffset(Math.max(0, Math.min(off, maxOff)))
+  }
+
+  const selectRow = (visibleIdx: number, openInspector: boolean): void => {
+    const total = filtered().visible.length
+    if (total === 0) return
+    const next = Math.max(0, Math.min(visibleIdx, total - 1))
+    setCursor(next)
+    syncListOffset(next)
+    setDetailScroll(0)
+    if (openInspector) {
+      setDetailOpen(true)
+      if (layout().mode === "compact") setFocusPane("detail")
+    }
+  }
+
+  const selectByEntryIndex = (entryIndex: number): void => {
+    const idx = filtered().visible.findIndex((item) => item.index === entryIndex)
+    if (idx >= 0) selectRow(idx, true)
+  }
+
+  const visibleSlice = createMemo(() => {
+    const list = filtered().visible
+    const h = Math.max(3, layout().listHeight)
+    const maxOff = Math.max(0, list.length - h)
+    const start = Math.max(0, Math.min(listOffset(), maxOff))
+    return {
+      start,
+      items: list.slice(start, start + h),
+    }
+  })
+
+  const swimlane = createMemo(() =>
+    buildSwimlaneGrid({
+      entries: traceData().entries,
+      width: layout().timelineWidth,
+      mode: timelineMode(),
+      selectedIndex: selectedEntry()?.index,
+      matchedIndices: filtered().matchedIndices,
+      hasSearch: filtered().hasSearch,
+    }),
+  )
+
+  const laneRuns = createMemo(() => [
+    compressLaneRuns(swimlane().lanes[0]),
+    compressLaneRuns(swimlane().lanes[1]),
+    compressLaneRuns(swimlane().lanes[2]),
+  ] as const)
+
+  // 详情页文本行（支持滚动与自动换行）
+  const detailLines = createMemo<readonly string[]>(() => {
+    const entry = selectedEntry()
+    if (entry === undefined) return []
+    const tab = activeTab()
+    const contentW = Math.max(20, layout().detailWidth - 4)
+
+    if (tab === "systemPrompt" || tab === "raw") {
+      return wrapTextLines(entry.rawContent || t().emptyContent, contentW)
+    }
+    if (tab === "preview") {
+      const blocks: string[] = []
+      if (entry.reasoning !== undefined && entry.reasoning.length > 0) {
+        blocks.push(`[${t().thinkingLabel}]`, entry.reasoning, "")
+      }
+      blocks.push(entry.rawContent || t().emptyContent)
+      return wrapTextLines(blocks.join("\n"), contentW)
+    }
+    if (tab === "input") {
+      return wrapTextLines((entry.inputRaw ?? entry.rawContent) || t().emptyContent, contentW)
+    }
+    if (tab === "output") {
+      return wrapTextLines(entry.outputRaw ?? t().emptyContent, contentW)
+    }
+    if (tab === "tools") {
+      const tools = traceData().tools
+      if (tools.length === 0) return [t().emptyTools]
+      const lines: string[] = []
+      for (const tool of tools) {
+        lines.push(`• ${tool.name}`)
+        if (tool.description.length > 0) {
+          for (const wrapped of wrapTextLines(tool.description, Math.max(16, contentW - 2))) {
+            lines.push(`  ${wrapped}`)
+          }
+        }
+      }
+      return lines
+    }
+    return []
+  })
+
+  const detailViewportHeight = createMemo(() => Math.max(4, layout().detailHeight - 5))
+
+  const scrollDetailBy = (delta: number): void => {
+    const total = detailLines().length
+    const maxScroll = Math.max(0, total - detailViewportHeight())
+    setDetailScroll((prev) => Math.max(0, Math.min(prev + delta, maxScroll)))
+  }
+
+  const doRefresh = async (): Promise<void> => {
+    if (props.onRefresh === undefined || refreshing()) return
+    setRefreshing(true)
+    try {
+      const fresh = await props.onRefresh()
+      if (fresh !== undefined) setTraceData(fresh)
+    } finally {
+      setRefreshing(false)
+    }
+  }
+
+  const dk = () => props.copy.dialog
+  props.context.keymap.layer(() => ({
+    mode: "modal",
+    commands: [
+    {
+      title: dk().keyClose,
+      group: dk().groupDialog,
+      bind: "escape",
+      run() {
+        if (searchFocused()) {
+          setSearchFocused(false)
+          return
+        }
+        if (detailOpen() && (layout().mode === "compact" || focusPane() === "detail")) {
+          setDetailOpen(false)
+          setFocusPane("list")
+          return
+        }
+        props.onClose()
+      },
+    },
+    {
+      title: dk().keyUp,
+      group: dk().groupDialog,
+      bind: "up",
+      run() {
+        if (searchFocused()) return
+        if (detailOpen() && focusPane() === "detail") {
+          scrollDetailBy(-1)
+          return
+        }
+        selectRow(clampedCursor() - 1, detailOpen() && layout().mode !== "compact")
+      },
+    },
+    {
+      title: dk().keyDown,
+      group: dk().groupDialog,
+      bind: "down",
+      run() {
+        if (searchFocused()) return
+        if (detailOpen() && focusPane() === "detail") {
+          scrollDetailBy(1)
+          return
+        }
+        selectRow(clampedCursor() + 1, detailOpen() && layout().mode !== "compact")
+      },
+    },
+    {
+      title: dk().keyPrev,
+      group: dk().groupDialog,
+      bind: "pageup",
+      run() {
+        if (searchFocused()) return
+        if (detailOpen() && focusPane() === "detail") {
+          scrollDetailBy(-detailViewportHeight())
+          return
+        }
+        const step = Math.max(1, layout().listHeight - 1)
+        selectRow(clampedCursor() - step, detailOpen() && layout().mode !== "compact")
+      },
+    },
+    {
+      title: dk().keyNext,
+      group: dk().groupDialog,
+      bind: "pagedown",
+      run() {
+        if (searchFocused()) return
+        if (detailOpen() && focusPane() === "detail") {
+          scrollDetailBy(detailViewportHeight())
+          return
+        }
+        const step = Math.max(1, layout().listHeight - 1)
+        selectRow(clampedCursor() + step, detailOpen() && layout().mode !== "compact")
+      },
+    },
+    {
+      title: dk().keySelect,
+      group: dk().groupDialog,
+      bind: "return",
+      run() {
+        if (searchFocused()) {
+          setSearchFocused(false)
+          return
+        }
+        if (selectedEntry() !== undefined) {
+          setDetailOpen(true)
+          setFocusPane("detail")
+        }
+      },
+    },
+    {
+      title: dk().keyNextTab,
+      group: dk().groupDialog,
+      bind: "tab",
+      run() {
+        if (searchFocused()) {
+          setSearchFocused(false)
+          return
+        }
+        if (!detailOpen()) {
+          if (selectedEntry() !== undefined) {
+            setDetailOpen(true)
+            setFocusPane("detail")
+          }
+          return
+        }
+        if (focusPane() === "list") {
+          setFocusPane("detail")
+        } else {
+          const tabs = availableTabs()
+          const curIdx = tabs.indexOf(activeTab())
+          if (curIdx >= 0 && curIdx < tabs.length - 1) {
+            setActiveTab(tabs[curIdx + 1] ?? "overview")
+            setDetailScroll(0)
+          } else {
+            setFocusPane("list")
+          }
+        }
+      },
+    },
+    {
+      title: t().toolbarDuration,
+      group: dk().groupDialog,
+      bind: "d",
+      run() {
+        if (searchFocused()) return
+        setTimelineMode((m) => (m === "sequence" ? "duration" : "sequence"))
+      },
+    },
+    {
+      title: t().toolbarTurns,
+      group: dk().groupDialog,
+      bind: "t",
+      run() {
+        if (searchFocused()) return
+        setCollapseTurns((v) => !v)
+      },
+    },
+    {
+      title: t().toolbarCalls,
+      group: dk().groupDialog,
+      bind: "c",
+      run() {
+        if (searchFocused()) return
+        setCollapseCalls((v) => !v)
+      },
+    },
+    {
+      title: t().toolbarSubCalls,
+      group: dk().groupDialog,
+      bind: "s",
+      run() {
+        if (searchFocused()) return
+        setCollapseSubCalls((v) => !v)
+      },
+    },
+    {
+      title: t().searchLabel,
+      group: dk().groupDialog,
+      bind: "/",
+      run() {
+        setSearchFocused(true)
+      },
+    },
+    {
+      title: t().refreshLabel,
+      group: dk().groupDialog,
+      bind: "r",
+      run() {
+        if (searchFocused()) return
+        void doRefresh()
+      },
+    },
+    {
+      title: t().tabOverview,
+      group: dk().groupDialog,
+      bind: "1",
+      run() {
+        if (searchFocused() || !detailOpen()) return
+        const tab = availableTabs()[0]
+        if (tab !== undefined) {
+          setActiveTab(tab)
+          setDetailScroll(0)
+        }
+      },
+    },
+    {
+      title: t().tabPreview,
+      group: dk().groupDialog,
+      bind: "2",
+      run() {
+        if (searchFocused() || !detailOpen()) return
+        const tab = availableTabs()[1]
+        if (tab !== undefined) {
+          setActiveTab(tab)
+          setDetailScroll(0)
+        }
+      },
+    },
+    {
+      title: t().tabRaw,
+      group: dk().groupDialog,
+      bind: "3",
+      run() {
+        if (searchFocused() || !detailOpen()) return
+        const tab = availableTabs()[2]
+        if (tab !== undefined) {
+          setActiveTab(tab)
+          setDetailScroll(0)
+        }
+      },
+    },
+    ],
+  }))
+
+  const laneLabels = () => [t().laneInput, t().laneModel, t().laneTool] as const
+
+  const renderDetailPane = () => {
+    const entry = selectedEntry()
+    if (entry === undefined) return null
+    const tabs = availableTabs()
+    const style = roleStyle(entry)
+    const stepText =
+      entry.turn === 0
+        ? t().initialSystem
+        : entry.step > 0
+          ? t().turnStep(entry.turn, entry.step)
+          : t().turnBadge(entry.turn)
+    const contentW = Math.max(20, layout().detailWidth - 4)
+    const throughput = formatThroughput(entry)
+    const genMs =
+      entry.durationMs !== undefined && entry.reasoningMs !== undefined
+        ? Math.max(0, entry.durationMs - entry.reasoningMs)
+        : undefined
+
+    return (
+      <box
+        flexDirection="column"
+        width={layout().detailWidth}
+        height={layout().detailHeight}
+        flexShrink={0}
+        paddingLeft={1}
+        paddingRight={1}
+        onMouseUp={() => {
+          setFocusPane("detail")
+        }}
+      >
+        {/* 详情顶栏：角色胶囊 + 轮次步骤 + 关闭 × */}
+        <box flexDirection="row" justifyContent="space-between" height={1} width="100%" flexShrink={0}>
+          <box flexDirection="row" gap={1}>
+            <text fg={style.fg} bg={style.bg} wrapMode="none" selectable={false}>
+              {` ${roleLabel(entry.kind, t())} `}
+            </text>
+            <text fg={PALETTE.mutedText} wrapMode="none" selectable={false}>
+              {fitSingleLine(stepText, Math.max(10, layout().detailWidth - 16))}
+            </text>
+          </box>
+          <text
+            fg={PALETTE.mutedText}
+            wrapMode="none"
+            selectable={false}
+            onMouseUp={() => {
+              setDetailOpen(false)
+              setFocusPane("list")
+            }}
+          >
+            {layout().mode === "compact" ? t().backLabel : "×"}
+          </text>
+        </box>
+
+        {/* 页签栏：概述 | 预览 | 原始内容 */}
+        <box flexDirection="row" gap={2} height={1} width="100%" flexShrink={0}>
+          <For each={tabs}>
+            {(tab) => {
+              const isActive = () => activeTab() === tab
+              return (
+                <text
+                  fg={isActive() ? PALETTE.accent : PALETTE.mutedText}
+                  wrapMode="none"
+                  selectable={false}
+                  onMouseUp={() => {
+                    setActiveTab(tab)
+                    setDetailScroll(0)
+                    setFocusPane("detail")
+                  }}
+                >
+                  {isActive() ? <b>{tabLabel(tab, t())}</b> : tabLabel(tab, t())}
+                </text>
+              )
+            }}
+          </For>
+        </box>
+
+        {/* 蓝底激活分隔线 */}
+        <text fg={PALETTE.border} wrapMode="none" selectable={false}>
+          {"─".repeat(Math.max(8, layout().detailWidth - 2))}
+        </text>
+
+        {/* 概述页签（严格按可用行预算窗口化渲染，任何高度下绝不重叠） */}
+        <Show when={activeTab() === "overview"}>
+          {(() => {
+            type OverviewRow =
+              | { readonly kind: "kv"; readonly label: string; readonly value: string; readonly valueFg?: string }
+              | { readonly kind: "line"; readonly text: string; readonly fg: string; readonly onClick?: () => void }
+
+            const rows: OverviewRow[] = []
+            if (entry.requestNumber !== undefined || entry.model !== undefined) {
+              rows.push({
+                kind: "kv",
+                label: t().fieldSource,
+                value: fitSingleLine(
+                  [
+                    entry.requestNumber !== undefined ? t().requestNumber(entry.requestNumber) : "",
+                    entry.model ?? "",
+                  ]
+                    .filter(Boolean)
+                    .join(" · "),
+                  Math.max(12, contentW - 8),
+                ),
+              })
+            }
+            rows.push({
+              kind: "kv",
+              label: t().fieldStatus,
+              value: `${statusLabel(entry, t())}${entry.finish !== undefined ? ` (${entry.finish})` : ""}`,
+              ...(entry.isError === true ? { valueFg: PALETTE.pills.error.fg } : {}),
+            })
+            if (entry.tokens !== undefined) {
+              const cachePart =
+                (entry.tokens.cacheRead ?? 0) > 0 ? ` cache:${String(entry.tokens.cacheRead ?? 0)}` : ""
+              rows.push({
+                kind: "kv",
+                label: t().fieldTokens,
+                value: fitSingleLine(
+                  `${String(entry.tokens.total ?? 0)} tok (in:${String(entry.tokens.input ?? 0)} out:${String(entry.tokens.output ?? 0)}${cachePart})`,
+                  Math.max(12, contentW - 8),
+                ),
+              })
+            }
+
+            // 预览区块（按剩余空间自适应裁剪行数，优先保证计时区块完整可见）
+            const timingRows: OverviewRow[] = []
+            if (entry.startedAt !== undefined || entry.durationMs !== undefined) {
+              timingRows.push({ kind: "line", text: `${t().sectionTiming} ›`, fg: PALETTE.accent })
+              if (entry.startedAt !== undefined) {
+                timingRows.push({ kind: "kv", label: t().fieldStartedAt, value: formatTraceTimestamp(entry.startedAt) })
+              }
+              if (entry.durationMs !== undefined) {
+                timingRows.push({ kind: "kv", label: t().fieldTotalDuration, value: formatTraceDuration(entry.durationMs) })
+              }
+              if (entry.reasoningMs !== undefined && entry.reasoningMs > 0) {
+                timingRows.push({ kind: "kv", label: t().fieldReasoningDuration, value: formatTraceDuration(entry.reasoningMs) })
+              }
+              if (genMs !== undefined) {
+                timingRows.push({ kind: "kv", label: t().fieldGenDuration, value: formatTraceDuration(genMs) })
+              }
+              if (throughput !== undefined) {
+                timingRows.push({ kind: "kv", label: t().fieldThroughput, value: throughput })
+              }
+            }
+
+            const viewH = detailViewportHeight()
+            const previewBudget = Math.max(
+              1,
+              viewH - rows.length - timingRows.length - 1 - (entry.reasoning !== undefined && entry.reasoning.length > 0 ? 1 : 0),
+            )
+            rows.push({
+              kind: "line",
+              text: `${t().sectionPreview} ›`,
+              fg: PALETTE.accent,
+              onClick: () => {
+                const nextTab = tabs.includes("preview")
+                  ? "preview"
+                  : tabs.includes("output")
+                    ? "output"
+                    : tabs[1] ?? "overview"
+                setActiveTab(nextTab)
+                setDetailScroll(0)
+              },
+            })
+            if (entry.reasoning !== undefined && entry.reasoning.length > 0) {
+              rows.push({
+                kind: "line",
+                text: `│ ${thinkingExpanded() ? "v" : "›"} ${t().thinkingLabel} (${String(entry.reasoning.length)})`,
+                fg: PALETTE.pills.assistant.fg,
+                onClick: () => {
+                  setThinkingExpanded((v) => !v)
+                },
+              })
+              if (thinkingExpanded()) {
+                for (const line of wrapTextLines(entry.reasoning, Math.max(14, contentW - 2)).slice(0, 4)) {
+                  rows.push({ kind: "line", text: `│ ${line}`, fg: PALETTE.mutedText })
+                }
+              }
+            }
+            for (const line of wrapTextLines(entry.rawContent || entry.preview, contentW).slice(0, previewBudget)) {
+              rows.push({ kind: "line", text: line, fg: PALETTE.bodyText })
+            }
+            for (const tr of timingRows) rows.push(tr)
+
+            const maxStart = Math.max(0, rows.length - viewH)
+            const start = Math.min(detailScroll(), maxStart)
+            const visibleRows = rows.slice(start, start + viewH)
+            return (
+              <box flexDirection="column" flexGrow={1} overflow="hidden">
+                <For each={visibleRows}>
+                  {(row) =>
+                    row.kind === "kv" ? (
+                      <box flexDirection="row" justifyContent="space-between" height={1} flexShrink={0}>
+                        <text fg={PALETTE.mutedText} wrapMode="none" selectable={false}>
+                          {row.label}
+                        </text>
+                        <text fg={row.valueFg ?? PALETTE.bodyText} wrapMode="none" selectable={false}>
+                          {row.value}
+                        </text>
+                      </box>
+                    ) : (
+                      <text
+                        fg={row.fg}
+                        height={1}
+                        flexShrink={0}
+                        wrapMode="none"
+                        selectable={false}
+                        {...(row.onClick !== undefined ? { onMouseUp: row.onClick } : {})}
+                      >
+                        {row.text}
+                      </text>
+                    )
+                  }
+                </For>
+              </box>
+            )
+          })()}
+        </Show>
+
+        {/* 原文 / 预览 / 入参 / 结果 / 系统提示词 / 工具目录 滚动阅读器 */}
+        <Show when={activeTab() !== "overview"}>
+          <box flexDirection="column" flexGrow={1} overflow="hidden">
+            <For each={detailLines().slice(detailScroll(), detailScroll() + detailViewportHeight())}>
+              {(line) => (
+                <text fg={PALETTE.bodyText} wrapMode="none" selectable={false}>
+                  {line}
+                </text>
+              )}
+            </For>
+          </box>
+          <box flexDirection="row" justifyContent="space-between" height={1} flexShrink={0}>
+            <text fg={PALETTE.dimText} wrapMode="none" selectable={false}>
+              {detailLines().length > 0
+                ? t().lineRange(
+                    detailScroll() + 1,
+                    Math.min(detailLines().length, detailScroll() + detailViewportHeight()),
+                    detailLines().length,
+                  )
+                : t().emptyContent}
+            </text>
+            <text fg={PALETTE.dimText} wrapMode="none" selectable={false}>
+              ↑↓ / PgUp·PgDn
+            </text>
+          </box>
+        </Show>
+      </box>
+    )
+  }
+
+  const renderListPane = () => {
+    const showGutter = layout().showTurnGutter
+    const showMetrics = layout().showListMetrics
+    const gutterW = showGutter ? 8 : 0
+    const metricW = showMetrics ? 14 : 0
+    const pillW = 8
+    const previewW = Math.max(12, layout().listWidth - gutterW - pillW - metricW - 4)
+    const activeTurn = selectedEntry()?.turn
+
+    return (
+      <box
+        flexDirection="column"
+        width={layout().listWidth}
+        height={layout().listHeight}
+        flexShrink={0}
+        overflow="hidden"
+        onMouseUp={() => {
+          setFocusPane("list")
+        }}
+      >
+        <Show
+          when={filtered().visible.length > 0}
+          fallback={
+            <box paddingLeft={1} paddingTop={1}>
+              <text fg={PALETTE.mutedText} wrapMode="none" selectable={false}>
+                {filtered().hasSearch ? props.copy.dialog.emptySearch : t().emptyTrace}
+              </text>
+            </box>
+          }
+        >
+          <For each={visibleSlice().items}>
+            {(entry, localIdx) => {
+              const globalIdx = () => visibleSlice().start + localIdx()
+              const isSelected = () => globalIdx() === clampedCursor()
+              const prevEntry = () => filtered().visible[globalIdx() - 1]
+              const isTurnStart = () =>
+                entry.turn > 0 && (prevEntry() === undefined || prevEntry()?.turn !== entry.turn)
+              const style = roleStyle(entry)
+              const turnText = () =>
+                isTurnStart()
+                  ? padToWidth(t().turnBadge(entry.turn), gutterW)
+                  : entry.kind === "assistant"
+                    ? padToWidth("  •", gutterW)
+                    : " ".repeat(gutterW)
+              const metricText = () => (showMetrics ? formatEntryMetric(entry) : "")
+              const pillText = ` ${roleLabel(entry.kind, t())} `
+              const pillSlotW = 8
+              const pillLead = " ".repeat(Math.max(0, pillSlotW - displayWidth(pillText)))
+              const subPrefix = entry.kind === "subtool" ? "└ " : ""
+
+              return (
+                <box
+                  flexDirection="row"
+                  width="100%"
+                  height={1}
+                  flexShrink={0}
+                  backgroundColor={isSelected() ? PALETTE.selectedRowBg : PALETTE.panelBg}
+                  onMouseUp={() => {
+                    selectRow(globalIdx(), true)
+                  }}
+                >
+                  <Show when={showGutter}>
+                    <text
+                      fg={
+                        isTurnStart() && activeTurn === entry.turn
+                          ? PALETTE.accent
+                          : entry.kind === "assistant"
+                            ? entry.isError === true
+                              ? PALETTE.pills.error.bar
+                              : PALETTE.dimText
+                            : PALETTE.dimText
+                      }
+                      bg={isTurnStart() && activeTurn === entry.turn ? PALETTE.accentBg : PALETTE.panelBg}
+                      wrapMode="none"
+                      selectable={false}
+                    >
+                      {turnText()}
+                    </text>
+                  </Show>
+                  <text fg={PALETTE.bodyText} wrapMode="none" selectable={false}>
+                    {pillLead}
+                  </text>
+                  <text fg={style.fg} bg={style.bg} wrapMode="none" selectable={false}>
+                    {pillText}
+                  </text>
+                  <text
+                    flexGrow={1}
+                    fg={isSelected() ? PALETTE.bodyText : PALETTE.mutedText}
+                    wrapMode="none"
+                    selectable={false}
+                  >
+                    {` ${subPrefix}${fitSingleLine(entry.preview || entry.title, Math.max(8, previewW - subPrefix.length))}`}
+                  </text>
+                  <Show when={showMetrics && metricText().length > 0}>
+                    <text fg={PALETTE.dimText} flexShrink={0} wrapMode="none" selectable={false}>
+                      {` ${fitSingleLine(metricText(), metricW)}`}
+                    </text>
+                  </Show>
+                </box>
+              )
+            }}
+          </For>
+        </Show>
+      </box>
+    )
+  }
+
+  return (
+    <box
+      flexDirection="column"
+      width={layout().dialogWidth}
+      height={layout().dialogHeight}
+      paddingLeft={1}
+      paddingRight={1}
+      backgroundColor={PALETTE.panelBg}
+    >
+      {/* 顶栏：会话标题 · 轨迹 · 模型 + esc */}
+      <box flexDirection="row" justifyContent="space-between" height={1} width="100%" flexShrink={0}>
+        <box flexDirection="row" gap={2}>
+          <text fg={PALETTE.bodyText} wrapMode="none" selectable={false}>
+            <b>{fitSingleLine(traceData().title, Math.max(12, Math.floor(layout().dialogWidth * 0.35)))}</b>
+          </text>
+          <text fg={PALETTE.accent} wrapMode="none" selectable={false}>
+            <b>{t().title}</b>
+          </text>
+          <Show when={traceData().model !== undefined && layout().dialogWidth >= 72}>
+            <text fg={PALETTE.dimText} wrapMode="none" selectable={false}>
+              {fitSingleLine(traceData().model ?? "", 32)}
+            </text>
+          </Show>
+        </box>
+        <text
+          fg={escHovered() ? PALETTE.pills.error.fg : PALETTE.mutedText}
+          wrapMode="none"
+          selectable={false}
+          {...hoverProps(setEscHovered)}
+          onMouseUp={props.onClose}
+        >
+          esc
+        </text>
+      </box>
+
+      {/* 工具栏：⏱ 时长 | ⊟ 轮次 | ⊟ 调用 | ⊟ 子调用  +  右侧搜索 */}
+      <box flexDirection="row" justifyContent="space-between" height={1} width="100%" flexShrink={0}>
+        <box flexDirection="row" gap={1}>
+          <text
+            fg={timelineMode() === "duration" ? PALETTE.accent : PALETTE.mutedText}
+            bg={timelineMode() === "duration" ? PALETTE.accentBg : PALETTE.panelBg}
+            wrapMode="none"
+            selectable={false}
+            onMouseUp={() => {
+              setTimelineMode((m) => (m === "sequence" ? "duration" : "sequence"))
+            }}
+          >
+            {` ${timelineMode() === "duration" ? "[*]" : "[ ]"} ${t().toolbarDuration} `}
+          </text>
+          <text
+            fg={collapseTurns() ? PALETTE.accent : PALETTE.mutedText}
+            wrapMode="none"
+            selectable={false}
+            onMouseUp={() => {
+              setCollapseTurns((v) => !v)
+            }}
+          >
+            {`${collapseTurns() ? "[+]" : "[-]"} ${t().toolbarTurns}`}
+          </text>
+          <text
+            fg={collapseCalls() ? PALETTE.accent : PALETTE.mutedText}
+            wrapMode="none"
+            selectable={false}
+            onMouseUp={() => {
+              setCollapseCalls((v) => !v)
+            }}
+          >
+            {`${collapseCalls() ? "[+]" : "[-]"} ${t().toolbarCalls}`}
+          </text>
+          <text
+            fg={collapseSubCalls() ? PALETTE.accent : PALETTE.mutedText}
+            wrapMode="none"
+            selectable={false}
+            onMouseUp={() => {
+              setCollapseSubCalls((v) => !v)
+            }}
+          >
+            {`${collapseSubCalls() ? "[+]" : "[-]"} ${t().toolbarSubCalls}`}
+          </text>
+        </box>
+
+        <box
+          flexDirection="row"
+          width={Math.max(14, Math.min(28, Math.floor(layout().dialogWidth * 0.25)))}
+          height={1}
+          onMouseUp={() => {
+            setSearchFocused(true)
+          }}
+        >
+          <text fg={searchFocused() ? PALETTE.accent : PALETTE.dimText} wrapMode="none" selectable={false}>
+            {"/ "}
+          </text>
+          <Show
+            when={searchFocused()}
+            fallback={
+              <text fg={searchQuery().length > 0 ? PALETTE.bodyText : PALETTE.dimText} wrapMode="none" selectable={false}>
+                {fitSingleLine(searchQuery().length > 0 ? searchQuery() : t().searchPlaceholder, 22)}
+              </text>
+            }
+          >
+            <FocusTextarea
+              context={props.context}
+              value={searchQuery()}
+              placeholder={t().searchPlaceholder}
+              onChange={(val) => {
+                setSearchQuery(val)
+                setCursor(0)
+                setListOffset(0)
+              }}
+            />
+          </Show>
+        </box>
+      </box>
+
+      {/* 三泳道总览时间轴（输入 / 模型 / 工具） */}
+      <box flexDirection="column" height={3} width="100%" flexShrink={0}>
+        <For each={[0, 1, 2] as const}>
+          {(laneIdx) => (
+            <box flexDirection="row" height={1} width="100%" flexShrink={0}>
+              <text fg={PALETTE.dimText} wrapMode="none" selectable={false}>
+                {`${padToWidth(laneLabels()[laneIdx], 4)} │ `}
+              </text>
+              <For each={laneRuns()[laneIdx]}>
+                {(run) => (
+                  <text
+                    fg={run.fg}
+                    bg={run.bg ?? PALETTE.panelBg}
+                    wrapMode="none"
+                    selectable={false}
+                    onMouseUp={() => {
+                      if (run.entryIndex !== undefined) selectByEntryIndex(run.entryIndex)
+                    }}
+                  >
+                    {run.text}
+                  </text>
+                )}
+              </For>
+            </box>
+          )}
+        </For>
+      </box>
+
+      <text fg={PALETTE.border} wrapMode="none" selectable={false}>
+        {"─".repeat(Math.max(16, layout().dialogWidth - 2))}
+      </text>
+
+      {/* 响应式主体：宽屏左右分栏 / 中屏上下分栏 / 窄屏单栏切换 */}
+      <Show when={layout().mode === "split"}>
+        <box flexDirection="row" width="100%" height={layout().listHeight} flexShrink={0}>
+          {renderListPane()}
+          <Show when={detailOpen() && selectedEntry() !== undefined}>
+            <box flexDirection="column" width={1} height={layout().listHeight} flexShrink={0}>
+              <For each={Array.from({ length: layout().listHeight })}>
+                {() => (
+                  <text fg={PALETTE.border} wrapMode="none" selectable={false}>
+                    │
+                  </text>
+                )}
+              </For>
+            </box>
+            {renderDetailPane()}
+          </Show>
+        </box>
+      </Show>
+
+      <Show when={layout().mode === "stacked"}>
+        <box flexDirection="column" width="100%" flexShrink={0}>
+          {renderListPane()}
+          <Show when={detailOpen() && selectedEntry() !== undefined}>
+            <text fg={PALETTE.border} wrapMode="none" selectable={false}>
+              {"─".repeat(Math.max(16, layout().dialogWidth - 2))}
+            </text>
+            {renderDetailPane()}
+          </Show>
+        </box>
+      </Show>
+
+      <Show when={layout().mode === "compact"}>
+        <Show when={detailOpen() && selectedEntry() !== undefined} fallback={renderListPane()}>
+          {renderDetailPane()}
+        </Show>
+      </Show>
+
+      {/* 底栏快捷键与计数提示 */}
+      <box flexDirection="row" justifyContent="space-between" height={1} width="100%" flexShrink={0}>
+        <text fg={PALETTE.dimText} wrapMode="none" selectable={false}>
+          {fitSingleLine(t().footerHint, Math.max(16, layout().dialogWidth - 22))}
+        </text>
+        <text fg={PALETTE.dimText} wrapMode="none" selectable={false}>
+          {`${String(filtered().visible.length)}/${String(traceData().entries.length)} · ${t().turnsCount(traceData().totalTurns)}`}
+        </text>
+      </box>
+    </box>
+  )
+}
+
+/**
+ * 打开当前会话的上下文轨迹弹窗（`/trace`）。
+ */
+export async function openTraceDialog(args: {
+  readonly context: Context
+  readonly copy: () => Messages
+  readonly loadTrace: () => Promise<ContextTraceData | undefined>
+}): Promise<void> {
+  const data = await args.loadTrace()
+  if (data === undefined) {
+    args.context.ui.toast.show({
+      message: args.copy().trace.noSession,
+      variant: "warning",
+    })
+    return
+  }
+
+  return new Promise<void>((resolve) => {
+    let settled = false
+    const close = (): void => {
+      if (settled) return
+      settled = true
+      setTimeout(() => {
+        args.context.ui.dialog.clear()
+        resolve()
+      }, 0)
+    }
+
+    args.context.ui.dialog.show(
+      () => (
+        <TraceDialogView
+          context={args.context}
+          copy={args.copy()}
+          data={data}
+          onRefresh={args.loadTrace}
+          onClose={close}
+        />
+      ),
+      () => {
+        if (settled) return
+        settled = true
+        resolve()
+      },
+    )
+    args.context.ui.dialog.set({ size: "xlarge", centered: true })
+  })
+}

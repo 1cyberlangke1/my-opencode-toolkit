@@ -1,4 +1,5 @@
 import type { Settings } from "./settings.ts"
+import type { ContextTraceData } from "./rpc-trace.ts"
 import type {
   CustomModelConfig,
   CustomProviderConfig,
@@ -147,6 +148,7 @@ export type ToolkitRpcClient = {
   sessionsList(input: { readonly search?: string; readonly includeArchived?: boolean }, options?: RpcCallOptions): Promise<{ readonly ok: boolean; readonly sessions: ManagedSessionSummary[]; readonly error?: string }>
   sessionDelete(input: { readonly sessionID: string }, options?: RpcCallOptions): Promise<{ readonly ok: boolean; readonly error?: string }>
   sessionsPrune(input: { readonly retentionDays?: number; readonly dryRun?: boolean; readonly excludeSessionIDs?: readonly string[] }, options?: RpcCallOptions): Promise<SessionsPruneResult>
+  contextTraceGet(input: { readonly sessionID: string }, options?: RpcCallOptions): Promise<ContextTraceData>
   events: {
     on(
       name: "toast",

@@ -16,6 +16,7 @@ import {
 import { clearSettingsCache, loadSettings, saveSettings } from "./shared/settings-store.ts"
 import { applyEditorEnvironment, normalizeSettings, type Settings } from "./shared/settings.ts"
 import { ownsSession } from "./shared/session.ts"
+import type { TraceRecorder } from "./trace/index.ts"
 import type { StatsTracker } from "./stats-tracker.ts"
 import {
   buildSubagentDetail,
@@ -145,6 +146,8 @@ export type ToolkitRpcArgs = {
   readonly onPruneProgress?: (progress: SessionsPruneProgressEvent) => void
   /** 读取下次后台自动清理过期会话的计划时刻（ms epoch）。 */
   readonly getSessionPruneNextAt?: () => number | undefined
+  /** 当前会话上下文轨迹记录器。 */
+  readonly traceRecorder?: TraceRecorder
 }
 
 /**
@@ -279,6 +282,20 @@ export async function registerToolkitRpc(args: ToolkitRpcArgs) {
         ...(excludeSessionIDs !== undefined ? { excludeSessionIDs } : {}),
         ...(!dryRun && args.onPruneProgress !== undefined ? { onProgress: args.onPruneProgress } : {}),
       })
+    },
+    contextTraceGet: async (input) => {
+      const sessionID = readString(input, "sessionID")
+      if (args.traceRecorder === undefined) {
+        return {
+          sessionID,
+          title: "",
+          entries: [],
+          tools: [],
+          totalTurns: 0,
+          capturedAt: Date.now(),
+        }
+      }
+      return args.traceRecorder.buildTrace(ctx, sessionID)
     },
   })
 }

@@ -8,6 +8,7 @@ import {
   PanelUpdatedEventJson,
   ToastEventJson,
 } from "./rpc-panel.ts"
+import { ContextTraceInputJson, ContextTraceOutputJson } from "./rpc-trace.ts"
 import {
   AvailableModelsGetOutputJson,
   EmptyInputJson,
@@ -67,6 +68,7 @@ export const ToolkitRpc: Rpc.PortableDefinition = {
     sessionsList: { input: SessionsListInputJson, output: SessionsListOutputJson },
     sessionDelete: { input: SessionDeleteInputJson, output: OkResultJson },
     sessionsPrune: { input: SessionsPruneInputJson, output: SessionsPruneOutputJson },
+    contextTraceGet: { input: ContextTraceInputJson, output: ContextTraceOutputJson },
   },
   events: {
     toast: { schema: ToastEventJson },

@@ -1,0 +1,136 @@
+import { describe, expect, it } from "vitest"
+import type { Plugin } from "@opencode/plugin"
+
+import { createTraceRecorder } from "../src/trace/index.ts"
+
+function mockCtx(args: {
+  readonly sessionTitle?: string
+  readonly messages: readonly Record<string, unknown>[]
+}): Plugin.Context {
+  return {
+    session: {
+      get: () => Promise.resolve({ id: "ses_1", title: args.sessionTitle ?? "Demo" }),
+      context: () => Promise.resolve(args.messages),
+    },
+  } as unknown as Plugin.Context
+}
+
+describe("createTraceRecorder", () => {
+  it("记录 context hook 中的 system 与 tools，并从 session.context 组装完整轨迹", async () => {
+    let now = 1_700_000_000_000
+    const recorder = createTraceRecorder(() => now)
+
+    recorder.recordContext({
+      sessionID: "ses_1",
+      agent: "build",
+      model: { providerID: "deepseek", id: "deepseek-reasoner" },
+      system: ["System rule A", { text: "System rule B" }],
+      tools: {
+        read: { description: "Read workspace file" },
+        bash: { description: "Run shell command" },
+      },
+    })
+
+    const ctx = mockCtx({
+      sessionTitle: "Ping",
+      messages: [
+        {
+          id: "m1",
+          type: "user",
+          time: { created: 1_700_000_001_000 },
+          text: "ping",
+        },
+        {
+          id: "m2",
+          type: "synthetic",
+          time: { created: 1_700_000_001_100 },
+          text: "<system-reminder>Rules</system-reminder>",
+        },
+        {
+          id: "m3",
+          type: "assistant",
+          model: { providerID: "deepseek", id: "deepseek-reasoner" },
+          finish: "tool-calls",
+          tokens: { input: 300, output: 120, reasoning: 40, cache: { read: 100, write: 0 } },
+          cost: 0.002,
+          time: { created: 1_700_000_002_000, completed: 1_700_000_006_000 },
+          content: [
+            { type: "reasoning", text: "Need to check file", time: { created: 1_700_000_002_000, completed: 1_700_000_003_200 } },
+            { type: "text", text: "pong" },
+            {
+              id: "call_1",
+              type: "tool",
+              name: "read",
+              state: {
+                status: "completed",
+                input: { filePath: "README.md" },
+                content: [{ type: "text", text: "# Hello" }],
+                time: { created: 1_700_000_006_000, completed: 1_700_000_006_250 },
+              },
+            },
+            {
+              id: "call_2",
+              type: "tool",
+              name: "subagent",
+              state: {
+                status: "error",
+                input: { description: "inspect" },
+                error: { message: "timeout" },
+                time: { created: 1_700_000_006_300, completed: 1_700_000_008_300 },
+              },
+            },
+          ],
+        },
+        {
+          id: "m4",
+          type: "compaction-completed",
+          time: { created: 1_700_000_009_000 },
+          text: "Compacted summary",
+        },
+      ],
+    })
+
+    const trace = await recorder.buildTrace(ctx, "ses_1")
+    expect(trace.sessionID).toBe("ses_1")
+    expect(trace.title).toBe("Ping")
+    expect(trace.model).toBe("deepseek/deepseek-reasoner")
+    expect(trace.totalTurns).toBe(1)
+    expect(trace.tools.map((t) => t.name)).toEqual(["bash", "read"])
+
+    // 0: system, 1: user, 2: context(synthetic), 3: assistant, 4: tool(read), 5: subtool(subagent), 6: compaction
+    expect(trace.entries.map((e) => e.kind)).toEqual([
+      "system",
+      "user",
+      "context",
+      "assistant",
+      "tool",
+      "subtool",
+      "compaction",
+    ])
+    expect(trace.entries[0]?.rawContent).toContain("System rule A")
+    expect(trace.entries[0]?.rawContent).toContain("System rule B")
+
+    const asst = trace.entries[3]
+    expect(asst?.requestNumber).toBe(1)
+    expect(asst?.durationMs).toBe(4000)
+    expect(asst?.reasoningMs).toBe(1200)
+    expect(asst?.tokens?.total).toBe(560)
+
+    const tool = trace.entries[4]
+    expect(tool?.parentIndex).toBe(3)
+    expect(tool?.durationMs).toBe(250)
+    expect(tool?.outputRaw).toBe("# Hello")
+
+    const sub = trace.entries[5]
+    expect(sub?.kind).toBe("subtool")
+    expect(sub?.isError).toBe(true)
+    expect(sub?.outputRaw).toBe("timeout")
+
+    // forget + dispose clean up cached snapshot
+    now += 1000
+    recorder.forget("ses_1")
+    const afterForget = await recorder.buildTrace(ctx, "ses_1")
+    expect(afterForget.tools).toEqual([])
+    recorder.dispose()
+  })
+})

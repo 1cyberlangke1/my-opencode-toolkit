@@ -21,6 +21,7 @@ import { createSubagentListCache, tokenParts } from "./stats.ts"
 import { createSubagentModelGuard } from "./subagent-model-guard/index.ts"
 import { createTimePulse } from "./time/index.ts"
 import { createToolVisibility } from "./tool-visibility.ts"
+import { createTraceRecorder } from "./trace/index.ts"
 
 export default Plugin.define({
   id: PLUGIN_ID,
@@ -77,7 +78,9 @@ export default Plugin.define({
       listKnownModels: () => listKnownModels(ctx),
     })
 
+    const traceRecorder = createTraceRecorder()
     const rpc = await registerToolkitRpc({
+      traceRecorder,
       ctx,
       scheduling,
       stats,
@@ -146,7 +149,10 @@ export default Plugin.define({
     }): Promise<void> => {
       await applyToolVisibility(event.sessionID, event.tools)
     }
-    const contextHook = await ctx.session.hook("context", visibilityHook)
+    const contextHook = await ctx.session.hook("context", async (event) => {
+      await applyToolVisibility(event.sessionID, event.tools)
+      traceRecorder.recordContext(event)
+    })
     const compactionHook = await ctx.session.hook("compaction", visibilityHook)
     const generateHook = await ctx.session.hook("generate", visibilityHook)
 
@@ -322,6 +328,7 @@ export default Plugin.define({
       await generateHook.dispose()
       await compactionHook.dispose()
       await contextHook.dispose()
+      traceRecorder.dispose()
       await scheduling.dispose()
       watcher.dispose()
       await rpc.dispose()
