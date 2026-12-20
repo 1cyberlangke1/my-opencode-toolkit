@@ -83,6 +83,7 @@ describe("normalizeSettings", () => {
         "scheduling",
         "sessionCleanup",
         "sidebar",
+        "subagentModelGuard",
         "time",
       ].sort(),
     )

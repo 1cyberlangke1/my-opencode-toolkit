@@ -13,11 +13,12 @@ import { createCoalescedPanelEmitter } from "./shared/panel-emitter.ts"
 import { runSerial } from "./shared/serial.ts"
 import { forgetSessionOwnership } from "./shared/session.ts"
 import { clearSettingsCache, loadSettings, loadSettingsFresh } from "./shared/settings-store.ts"
-import { applyEditorEnvironment, commitAttributionSettingsFor } from "./shared/settings.ts"
+import { applyEditorEnvironment, commitAttributionSettingsFor, subagentModelGuardSettingsFor } from "./shared/settings.ts"
 import { resolveConfigFiles } from "./shared/config-paths.ts"
 import { watchConfigFiles } from "./shared/settings-watcher.ts"
 import { createStatsTracker } from "./stats-tracker.ts"
 import { createSubagentListCache, tokenParts } from "./stats.ts"
+import { createSubagentModelGuard } from "./subagent-model-guard/index.ts"
 import { createTimePulse } from "./time/index.ts"
 import { createToolVisibility } from "./tool-visibility.ts"
 
@@ -163,6 +164,13 @@ export default Plugin.define({
       readSettings: async () => commitAttributionSettingsFor(await loadSettings(ctx)),
     })
 
+    // 子代理模型白名单守卫：默认关闭；开启后在 prompt 边界按需追加尾部策略声明，并在 execute.before 硬校验 subagent 模型。
+    const subagentModelGuard = createSubagentModelGuard({
+      ctx,
+      roles,
+      readSettings: async () => subagentModelGuardSettingsFor(await loadSettings(ctx)),
+    })
+
     // 时间感知：step.ended 计数，满 N 步注入一条当前时间（resume:false 不触发新轮）。
     const timePulse = createTimePulse(ctx, roles, async () => {
       const settings = await loadSettings(ctx)
@@ -180,11 +188,16 @@ export default Plugin.define({
     })
 
     // 系统通知可能跑十几秒（PowerShell 探测）；必须在后台发，不能阻塞工具执行与事件分发。
-    const toolBefore = await ctx.tool.hook("execute.before", (input) => {
+    // 子代理模型守卫必须 await：抛错会由 SDK 包装为 Tool.Error 拒绝本次 subagent 调用。
+    const toolBefore = await ctx.tool.hook("execute.before", async (input) => {
       void notifier
         .handleToolBefore({ tool: input.tool, sessionID: input.sessionID })
         .catch(() => undefined)
-      return Promise.resolve()
+      await subagentModelGuard.handleToolBefore({
+        tool: input.tool,
+        sessionID: input.sessionID,
+        input: input.input,
+      })
     })
     const toolAfter = await ctx.tool.hook("execute.after", async (input) => {
       // 与 token 记账、首次重建共用同一条会话串行链：并发工具调用不会互相覆盖计数与 lastTool。
@@ -201,6 +214,7 @@ export default Plugin.define({
       // 输入：新用户输入；输出：无。预期：prompt 边界是重读外部配置的自然点，
       //       并行 stat 指纹未变时零重读，变了立刻重读，不必等短 TTL 硬过期。
       await loadSettingsFresh(ctx).catch(() => undefined)
+      await subagentModelGuard.triggerPrompt(event.sessionID)
       await timePulse.trigger(event.sessionID)
     })
 
@@ -238,6 +252,7 @@ export default Plugin.define({
           return
         }
         if (event.type === "session.deleted") {
+          subagentModelGuard.forget(sessionID)
           timePulse.forget(sessionID)
           roles.forget(sessionID)
           commitAttribution.forget(sessionID)
@@ -288,6 +303,7 @@ export default Plugin.define({
       events.abort()
       panelEmitter.dispose()
       await stats.dispose()
+      subagentModelGuard.dispose()
       timePulse.dispose()
       await promptHook.dispose()
       await commitAttribution.dispose()

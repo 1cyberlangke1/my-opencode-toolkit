@@ -61,6 +61,7 @@ export type BuildToolkitTabsInput = {
   readonly update: (next: Settings) => Promise<void>
   readonly onOpenEditorNow: () => void
   readonly onManageSessions?: () => void | Promise<void>
+  readonly onManageSubagentModels?: () => void | Promise<void>
   readonly onAddRule: () => void | Promise<void>
   readonly onEditRule: (index: number, rule: CoauthorRule) => void | Promise<void>
   readonly onRestoreAttribution: () => void | Promise<void>
@@ -85,6 +86,7 @@ type SectionKey =
   | "billingGuard"
   | "commitAttribution"
   | "sessionCleanup"
+  | "subagentModelGuard"
 
 type RowMeta = { readonly indent?: 1; readonly isLastChild?: boolean; readonly dimmed?: boolean }
 
@@ -102,6 +104,8 @@ export function buildSettingsTabs(input: BuildToolkitTabsInput): readonly Settin
   const statsOff = !settings.contextStats.enabled
   const attrOff = !settings.commitAttribution.enabled
   const cleanupOff = !settings.sessionCleanup.enabled
+  const subagentGuardOff = !settings.subagentModelGuard.enabled
+  const allowedSubagentCount = settings.subagentModelGuard.allowedModels.length
 
   const updateSection = <S extends SectionKey>(section: S, patch: Partial<Settings[S]>): Promise<void> =>
     update({ ...settings, [section]: { ...settings[section], ...patch } })
@@ -280,6 +284,18 @@ export function buildSettingsTabs(input: BuildToolkitTabsInput): readonly Settin
         updateSection("sessionCleanup", { retentionDays: stepInPresets(SESSION_RETENTION_PRESETS, settings.sessionCleanup.retentionDays, delta) }),
       parse: (raw) => parseBoundedInt(raw, 1, 365, /d$/i),
     }),
+    "subagentModelGuard.enabled": toggleRow("subagentModelGuard", "enabled", copy.menu.subagentModelGuard),
+    "subagentModelGuard.allowedModels": {
+      kind: "action",
+      id: "subagentModelGuard.allowedModels",
+      label: copy.menu.subagentModelGuardModels,
+      detail:
+        allowedSubagentCount > 0
+          ? copy.menu.subagentModelGuardCount(allowedSubagentCount)
+          : copy.menu.subagentModelGuardNone,
+      ...child(subagentGuardOff, true),
+      onRun: () => input.onManageSubagentModels?.(),
+    },
   }
 
   const ruleRows: readonly SettingsRow[] = rules.map((rule, index) => ({
@@ -345,6 +361,8 @@ export function buildSettingsTabs(input: BuildToolkitTabsInput): readonly Settin
           isLastChild: true,
           onRun: () => input.onManageSessions?.(),
         },
+        rowByPath["subagentModelGuard.enabled"],
+        rowByPath["subagentModelGuard.allowedModels"],
       ],
     },
     {

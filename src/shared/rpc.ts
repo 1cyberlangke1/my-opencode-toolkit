@@ -9,6 +9,7 @@ import {
   ToastEventJson,
 } from "./rpc-panel.ts"
 import {
+  AvailableModelsGetOutputJson,
   EmptyInputJson,
   OkResultJson,
   ProviderDeleteInputJson,
@@ -31,6 +32,7 @@ import { SettingsGetInputJson, SettingsJson, SettingsSetInputJson } from "./rpc-
 import type { ToolkitRpcClient } from "./rpc-types.ts"
 
 export type {
+  AvailableModelInfo,
   PanelData,
   PanelJob,
   PanelSubagent,
@@ -61,6 +63,7 @@ export const ToolkitRpc: Rpc.PortableDefinition = {
     providerDelete: { input: ProviderDeleteInputJson, output: OkResultJson },
     providerModelsFetch: { input: ProviderModelsFetchInputJson, output: ProviderModelsFetchOutputJson },
     providerModelMatch: { input: ProviderModelMatchInputJson, output: ProviderModelMatchOutputJson },
+    availableModelsGet: { input: EmptyInputJson, output: AvailableModelsGetOutputJson },
     sessionsList: { input: SessionsListInputJson, output: SessionsListOutputJson },
     sessionDelete: { input: SessionDeleteInputJson, output: OkResultJson },
     sessionsPrune: { input: SessionsPruneInputJson, output: SessionsPruneOutputJson },

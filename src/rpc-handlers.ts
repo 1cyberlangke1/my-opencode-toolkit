@@ -6,7 +6,13 @@ import type { SchedulingHandle } from "./scheduling/index.ts"
 import { DEFAULT_MAX_AGE_DAYS } from "./scheduling/types.ts"
 import { deleteManagedSession, listManagedSessions, pruneExpiredSessions } from "./sessions/index.ts"
 import { asRecord } from "./shared/json.ts"
-import { ToolkitRpc, type PanelData, type PanelSubagentDetail, type SessionsPruneProgressEvent } from "./shared/rpc.ts"
+import {
+  ToolkitRpc,
+  type AvailableModelInfo,
+  type PanelData,
+  type PanelSubagentDetail,
+  type SessionsPruneProgressEvent,
+} from "./shared/rpc.ts"
 import { clearSettingsCache, loadSettings, saveSettings } from "./shared/settings-store.ts"
 import { applyEditorEnvironment, normalizeSettings, type Settings } from "./shared/settings.ts"
 import { ownsSession } from "./shared/session.ts"
@@ -86,6 +92,39 @@ export async function listKnownModels(ctx: Plugin.Context): Promise<readonly Kno
         : undefined
       result.push({ id, name, limit, capabilities })
     }
+    return result
+  } catch {
+    return []
+  }
+}
+
+/** 输入：插件上下文；输出：当前已连接提供商的全部可用模型列表（按 providerID/id 排序并去重）。 */
+export async function listAvailableModels(ctx: Plugin.Context): Promise<readonly AvailableModelInfo[]> {
+  try {
+    const listRes: unknown = await ctx.model.list()
+    const rawData = Array.isArray(listRes) ? listRes : asRecord(listRes)?.["data"]
+    const raw = Array.isArray(rawData) ? rawData : []
+    const seen = new Set<string>()
+    const result: AvailableModelInfo[] = []
+    for (const item of raw) {
+      const m = asRecord(item)
+      if (m === undefined) continue
+      if (m["enabled"] === false) continue
+      const providerID = typeof m["providerID"] === "string" ? m["providerID"].trim() : ""
+      const id =
+        typeof m["id"] === "string"
+          ? m["id"].trim()
+          : typeof m["modelID"] === "string"
+            ? m["modelID"].trim()
+            : ""
+      if (providerID.length === 0 || id.length === 0) continue
+      const key = `${providerID}/${id}`.toLowerCase()
+      if (seen.has(key)) continue
+      seen.add(key)
+      const name = typeof m["name"] === "string" && m["name"].trim().length > 0 ? m["name"].trim() : id
+      result.push({ providerID, id, name })
+    }
+    result.sort((a, b) => a.providerID.localeCompare(b.providerID) || a.id.localeCompare(b.id))
     return result
   } catch {
     return []
@@ -211,6 +250,10 @@ export async function registerToolkitRpc(args: ToolkitRpcArgs) {
         },
       }
     },
+    availableModelsGet: async () => ({
+      ok: true,
+      models: await listAvailableModels(ctx),
+    }),
     sessionsList: async (input) => {
       const record = asRecord(input)
       const search = typeof record?.["search"] === "string" ? record["search"] : undefined

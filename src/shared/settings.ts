@@ -104,6 +104,14 @@ export type SessionCleanupSettings = {
   readonly showInSidebar: boolean
 }
 
+/** 子代理模型白名单守卫设置：默认关闭，开启后仅允许派发白名单内的模型。 */
+export type SubagentModelGuardSettings = {
+  /** 总开关；默认关闭，关闭时完全不注入、不拦截，与原生 OpenCode 一致。 */
+  readonly enabled: boolean
+  /** 允许子代理使用的模型列表（格式：`providerID/modelID`，可选 `#variant`）。 */
+  readonly allowedModels: readonly string[]
+}
+
 /** 插件全部设置。 */
 export type Settings = {
   readonly lang: Lang
@@ -120,6 +128,8 @@ export type Settings = {
   readonly commitAttribution: CommitAttributionSettings
   /** 定时清理过期会话设置。 */
   readonly sessionCleanup: SessionCleanupSettings
+  /** 子代理模型白名单守卫设置。 */
+  readonly subagentModelGuard: SubagentModelGuardSettings
 }
 
 /**
@@ -172,6 +182,10 @@ export const DEFAULT_SETTINGS: Settings = {
     retentionDays: DEFAULT_SESSION_RETENTION_DAYS,
     showInSidebar: false,
   },
+  subagentModelGuard: {
+    enabled: false,
+    allowedModels: [],
+  },
 }
 
 /**
@@ -191,6 +205,7 @@ export function normalizeSettings(raw: unknown): Settings {
   const billingGuard = asRecord(record["billingGuard"]) ?? {}
   const commitAttribution = asRecord(record["commitAttribution"]) ?? {}
   const sessionCleanup = asRecord(record["sessionCleanup"]) ?? {}
+  const subagentModelGuard = asRecord(record["subagentModelGuard"]) ?? {}
   const legacyShowCache = typeof sidebar["showCache"] === "boolean" ? sidebar["showCache"] : undefined
 
   return {
@@ -253,6 +268,10 @@ export function normalizeSettings(raw: unknown): Settings {
       ),
       showInSidebar: readBoolean(sessionCleanup["showInSidebar"], d.sessionCleanup.showInSidebar),
     },
+    subagentModelGuard: {
+      enabled: readBoolean(subagentModelGuard["enabled"], d.subagentModelGuard.enabled),
+      allowedModels: readModelList(subagentModelGuard["allowedModels"], d.subagentModelGuard.allowedModels),
+    },
   }
 }
 
@@ -263,6 +282,15 @@ export function normalizeSettings(raw: unknown): Settings {
  */
 export function commitAttributionSettingsFor(settings: Settings): CommitAttributionSettings {
   return settings.enabled ? settings.commitAttribution : { ...settings.commitAttribution, enabled: false }
+}
+
+/**
+ * 输入：完整插件设置。
+ * 输出：实际生效的子代理模型守卫设置。
+ * 预期：插件总开关关闭时强制 enabled=false，不修改其他字段。
+ */
+export function subagentModelGuardSettingsFor(settings: Settings): SubagentModelGuardSettings {
+  return settings.enabled ? settings.subagentModelGuard : { ...settings.subagentModelGuard, enabled: false }
 }
 
 /**
@@ -329,5 +357,25 @@ function readNonEmptyString(value: unknown, fallback: string): string {
   if (typeof value !== "string") return fallback
   const trimmed = value.trim()
   return trimmed.length > 0 ? trimmed : fallback
+}
+
+/**
+ * 输入：任意值 + 默认模型白名单。
+ * 输出：去空白、去空项、大小写不敏感去重后的模型列表。
+ */
+function readModelList(value: unknown, fallback: readonly string[]): readonly string[] {
+  if (!Array.isArray(value)) return [...fallback]
+  const out: string[] = []
+  const seen = new Set<string>()
+  for (const item of value) {
+    if (typeof item !== "string") continue
+    const trimmed = item.trim()
+    if (trimmed.length === 0) continue
+    const lower = trimmed.toLowerCase()
+    if (seen.has(lower)) continue
+    seen.add(lower)
+    out.push(trimmed)
+  }
+  return out
 }
 

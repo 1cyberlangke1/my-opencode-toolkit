@@ -25,6 +25,7 @@ import {
   showUnifiedSelect,
   type UnifiedSelectOption,
 } from "./settings/sub-dialogs.tsx"
+import { showSubagentModelsDialog } from "./settings/subagent-models-dialog.tsx"
 import { buildSettingsTabs, parseRuleKeywords } from "./settings/tabs.ts"
 import { SettingsPanel } from "./settings/ui-kit.tsx"
 import { createUpdateMenu, type UpdateDeps } from "./update-menu.tsx"
@@ -228,6 +229,31 @@ export function createSettingsMenu(deps: SettingsMenuDeps): {
       openPanel("features")
     }
 
+    const onManageSubagentModels = async (): Promise<void> => {
+      const text = copy()
+      let availableModels: readonly { readonly providerID: string; readonly id: string; readonly name: string }[] = []
+      try {
+        const res = await rpc.availableModelsGet({}, rpcOptions())
+        if (res.ok) availableModels = res.models
+        else toast(res.error ?? text.menu.subagentModelGuardLoadFailed)
+      } catch {
+        toast(text.menu.subagentModelGuardLoadFailed)
+      }
+      const next = await showSubagentModelsDialog(context, {
+        copy: text,
+        availableModels,
+        selected: settings().subagentModelGuard.allowedModels,
+      })
+      if (next !== undefined) {
+        const current = settings()
+        await update({
+          ...current,
+          subagentModelGuard: { ...current.subagentModelGuard, allowedModels: [...next] },
+        })
+      }
+      openPanel("features")
+    }
+
     const onTriggerUpdate = async (): Promise<void> => {
       const updated = await chooseUpdates()
       if (!updated) openPanel()
@@ -260,6 +286,7 @@ export function createSettingsMenu(deps: SettingsMenuDeps): {
         onAddProvider,
         onEditProvider,
         onManageSessions,
+        onManageSubagentModels,
       }),
     )
 

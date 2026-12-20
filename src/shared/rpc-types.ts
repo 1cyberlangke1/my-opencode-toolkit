@@ -120,6 +120,13 @@ export type SessionsPruneProgressEvent = {
   readonly failed: number
 }
 
+/** OpenCode 当前已连接提供商的可用模型条目（供子代理模型白名单选择）。 */
+export type AvailableModelInfo = {
+  readonly providerID: string
+  readonly id: string
+  readonly name: string
+}
+
 /** RPC 调用选项：`location` 决定请求路由到哪个 location 实例。 */
 export type RpcCallOptions = {
   readonly location?: { readonly directory: string }
@@ -136,6 +143,7 @@ export type ToolkitRpcClient = {
   providerDelete(input: { readonly providerID: string }, options?: RpcCallOptions): Promise<{ readonly ok: boolean; readonly error?: string }>
   providerModelsFetch(input: { readonly baseURL: string; readonly apiKey?: string | undefined }, options?: RpcCallOptions): Promise<{ readonly ok: boolean; readonly models?: CustomModelConfig[]; readonly error?: string }>
   providerModelMatch(input: { readonly modelID: string }, options?: RpcCallOptions): Promise<{ readonly model: MatchedModelResult }>
+  availableModelsGet(input: Record<string, never>, options?: RpcCallOptions): Promise<{ readonly ok: boolean; readonly models: readonly AvailableModelInfo[]; readonly error?: string }>
   sessionsList(input: { readonly search?: string; readonly includeArchived?: boolean }, options?: RpcCallOptions): Promise<{ readonly ok: boolean; readonly sessions: ManagedSessionSummary[]; readonly error?: string }>
   sessionDelete(input: { readonly sessionID: string }, options?: RpcCallOptions): Promise<{ readonly ok: boolean; readonly error?: string }>
   sessionsPrune(input: { readonly retentionDays?: number; readonly dryRun?: boolean; readonly excludeSessionIDs?: readonly string[] }, options?: RpcCallOptions): Promise<SessionsPruneResult>

@@ -125,6 +125,15 @@ const SettingsFields = {
     required: ["enabled", "retentionDays", "showInSidebar"],
     additionalProperties: false,
   },
+  subagentModelGuard: {
+    type: "object",
+    properties: {
+      enabled: { type: "boolean" },
+      allowedModels: { type: "array", items: { type: "string" } },
+    },
+    required: ["enabled", "allowedModels"],
+    additionalProperties: false,
+  },
 } as const
 
 const SettingsRequired = [
@@ -139,6 +148,7 @@ const SettingsRequired = [
   "billingGuard",
   "commitAttribution",
   "sessionCleanup",
+  "subagentModelGuard",
 ] as const
 
 /** 设置写入的输入：完整设置 + 层路径。 */

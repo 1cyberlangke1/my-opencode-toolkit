@@ -46,6 +46,21 @@ export type Messages = {
     readonly sessionCleanupShowInSidebar: string
     readonly sessionCleanupDaysSuffix: (days: number) => string
     readonly sessionCleanupManageNow: string
+    /** 子代理模型白名单守卫。 */
+    readonly subagentModelGuard: string
+    readonly subagentModelGuardModels: string
+    readonly subagentModelGuardCount: (count: number) => string
+    readonly subagentModelGuardNone: string
+    readonly subagentModelGuardPickerTitle: string
+    readonly subagentModelGuardPickerDesc: string
+    readonly subagentModelGuardPickerHint: string
+    readonly subagentModelGuardToggleKey: string
+    readonly subagentModelGuardSave: string
+    readonly subagentModelGuardCancel: string
+    readonly subagentModelGuardClear: string
+    readonly subagentModelGuardEmpty: string
+    readonly subagentModelGuardUnavailable: string
+    readonly subagentModelGuardLoadFailed: string
     /** 时间感知子菜单。 */
     readonly time: string
     readonly timeMode: string

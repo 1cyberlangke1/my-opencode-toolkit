@@ -70,6 +70,8 @@ function assertSettingsInvariants(settings: Settings): void {
   expect(Number.isInteger(settings.sessionCleanup.retentionDays)).toBe(true)
   expect(settings.sessionCleanup.retentionDays).toBeGreaterThanOrEqual(1)
   expect(settings.sessionCleanup.retentionDays).toBeLessThanOrEqual(365)
+  expect(typeof settings.subagentModelGuard.enabled).toBe("boolean")
+  expect(Array.isArray(settings.subagentModelGuard.allowedModels)).toBe(true)
 }
 
 /** 输入：种子整数；输出：[0,1) 伪随机数。预期：确定性序列，保证 fuzz 可复现（mulberry32）。 */

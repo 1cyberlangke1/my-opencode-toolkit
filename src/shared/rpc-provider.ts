@@ -134,6 +134,29 @@ export const OkResultJson = {
   additionalProperties: true,
 } as const
 
+export const AvailableModelsGetOutputJson = {
+  type: "object",
+  properties: {
+    ok: { type: "boolean" },
+    models: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          providerID: { type: "string" },
+          id: { type: "string" },
+          name: { type: "string" },
+        },
+        required: ["providerID", "id", "name"],
+        additionalProperties: true,
+      },
+    },
+    error: { type: "string" },
+  },
+  required: ["ok", "models"],
+  additionalProperties: true,
+} as const
+
 export const EmptyInputJson = {
   type: "object",
   properties: {},
