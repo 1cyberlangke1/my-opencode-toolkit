@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process"
 import { promisify } from "node:util"
 
+import { truncate } from "../shared/format.ts"
 import { buildWindowsToastScript, escapeAppleScriptText } from "./format.ts"
 
 const execFileAsync = promisify(execFile)
@@ -34,8 +35,6 @@ export type CommandRunner = (command: string, args: readonly string[], timeoutMs
 const defaultRunner: CommandRunner = (command, args, timeoutMs) =>
   execFileAsync(command, [...args], { timeout: timeoutMs, windowsHide: true }).then(() => undefined)
 
-import { truncate } from "../shared/format.ts"
-
 /**
  * 输入：命令名 + 该命令能快速成功退出的探测参数 + 执行器。
  * 输出：可用时返回命令名，否则 `null`。
@@ -54,7 +53,8 @@ function createCommandFinder(
 
   return async () => {
     // 成功永久缓存；失败只缓存一分钟，避免命令装好后整个进程都发不出通知。
-    if (cached !== undefined && (cached !== null || Date.now() - cachedAt < FINDER_RETRY_MS)) return cached
+    const elapsed = Date.now() - cachedAt
+    if (cached !== undefined && (cached !== null || (elapsed >= 0 && elapsed < FINDER_RETRY_MS))) return cached
     if (pending !== undefined) return pending
 
     pending = (async () => {

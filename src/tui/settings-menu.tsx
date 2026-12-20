@@ -29,8 +29,6 @@ import { buildSettingsTabs, parseRuleKeywords } from "./settings/tabs.ts"
 import { SettingsPanel } from "./settings/ui-kit.tsx"
 import { createUpdateMenu, type UpdateDeps } from "./update-menu.tsx"
 
-export { SETTING_UI_BINDINGS, BOUND_SETTING_PATHS } from "./settings-bindings.ts"
-export type { BoundSettingPath, LeafPaths, SettingLeafPath, SettingUiBinding } from "./settings-bindings.ts"
 export { parseRuleKeywords } from "./settings/tabs.ts"
 
 export type SettingsMenuDeps = {

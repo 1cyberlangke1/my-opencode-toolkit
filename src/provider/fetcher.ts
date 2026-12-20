@@ -1,3 +1,5 @@
+import { asRecord, errorMessage } from "../shared/json.ts"
+
 /**
  * 远端提供商 /v1/models 接口拉取器。
  */
@@ -61,22 +63,19 @@ export async function fetchRemoteModels(
 
     if (Array.isArray(data)) {
       rawList = data
-    } else if (typeof data === "object" && data !== null) {
-      const record = data as Record<string, unknown>
-      if (Array.isArray(record["data"])) {
-        rawList = record["data"]
-      } else if (Array.isArray(record["models"])) {
-        rawList = record["models"]
-      }
+    } else {
+      const record = asRecord(data)
+      if (Array.isArray(record?.["data"])) rawList = record["data"]
+      else if (Array.isArray(record?.["models"])) rawList = record["models"]
     }
 
     const modelIDs: string[] = []
     for (const item of rawList) {
       if (typeof item === "string" && item.length > 0) {
         modelIDs.push(item)
-      } else if (typeof item === "object" && item !== null) {
-        const entry = item as Record<string, unknown>
-        const id = typeof entry["id"] === "string" ? entry["id"] : (typeof entry["name"] === "string" ? entry["name"] : undefined)
+      } else {
+        const entry = asRecord(item)
+        const id = typeof entry?.["id"] === "string" ? entry["id"] : (typeof entry?.["name"] === "string" ? entry["name"] : undefined)
         if (id !== undefined && id.length > 0) {
           modelIDs.push(id)
         }
@@ -85,6 +84,6 @@ export async function fetchRemoteModels(
 
     return { ok: true, modelIDs }
   } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : String(err) }
+    return { ok: false, error: errorMessage(err) }
   }
 }

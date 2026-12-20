@@ -13,7 +13,6 @@ import { applyEditorEnvironment, DEFAULT_SETTINGS, type Settings } from "../shar
 import { toolkitRpc } from "../shared/rpc.ts"
 import { createPanelReader, createTuiRuntime, panelRpcOptions as rpcOptions, type TuiRuntime } from "./panel-cache.ts"
 import type { UpdateCheckResult } from "../shared/update.ts"
-import { BillingFooter } from "./billing.tsx"
 import { ContextStats } from "./context-stats.tsx"
 import { Sidebar, type SidebarSection } from "./sidebar.tsx"
 import { registerSidebarItem, SIDEBAR_PRIORITY } from "./sidebar-hub.tsx"
@@ -21,7 +20,6 @@ import { createSettingsMenu } from "./settings-menu.tsx"
 
 export { createUpdateMenu } from "./update-menu.tsx"
 export type { UpdateDeps } from "./update-menu.tsx"
-export { BillingFooter }
 export { ContextStats }
 export { Sidebar }
 export type { SidebarSection }

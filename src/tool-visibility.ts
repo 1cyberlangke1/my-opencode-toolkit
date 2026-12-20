@@ -22,11 +22,10 @@ export function createToolVisibility(args: {
 }): ToolVisibility {
   return async (sessionID, tools) => {
     const settings = await args.readSettings()
-    if (!settings.enabled) {
+    if (!settings.enabled || !settings.scheduling.enabled) {
       hideSchedulingTools(tools)
       return
     }
-    const subagent = await args.isSubagent(sessionID)
-    if (subagent || !settings.scheduling.enabled) hideSchedulingTools(tools)
+    if (await args.isSubagent(sessionID)) hideSchedulingTools(tools)
   }
 }

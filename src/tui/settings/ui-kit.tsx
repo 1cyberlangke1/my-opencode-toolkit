@@ -907,9 +907,7 @@ export function SettingsPanel(props: SettingsPanelProps) {
                               : theme.text.feedback.info.base
                             : muted
                               ? theme.text.muted
-                              : hovered()
-                                ? theme.text.base
-                                : theme.text.base
+                              : theme.text.base
                         }
                         wrapMode="none"
                         selectable={false}

@@ -59,8 +59,16 @@ export function charDisplayWidth(code: number): number {
  */
 export function displayWidth(text: string): number {
   let width = 0
-  for (const char of text) {
-    width += charDisplayWidth(char.codePointAt(0) ?? 0)
+  const len = text.length
+  for (let i = 0; i < len; i += 1) {
+    const code = text.charCodeAt(i)
+    if (code >= 0x20 && code < 0x7f) {
+      width += 1
+      continue
+    }
+    const cp = text.codePointAt(i) ?? 0
+    width += charDisplayWidth(cp)
+    if (cp > 0xffff) i += 1
   }
   return width
 }
@@ -73,17 +81,33 @@ export function displayWidth(text: string): number {
 export function truncateDisplayWidth(text: string, maxWidth: number): string {
   const limit = Math.floor(maxWidth)
   if (!Number.isFinite(limit) || limit < 1) return ""
-  if (displayWidth(text) <= limit) return text
-  if (limit === 1) return "…"
+  const len = text.length
+  if (len === 0) return text
+  const contentLimit = limit - 1
   let width = 0
-  let out = ""
-  for (const char of text) {
-    const charWidth = charDisplayWidth(char.codePointAt(0) ?? 0)
-    if (width + charWidth > limit - 1) break
-    out += char
+  let cutIndex = -1
+  for (let i = 0; i < len; i += 1) {
+    const code = text.charCodeAt(i)
+    let charWidth: number
+    let step = 1
+    if (code >= 0x20 && code < 0x7f) {
+      charWidth = 1
+    } else {
+      const cp = text.codePointAt(i) ?? 0
+      charWidth = charDisplayWidth(cp)
+      if (cp > 0xffff) step = 2
+    }
+    if (cutIndex === -1 && width + charWidth > contentLimit) {
+      cutIndex = i
+    }
     width += charWidth
+    if (width > limit) {
+      if (limit === 1) return "…"
+      return `${text.slice(0, cutIndex)}…`
+    }
+    if (step === 2) i += 1
   }
-  return `${out}…`
+  return text
 }
 
 /**
@@ -129,7 +153,8 @@ function takeTail(text: string, maxCols: number): string {
  * 输出：不超过预算的单行字符串；含 `@` 且空间足够时做中间省略以保留邮箱域名。
  */
 export function fitSingleLine(text: string, maxCols: number): string {
-  const budget = Math.max(4, maxCols)
+  if (maxCols === Number.POSITIVE_INFINITY) return text
+  const budget = Math.max(4, Number.isFinite(maxCols) ? Math.floor(maxCols) : 4)
   if (displayWidth(text) <= budget) return text
   if (text.includes("@") && budget >= 12) {
     const tailBudget = Math.min(12, Math.floor((budget - 1) / 2))

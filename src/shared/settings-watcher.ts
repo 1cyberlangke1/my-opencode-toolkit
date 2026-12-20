@@ -2,6 +2,8 @@ import { existsSync, statSync, watch, type FSWatcher } from "node:fs"
 import { stat } from "node:fs/promises"
 import { basename, dirname, resolve } from "node:path"
 
+import { unrefTimer } from "./timer.ts"
+
 /** 默认文件变更防抖时间（毫秒）。 */
 const DEFAULT_DEBOUNCE_MS = 100
 
@@ -152,15 +154,6 @@ export function attachWatcherErrorHandler(
   } catch {
     // watcher 不支持 on 时静默忽略喵。
   }
-}
-
-/**
- * 输入：定时器；输出：无。
- * 预期：定时器不阻止进程退出；运行环境不支持 unref 时静默跳过喵。
- */
-function unrefTimer(timer: NodeJS.Timeout): void {
-  const maybe: { readonly unref?: () => void } = timer
-  maybe.unref?.()
 }
 
 function nearestExistingDir(dir: string): string | undefined {

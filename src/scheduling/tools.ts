@@ -2,6 +2,7 @@ import type { Plugin } from "@opencode/plugin"
 import { Schema } from "effect"
 
 import { diagnostic, diagnosticResult, type Diagnostic } from "../shared/diagnostic.ts"
+import { truncate } from "../shared/format.ts"
 import type { SessionRoles } from "../shared/session-role.ts"
 import { loadSettings } from "../shared/settings-store.ts"
 import { ToolOutput } from "../shared/tool-output.ts"
@@ -45,8 +46,6 @@ const WakeupInput = Schema.Struct({
 })
 
 const EmptyOutput = ToolOutput
-
-import { truncate } from "../shared/format.ts"
 
 /**
  * 输入：cron 表达式；输出：失败诊断，合法时 undefined。

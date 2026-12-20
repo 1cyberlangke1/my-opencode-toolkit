@@ -120,6 +120,6 @@ export function isRecurringTaskAged(
   nowMs: number,
   maxAgeMs: number = DEFAULT_CRON_JITTER_CONFIG.recurringMaxAgeMs,
 ): boolean {
-  if (maxAgeMs === 0) return false
+  if (!Number.isFinite(maxAgeMs) || maxAgeMs <= 0 || !Number.isFinite(nowMs)) return false
   return task.recurring === true && task.permanent !== true && nowMs - task.createdAt >= maxAgeMs
 }

@@ -6,7 +6,7 @@
 export function hideTools(tools: Record<string, unknown>, names: readonly string[]): string[] {
   const removed: string[] = []
   for (const name of names) {
-    if (!(name in tools)) continue
+    if (!Object.hasOwn(tools, name)) continue
     Reflect.deleteProperty(tools, name)
     removed.push(name)
   }

@@ -8,8 +8,6 @@
 export { isRecurringTaskAged } from "./store-convert.ts"
 export { createSchedulingStore } from "./store-create.ts"
 export type {
-  AddJobInput,
-  AddJobResult,
   SchedulingStore,
   SchedulingStoreOptions,
 } from "./store-types.ts"

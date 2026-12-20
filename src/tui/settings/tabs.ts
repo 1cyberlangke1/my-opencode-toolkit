@@ -14,6 +14,7 @@ import type { Messages } from "../../i18n/index.ts"
 import type { CustomProviderConfig } from "../../provider/types.ts"
 import type { CoauthorRule } from "../../shared/coauthor.ts"
 import type { Lang, Settings, TimeTriggerMode } from "../../shared/settings.ts"
+import { isValidTimezone } from "../../time/index.ts"
 import { formatIntervalSeconds, parseIntervalSeconds } from "../format.ts"
 import type { BoundSettingPath } from "../settings-bindings.ts"
 import {
@@ -57,16 +58,6 @@ function languageDisplay(lang: Lang, copy: Messages): string {
   if (lang === "zh") return copy.menu.chinese
   if (lang === "en") return copy.menu.english
   return copy.menu.auto
-}
-
-function isValidTimezone(zone: string): boolean {
-  if (zone.length === 0) return true
-  try {
-    new Intl.DateTimeFormat("en-US", { timeZone: zone })
-    return true
-  } catch {
-    return false
-  }
 }
 
 export type BuildToolkitTabsInput = {

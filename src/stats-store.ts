@@ -1,16 +1,7 @@
 import type { JsonStore } from "./shared/json.ts"
 import { asRecord } from "./shared/json.ts"
 import { statsKey } from "./shared/keys.ts"
-import type { SessionStats } from "./stats.ts"
-
-/**
- * 输入：任意值。
- * 输出：非负有限数，否则 0。
- * 预期：损坏值不抛错，按 0 处理。
- */
-function count(value: unknown): number {
-  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0
-}
+import { count, type SessionStats } from "./stats.ts"
 
 /**
  * 输入：storage 读出的任意值。

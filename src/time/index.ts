@@ -65,17 +65,42 @@ function formatterFor(timezone: string): Intl.DateTimeFormat {
  */
 export function formatTime(at: Date, format: string, timezone: string): string {
   const parts = formatterFor(timezone).formatToParts(at)
-  const lookup = new Map<string, string>()
-  for (const part of parts) lookup.set(part.type, part.value)
-  // 12 小时制下 hour 可能是 "24"（某些 ICU 的午夜），统一映射成 "00"。
-  const hour = lookup.get("hour") === "24" ? "00" : (lookup.get("hour") ?? "")
+  let year = ""
+  let month = ""
+  let day = ""
+  let hour = ""
+  let minute = ""
+  let second = ""
+  for (const part of parts) {
+    switch (part.type) {
+      case "year":
+        year = part.value
+        break
+      case "month":
+        month = part.value
+        break
+      case "day":
+        day = part.value
+        break
+      case "hour":
+        // 12 小时制下 hour 可能是 "24"（某些 ICU 的午夜），统一映射成 "00"。
+        hour = part.value === "24" ? "00" : part.value
+        break
+      case "minute":
+        minute = part.value
+        break
+      case "second":
+        second = part.value
+        break
+    }
+  }
   return format
-    .replaceAll("YYYY", lookup.get("year") ?? "")
-    .replaceAll("MM", lookup.get("month") ?? "")
-    .replaceAll("DD", lookup.get("day") ?? "")
+    .replaceAll("YYYY", year)
+    .replaceAll("MM", month)
+    .replaceAll("DD", day)
     .replaceAll("HH", hour)
-    .replaceAll("mm", lookup.get("minute") ?? "")
-    .replaceAll("ss", lookup.get("second") ?? "")
+    .replaceAll("mm", minute)
+    .replaceAll("ss", second)
 }
 
 /**

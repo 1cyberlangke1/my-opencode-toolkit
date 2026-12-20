@@ -27,21 +27,25 @@ function ensureLevCapacity(width: number): void {
  * 输出：非负整数编辑距离。
  * 预期：相同返回 0，空串返回另一字符串长度；超长串回落普通数组避免 Uint16 溢出。
  */
-export function levenshteinDistance(s1: string, s2: string): number {
+export function levenshteinDistance(s1: string, s2: string, maxDist?: number): number {
   if (s1 === s2) return 0
   if (s1.length === 0) return s2.length
   if (s2.length === 0) return s1.length
+  if (maxDist !== undefined && Math.abs(s1.length - s2.length) > maxDist) return maxDist + 1
 
   if (s1.length > 65_000 || s2.length > 65_000) {
     let prevRow: number[] = Array.from({ length: s1.length + 1 }, (_, i) => i)
     for (let j = 1; j <= s2.length; j += 1) {
       const nextRow: number[] = [j]
+      let rowMin = j
       for (let i = 1; i <= s1.length; i += 1) {
         const p = prevRow[i - 1] ?? 0
         const cost =
           s1[i - 1] === s2[j - 1] ? p : Math.min(p + 1, (nextRow[i - 1] ?? 0) + 1, (prevRow[i] ?? 0) + 1)
         nextRow.push(cost)
+        if (cost < rowMin) rowMin = cost
       }
+      if (maxDist !== undefined && rowMin > maxDist) return maxDist + 1
       prevRow = nextRow
     }
     return prevRow[s1.length] ?? s1.length
@@ -54,12 +58,21 @@ export function levenshteinDistance(s1: string, s2: string): number {
   for (let i = 0; i < width; i += 1) prev[i] = i
   for (let j = 1; j <= s2.length; j += 1) {
     curr[0] = j
+    let rowMin = j
+    const c2 = s2.charCodeAt(j - 1)
     for (let i = 1; i <= s1.length; i += 1) {
-      const cost = s1[i - 1] === s2[j - 1] ? 0 : 1
+      const cost = s1.charCodeAt(i - 1) === c2 ? 0 : 1
       const deletion = (prev[i] ?? 0) + 1
       const insertion = (curr[i - 1] ?? 0) + 1
       const substitution = (prev[i - 1] ?? 0) + cost
-      curr[i] = Math.min(deletion, insertion, substitution)
+      const cell = deletion < insertion ? (deletion < substitution ? deletion : substitution) : insertion < substitution ? insertion : substitution
+      curr[i] = cell
+      if (cell < rowMin) rowMin = cell
+    }
+    if (maxDist !== undefined && rowMin > maxDist) {
+      levPrev = prev
+      levCurr = curr
+      return maxDist + 1
     }
     const swap = prev
     prev = curr
@@ -77,9 +90,14 @@ export function levenshteinDistance(s1: string, s2: string): number {
  * 输出：相似度得分，1 为完全相同。
  * 预期：支持包含、无符号归一、编辑距离多维打分。
  */
-export function similarityScore(a: string, b: string): number {
+export function similarityScore(a: string, b: string, minScore?: number): number {
   const s1 = a.toLowerCase().trim()
   const s2 = b.toLowerCase().trim()
+  return similarityScoreLower(s1, s2, minScore)
+}
+
+/** 输入：已 lower+trim 的两串 + 可选下界阈值；输出：相似度 [0, 1]（低于阈值时可提前返回 0）。 */
+export function similarityScoreLower(s1: string, s2: string, minScore?: number, preStrip1?: string, preStrip2?: string): number {
   if (s1 === s2) return 1.0
   if (s1.length === 0 || s2.length === 0) return 0.0
 
@@ -91,14 +109,22 @@ export function similarityScore(a: string, b: string): number {
   }
 
   // 去除非字母数字比较：如 "deepseek-v3" 与 "deepseekv3"
-  const strip1 = s1.replace(/[^a-z0-9]/g, "")
-  const strip2 = s2.replace(/[^a-z0-9]/g, "")
+  const strip1 = preStrip1 ?? s1.replace(/[^a-z0-9]/g, "")
+  const strip2 = preStrip2 ?? s2.replace(/[^a-z0-9]/g, "")
   if (strip1 === strip2 && strip1.length > 0) return 0.95
   if (strip1.includes(strip2) || strip2.includes(strip1)) {
     return 0.8
   }
 
   const maxLen = Math.max(s1.length, s2.length)
+  if (minScore !== undefined && minScore > 0) {
+    const upperBound = 1 - Math.abs(s1.length - s2.length) / maxLen
+    if (upperBound < minScore) return 0
+    const maxDist = Math.floor(maxLen * (1 - minScore) + 1e-9)
+    const dist = levenshteinDistance(s1, s2, maxDist)
+    if (dist > maxDist) return 0
+    return Math.max(0, 1 - dist / maxLen)
+  }
   const dist = levenshteinDistance(s1, s2)
   return Math.max(0, 1 - dist / maxLen)
 }
@@ -122,6 +148,36 @@ export function tokenizeModelName(raw: string): readonly string[] {
     .trim()
     .split(/[^a-z0-9]+/)
     .filter((token) => token.length > 0)
+}
+
+type CanonicalMeta = {
+  readonly tokens: readonly string[]
+  readonly compact: string
+  readonly core: string
+  readonly versions: readonly string[]
+  readonly numeric: readonly string[]
+}
+
+const CANONICAL_META_CACHE_MAX = 256
+const canonicalMetaCache = new Map<string, CanonicalMeta>()
+
+function getCanonicalMeta(canonRaw: string): CanonicalMeta {
+  const cached = canonicalMetaCache.get(canonRaw)
+  if (cached !== undefined) return cached
+  const tokens = tokenizeModelName(canonRaw)
+  const meta: CanonicalMeta = {
+    tokens,
+    compact: tokens.join(""),
+    core: tokens.join("-"),
+    versions: tokens.filter((token) => SERIES_VERSION_RE.test(token)),
+    numeric: tokens.filter((token) => HAS_DIGIT_RE.test(token)),
+  }
+  if (canonicalMetaCache.size >= CANONICAL_META_CACHE_MAX) {
+    const oldest = canonicalMetaCache.keys().next().value
+    if (oldest !== undefined) canonicalMetaCache.delete(oldest)
+  }
+  canonicalMetaCache.set(canonRaw, meta)
+  return meta
 }
 
 /** 输入：已分词 token；输出：剥离末尾渠道/日期后缀后的核心 token。 */
@@ -153,11 +209,12 @@ export function fuzzyMatchCanonicalModel(candidate: string, canonical: string): 
   const canonRaw = canonical.toLowerCase().trim()
   if (candRaw.length === 0 || canonRaw.length === 0) return false
 
-  const cTokens = tokenizeModelName(canonRaw)
+  const meta = getCanonicalMeta(canonRaw)
+  const cTokens = meta.tokens
   if (cTokens.length === 0) return false
-  const cCompact = cTokens.join("")
-  const cVersions = cTokens.filter((token) => SERIES_VERSION_RE.test(token))
-  const cNumeric = cTokens.filter((token) => HAS_DIGIT_RE.test(token))
+  const cCompact = meta.compact
+  const cVersions = meta.versions
+  const cNumeric = meta.numeric
 
   const slashIdx = candRaw.lastIndexOf("/")
   const variants = slashIdx >= 0 && slashIdx < candRaw.length - 1 ? [candRaw.slice(slashIdx + 1), candRaw] : [candRaw]

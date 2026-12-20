@@ -167,9 +167,9 @@ export function createLoopScheduler(args: {
     const existing = findLoop(sessionID, prompt)
     if (existing !== undefined) stopLoop(sessionID, existing.id)
 
-    // 非法/非正间隔退化为 dynamic，避免 0 或负数把 setTimeout 变成忙循环。
+    // 非法/非正/亚秒间隔退化为 dynamic，避免 0、负数或 0.001 把 setTimeout 变成忙循环。
     const interval =
-      intervalSeconds !== undefined && Number.isFinite(intervalSeconds) && intervalSeconds > 0
+      intervalSeconds !== undefined && Number.isFinite(intervalSeconds) && intervalSeconds >= 1
         ? Math.min(intervalSeconds, MAX_LOOP_INTERVAL_SECONDS)
         : undefined
 

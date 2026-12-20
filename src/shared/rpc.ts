@@ -33,17 +33,13 @@ import type { ToolkitRpcClient } from "./rpc-types.ts"
 export type {
   PanelData,
   PanelJob,
-  PanelLoop,
-  PanelStats,
   PanelSubagent,
   PanelSubagentDetail,
-  PanelUpdatedEvent,
   ManagedSessionSummary,
   RpcCallOptions,
   SessionsPruneProgressEvent,
   SessionsPruneResult,
   ToolkitRpcClient,
-  ToolkitToastEvent,
 } from "./rpc-types.ts"
 
 /**

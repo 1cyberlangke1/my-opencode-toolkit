@@ -25,8 +25,8 @@ export function escapeXmlText(input: string): string {
  *       这里再转一次会变成字面量 `&amp;`（toast 里就能看到 `&amp;`）。
  */
 export function buildWindowsToastScript(title: string, message: string): string {
-  const psTitle = escapePowerShellSingleQuotedText(title)
-  const psMessage = escapePowerShellSingleQuotedText(message)
+  const psTitle = escapePowerShellSingleQuotedText(title.replace(/\r\n|\r|\n/g, " "))
+  const psMessage = escapePowerShellSingleQuotedText(message.replace(/\r\n|\r|\n/g, " "))
 
   return `
 [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null

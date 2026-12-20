@@ -4,7 +4,7 @@ import { asRecord } from "./shared/json.ts"
 import type { PanelSubagent, PanelSubagentDetail } from "./shared/rpc.ts"
 
 /** 输入：任意值；输出：正有限数，否则 0。 */
-function count(value: unknown): number {
+export function count(value: unknown): number {
   return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0
 }
 
@@ -225,16 +225,20 @@ export async function buildStats(
     const tokens = message.tokens
     if (tokens !== undefined) {
       // 与 readStepTokens 保持同一口径：input 是完整提示词，cached 只算读命中。
-      const stepInput = tokens.input + tokens.cache.read + tokens.cache.write
+      const cache = tokens.cache
+      const cacheRead = count(cache.read)
+      const cacheWrite = count(cache.write)
+      const stepInput = count(tokens.input) + cacheRead + cacheWrite
       input += stepInput
-      output += tokens.output + tokens.reasoning
-      cached += tokens.cache.read
+      output += count(tokens.output) + count(tokens.reasoning)
+      cached += cacheRead
       if (stepInput > 0) lastInput = stepInput
     }
     for (const part of message.content) {
       if (part.type !== "tool") continue
-      tools[part.name] = (tools[part.name] ?? 0) + 1
-      lastTool = part.name
+      const name = part.name
+      tools[name] = (tools[name] ?? 0) + 1
+      lastTool = name
     }
   }
 
@@ -255,6 +259,6 @@ export async function buildStats(
  * 预期：分母为 0 时返回 0；结果夹在 0..100；`100` 只代表真实全命中。
  */
 export function hitRatePercent(input: number, cached: number): number {
-  if (input <= 0 || cached <= 0) return 0
+  if (!Number.isFinite(input) || !Number.isFinite(cached) || input <= 0 || cached <= 0) return 0
   return Math.floor(Math.min(1, cached / input) * 10_000) / 100
 }

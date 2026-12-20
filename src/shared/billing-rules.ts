@@ -117,7 +117,7 @@ function readKeywordList(value: unknown): readonly string[] | undefined {
 
 /** 输入：任意值 + 闭区间；输出：区间内的整数（含端点），非法返回 undefined。 */
 function readIntInRange(value: unknown, min: number, max: number): number | undefined {
-  if (typeof value !== "number" || !Number.isFinite(value)) return undefined
+  if (typeof value !== "number" || !Number.isFinite(value) || value < min || value > max) return undefined
   const rounded = Math.round(value)
   return rounded >= min && rounded <= max ? rounded : undefined
 }
@@ -230,28 +230,13 @@ export function parseBillingRule(value: unknown): BillingRule | undefined {
 export function defineBillingRule(definition: BillingRule): BillingRule {
   const parsed = parseBillingRule(definition)
   if (parsed === undefined) throw new Error(`invalid billing rule: ${definition.id}`)
-  const frozenFuzzy = parsed.fuzzyModels === undefined ? undefined : Object.freeze([...parsed.fuzzyModels])
-  const frozenKeywords =
-    parsed.modelKeywords === undefined ? undefined : Object.freeze([...parsed.modelKeywords])
-  const base = {
-    ...parsed,
-    ...(frozenFuzzy === undefined ? {} : { fuzzyModels: frozenFuzzy }),
-    ...(frozenKeywords === undefined ? {} : { modelKeywords: frozenKeywords }),
-  }
-  if (base.kind === "time-window") {
+  if (parsed.kind === "time-window") {
     return Object.freeze({
-      ...base,
-      windows: Object.freeze(
-        base.windows.map((window) =>
-          Object.freeze({
-            ...window,
-            ...(window.daysOfWeek === undefined ? {} : { daysOfWeek: Object.freeze([...window.daysOfWeek]) }),
-          }),
-        ),
-      ),
+      ...parsed,
+      windows: Object.freeze(parsed.windows.map((window) => Object.freeze(window))),
     })
   }
-  return Object.freeze({ ...base })
+  return Object.freeze(parsed)
 }
 
 /**
@@ -309,6 +294,25 @@ export function mergeBillingRules(
  *       `modelKeywords` 对 `model.id` 与 `providerID` 做大小写不敏感子串模糊匹配；
  *       三者都没声明时命中全部模型；模型缺失而规则有限定条件时不命中。
  */
+const MODEL_PATTERN_CACHE_MAX = 128
+const modelPatternCache = new Map<string, RegExp>()
+
+function compileModelPattern(glob: string): RegExp {
+  const cached = modelPatternCache.get(glob)
+  if (cached !== undefined) return cached
+  const source = glob
+    .split("*")
+    .map((part) => part.replaceAll(/[.*+?^${}()|[\]\\]/g, (char) => `\\${char}`))
+    .join(".*")
+  const compiled = new RegExp(`^${source}$`, "i")
+  if (modelPatternCache.size >= MODEL_PATTERN_CACHE_MAX) {
+    const oldest = modelPatternCache.keys().next().value
+    if (oldest !== undefined) modelPatternCache.delete(oldest)
+  }
+  modelPatternCache.set(glob, compiled)
+  return compiled
+}
+
 export function billingRuleMatches(rule: BillingRule, model: BillingModelIdentity | undefined): boolean {
   if (rule.enabled === false) return false
   if (rule.provider !== undefined) {
@@ -317,11 +321,7 @@ export function billingRuleMatches(rule: BillingRule, model: BillingModelIdentit
   }
   if (rule.modelPattern !== undefined) {
     if (model?.id === undefined) return false
-    const source = rule.modelPattern
-      .split("*")
-      .map((part) => part.replaceAll(/[.*+?^${}()|[\]\\]/g, (char) => `\\${char}`))
-      .join(".*")
-    const pattern = new RegExp(`^${source}$`, "i")
+    const pattern = compileModelPattern(rule.modelPattern)
     const fullName = model.providerID === undefined ? model.id : `${model.providerID}/${model.id}`
     if (!pattern.test(model.id) && !pattern.test(fullName)) return false
   }

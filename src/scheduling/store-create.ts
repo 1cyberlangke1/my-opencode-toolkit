@@ -133,6 +133,7 @@ export function createSchedulingStore(
      *       不会被 load() 当成「已过点」静默丢弃。
      */
     postpone(id, at) {
+      if (!Number.isFinite(at)) return Promise.resolve()
       const job = jobs.get(id)
       if (job === undefined) return Promise.resolve()
       job.retryAt = at

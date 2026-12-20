@@ -1,6 +1,4 @@
-function trim(str: string): string {
-  return str.replace(/\.0([KMBTPE])$/, "$1")
-}
+const TOKEN_UNITS = ["K", "M", "B", "T", "P", "E"] as const
 
 /**
  * 紧凑 Token 格式化。
@@ -14,26 +12,24 @@ export function formatTokens(value: number): string {
   const abs = Math.abs(value)
   if (abs < 1_000) return String(Math.trunc(value))
 
-  const units = ["K", "M", "B", "T", "P", "E"] as const
   let unit = 0
   let divisor = 1_000
-  while (unit < units.length - 1 && abs >= divisor * 1_000) {
+  while (unit < TOKEN_UNITS.length - 1 && abs >= divisor * 1_000) {
     unit += 1
     divisor *= 1_000
   }
 
   let scaled = abs / divisor
   let text = scaled.toFixed(1)
-  let label = units[unit] ?? "E"
-  if (Number(text) >= 1_000 && unit < units.length - 1) {
+  if (Number(text) >= 1_000 && unit < TOKEN_UNITS.length - 1) {
     unit += 1
     divisor *= 1_000
     scaled = abs / divisor
     text = scaled.toFixed(1)
-    label = units[unit] ?? "E"
   }
-  const sign = value < 0 ? "-" : ""
-  return `${sign}${trim(`${text}${label}`)}`
+  const compact = text.endsWith(".0") ? text.slice(0, -2) : text
+  const label = TOKEN_UNITS[unit] ?? "E"
+  return value < 0 ? `-${compact}${label}` : `${compact}${label}`
 }
 
 /**
@@ -45,6 +41,9 @@ export function formatTokens(value: number): string {
  *       3 表示总长度不超过 `max`。默认 0，保持通知预览的既有输出。
  */
 export function truncate(text: string, max: number, reserve = 0): string {
-  if (text.length <= max) return text
-  return `${text.slice(0, Math.max(0, max - reserve))}...`
+  if (max === Number.POSITIVE_INFINITY) return text
+  const limit = Number.isFinite(max) ? Math.max(0, Math.floor(max)) : 0
+  if (text.length <= limit) return text
+  const res = Number.isFinite(reserve) ? Math.max(0, Math.floor(reserve)) : 0
+  return `${text.slice(0, Math.max(0, limit - res))}...`
 }

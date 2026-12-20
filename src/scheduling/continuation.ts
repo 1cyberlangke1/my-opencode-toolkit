@@ -215,8 +215,8 @@ export function createSchedulingContinuation(args: {
     return "owner"
   }
 
-  /** 输入：会话 ID；输出：无。预期：只清本实例的内存任务与 timer，绝不写共享存储。 */
-  const forgetSession = (sessionID: string): void => {
+  /** 输入：会话 ID；输出：该会话任务 id 列表。预期：清掉 timer 与运行时状态，供 forget 与 deleted 复用。 */
+  const clearSessionRuntime = (sessionID: string): string[] => {
     const ids = store.listJobs(sessionID).map((job) => job.id)
     for (const id of ids) {
       const timer = timers.get(id)
@@ -225,9 +225,14 @@ export function createSchedulingContinuation(args: {
         timers.delete(id)
       }
     }
-    store.forget(ids)
     inFlight.delete(sessionID)
     pending.delete(sessionID)
+    return ids
+  }
+
+  /** 输入：会话 ID；输出：无。预期：只清本实例的内存任务与 timer，绝不写共享存储。 */
+  const forgetSession = (sessionID: string): void => {
+    store.forget(clearSessionRuntime(sessionID))
   }
 
   /** 输入：任务 + 延迟；输出：无。预期：顺延并把新时刻落盘（one-shot 重启后仍会重试），再重新武装。 */
@@ -315,7 +320,7 @@ export function createSchedulingContinuation(args: {
       forgetSession(sessionID)
       return
     }
-    if (!(await enabled())) return
+    if (!(await enabled().catch(() => false))) return
     const at = now()
     const due = store
       .listJobs(sessionID)
@@ -354,17 +359,7 @@ export function createSchedulingContinuation(args: {
         return
       }
       if (event.type === "session.deleted") {
-        const ids = store.listJobs(sessionID).map((job) => job.id)
-        for (const id of ids) {
-          const timer = timers.get(id)
-          if (timer !== undefined) {
-            clearTimeout(timer)
-            timers.delete(id)
-          }
-        }
-        await store.removeJobs(ids)
-        inFlight.delete(sessionID)
-        pending.delete(sessionID)
+        await store.removeJobs(clearSessionRuntime(sessionID))
         roles.forget(sessionID)
         return
       }

@@ -214,8 +214,8 @@ export async function deleteManagedSession(
   if (trimmed.length === 0) return { ok: false, error: "Missing sessionID" }
 
   try {
-    const info = await sessionApi.get({ sessionID: trimmed }).catch(() => undefined)
-    if (info !== undefined && isSessionRunning(info.time)) {
+    const info = await sessionApi.get({ sessionID: trimmed })
+    if (isSessionRunning(info.time)) {
       return { ok: false, error: "Cannot delete a running session" }
     }
     await sessionApi.remove({ sessionID: trimmed })
@@ -300,10 +300,12 @@ export async function pruneExpiredSessions(
 
   emitProgress(true)
 
-  const workerCount = Math.max(
-    1,
-    Math.min(total, Math.floor(options.concurrency ?? DEFAULT_PRUNE_CONCURRENCY)),
-  )
+  const rawConcurrency = options.concurrency
+  const concurrency =
+    typeof rawConcurrency === "number" && Number.isFinite(rawConcurrency) && rawConcurrency >= 1
+      ? Math.floor(rawConcurrency)
+      : DEFAULT_PRUNE_CONCURRENCY
+  const workerCount = Math.max(1, Math.min(total, concurrency))
   let nextIndex = 0
   const runWorker = async (): Promise<void> => {
     for (;;) {

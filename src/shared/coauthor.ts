@@ -169,10 +169,10 @@ export function renderCoauthorTemplate(template: string, context: CoauthorContex
  * 输出：标准 Co-authored-by trailer 行；名字或邮箱为空时返回 undefined。
  */
 export function formatCoauthorTrailer(name: string, email: string): string | undefined {
-  const trimmedName = name.trim()
-  const trimmedEmail = email.trim()
-  if (trimmedName.length === 0 || trimmedEmail.length === 0) return undefined
-  return `Co-authored-by: ${trimmedName} <${trimmedEmail}>`
+  const sanitizedName = name.replace(/[\r\n\0<>]+/g, "").trim()
+  const sanitizedEmail = email.replace(/[\r\n\0<>\s]+/g, "").trim()
+  if (sanitizedName.length === 0 || sanitizedEmail.length === 0) return undefined
+  return `Co-authored-by: ${sanitizedName} <${sanitizedEmail}>`
 }
 
 /**

@@ -4,6 +4,7 @@ import { createSignal, onCleanup, type Accessor } from "solid-js"
 import { resolveMessages } from "../i18n/index.ts"
 import { readEventSessionID } from "../shared/events.ts"
 import { toolkitRpc, type PanelData, type ToolkitRpcClient } from "../shared/rpc.ts"
+import { unrefTimer } from "../shared/timer.ts"
 
 /** 面板请求合并窗口：同一会话的重复刷新只发一次 RPC。 */
 const PANEL_CACHE_MS = 150
@@ -79,15 +80,6 @@ export const PULSE_MS = 80
 
 /** 呼吸灯周期（毫秒）：一个周期完成一次亮暗来回。 */
 export const PULSE_PERIOD_MS = 1_600
-
-/**
- * 输入：定时器；输出：无。
- * 预期：定时器不阻止进程退出；运行环境不支持 unref 时静默跳过喵。
- */
-function unrefTimer(timer: ReturnType<typeof setTimeout>): void {
-  const maybe: { readonly unref?: () => void } = timer
-  maybe.unref?.()
-}
 
 /** 单会话共享运行时：一个面板馈源、一个秒钟钟、一个呼吸灯相位喵。 */
 export type TuiRuntime = {

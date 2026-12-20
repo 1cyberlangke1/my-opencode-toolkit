@@ -20,8 +20,18 @@ type ScanResult = {
   readonly statements: readonly (readonly Token[])[]
 }
 
-/** 语句分隔符与空白。 */
-const WORD_BREAK = new Set([" ", "\t", "\n", "\r", ";", "|", "&"])
+/** 语句分隔符与空白（字符码快速判定）。 */
+function isWordBreak(code: number): boolean {
+  return (
+    code === 32 || // ' '
+    code === 9 || // '\t'
+    code === 10 || // '\n'
+    code === 13 || // '\r'
+    code === 59 || // ';'
+    code === 124 || // '|'
+    code === 38 // '&'
+  )
+}
 
 /** 改写结果。 */
 export type RewriteResult = {
@@ -96,6 +106,8 @@ const COMMIT_FLAGS_WITH_ARG = new Set([
 export function rewriteGitCommitCommand(command: string, trailers: readonly string[]): RewriteResult {
   const wanted = trailers.map((trailer) => trailer.trim()).filter((trailer) => trailer.length > 0)
   if (wanted.length === 0) return { command, changed: false }
+
+  if (!/git/i.test(command)) return { command, changed: false }
 
   const scan = scanCommand(command)
   if (!scan.ok) return { command, changed: false }
@@ -232,8 +244,8 @@ function planStatementEdits(
     ) {
       continue
     }
-    // 组合短选项（如 -am）：m 会消耗下一个消息参数，跳过避免误判。
-    if (/^-[A-Za-z]*m[A-Za-z]*$/.test(value)) {
+    // 组合短选项（如 -am）：仅当 m 位于末尾时才消耗下一个消息参数；-amfix 之类已自带消息，不能吞掉后面的 --amend。
+    if (/^-[A-Za-z]*m$/.test(value)) {
       cursor += 1
       continue
     }
@@ -365,14 +377,14 @@ function readHeredocHeader(
     return { delimiter: command.slice(index + 1, close), stripTabs, end: close + 1 }
   }
 
-  let delimiter = ""
+  const delimStart = index
   while (index < length) {
-    const char = command.charAt(index)
-    if (WORD_BREAK.has(char) || char === "<" || char === ">" || char === "(" || char === ")") break
-    if (char === "\\" || char === "'" || char === '"' || char === "$" || char === "`") return undefined
-    delimiter += char
+    const code = command.charCodeAt(index)
+    if (isWordBreak(code) || code === 60 || code === 62 || code === 40 || code === 41) break
+    if (code === 92 || code === 39 || code === 34 || code === 36 || code === 96) return undefined
     index += 1
   }
+  const delimiter = command.slice(delimStart, index)
   if (delimiter.length === 0) return undefined
   return { delimiter, stripTabs, end: index }
 }
@@ -406,73 +418,79 @@ function readWord(command: string, start: number): { value: string; end: number 
   const length = command.length
   let index = start
   let value = ""
+  let segStart = start
 
   while (index < length) {
-    const char = command.charAt(index)
-    if (WORD_BREAK.has(char)) break
+    const code = command.charCodeAt(index)
+    if (isWordBreak(code)) break
 
-    if (char === "'") {
+    if (code === 39) {
+      if (index > segStart) value += command.slice(segStart, index)
       const end = command.indexOf("'", index + 1)
       if (end === -1) return undefined
       value += command.slice(index + 1, end)
       index = end + 1
+      segStart = index
       continue
     }
-    if (char === '"') {
+    if (code === 34) {
+      if (index > segStart) value += command.slice(segStart, index)
       const result = readDoubleQuoted(command, index)
       if (result === undefined) return undefined
       value += result.value
       index = result.end
+      segStart = index
       continue
     }
-    if (char === "\\") {
+    if (code === 92) {
+      if (index > segStart) value += command.slice(segStart, index)
       if (index + 1 >= length) return undefined
       const next = command.charAt(index + 1)
-      if (next === "\n") {
-        index += 2
+      if (next !== "\n") value += next
+      index += 2
+      segStart = index
+      continue
+    }
+    if (code === 36) {
+      const nextCode = command.charCodeAt(index + 1)
+      if (nextCode === 40 || nextCode === 123) {
+        if (index > segStart) value += command.slice(segStart, index)
+        const end = nextCode === 40 ? skipBalanced(command, index + 1, "(", ")") : skipBalanced(command, index + 1, "{", "}")
+        if (end === -1) return undefined
+        value += command.slice(index, end)
+        index = end
+        segStart = index
         continue
       }
-      value += next
-      index += 2
-      continue
     }
-    if (char === "$" && command[index + 1] === "(") {
-      const end = skipBalanced(command, index + 1, "(", ")")
-      if (end === -1) return undefined
-      value += command.slice(index, end)
-      index = end
-      continue
-    }
-    if (char === "$" && command[index + 1] === "{") {
-      const end = skipBalanced(command, index + 1, "{", "}")
-      if (end === -1) return undefined
-      value += command.slice(index, end)
-      index = end
-      continue
-    }
-    if (char === "`") {
+    if (code === 96) {
+      if (index > segStart) value += command.slice(segStart, index)
       const end = skipBacktick(command, index)
       if (end === -1) return undefined
       value += command.slice(index, end)
       index = end
+      segStart = index
       continue
     }
-    if (char === "(") {
+    if (code === 40) {
+      if (index > segStart) value += command.slice(segStart, index)
       const end = skipBalanced(command, index, "(", ")")
       if (end === -1) return undefined
       value += command.slice(index, end)
       index = end
+      segStart = index
       continue
     }
-    if (char === "<" && command[index + 1] === "<") {
-      if (command[index + 2] === "<") break
+    if (code === 60 && command.charCodeAt(index + 1) === 60) {
+      if (command.charCodeAt(index + 2) === 60) break
       return undefined
     }
-    value += char
     index += 1
   }
 
   if (index === start) return undefined
+  if (segStart === start) return { value: command.slice(start, index), end: index }
+  if (index > segStart) value += command.slice(segStart, index)
   return { value, end: index }
 }
 
@@ -481,30 +499,36 @@ function readDoubleQuoted(command: string, start: number): { value: string; end:
   const length = command.length
   let index = start + 1
   let value = ""
+  let segStart = index
   while (index < length) {
-    const char = command.charAt(index)
-    if (char === '"') return { value, end: index + 1 }
-    const next = command.charAt(index + 1)
-    if (char === "\\" && index + 1 < length && "$`\"\\\n".includes(next)) {
-      if (next !== "\n") value += next
-      index += 2
-      continue
+    const code = command.charCodeAt(index)
+    if (code === 34) {
+      if (segStart === start + 1) return { value: command.slice(start + 1, index), end: index + 1 }
+      if (index > segStart) value += command.slice(segStart, index)
+      return { value, end: index + 1 }
     }
-    if (char === "$" && command[index + 1] === "(") {
-      const end = skipBalanced(command, index + 1, "(", ")")
-      if (end === -1) return undefined
-      value += command.slice(index, end)
-      index = end
-      continue
+    if (code === 92 && index + 1 < length) {
+      const next = command.charAt(index + 1)
+      if ("$`\"\\\n".includes(next)) {
+        if (index > segStart) value += command.slice(segStart, index)
+        if (next !== "\n") value += next
+        index += 2
+        segStart = index
+        continue
+      }
     }
-    if (char === "$" && command[index + 1] === "{") {
-      const end = skipBalanced(command, index + 1, "{", "}")
-      if (end === -1) return undefined
-      value += command.slice(index, end)
-      index = end
-      continue
+    if (code === 36) {
+      const nextCode = command.charCodeAt(index + 1)
+      if (nextCode === 40 || nextCode === 123) {
+        if (index > segStart) value += command.slice(segStart, index)
+        const end = nextCode === 40 ? skipBalanced(command, index + 1, "(", ")") : skipBalanced(command, index + 1, "{", "}")
+        if (end === -1) return undefined
+        value += command.slice(index, end)
+        index = end
+        segStart = index
+        continue
+      }
     }
-    value += char
     index += 1
   }
   return undefined

@@ -61,67 +61,19 @@ function timeSegments(state: BillingGuardState, copy: BillingCopy, theme: Theme)
   return [{ text: suffix.length > 0 ? `${icon} ${suffix}` : icon, fg }]
 }
 
-/** 输入：评估状态 + 文案 + 主题；输出：最近悬崖符号片段（如 `⛰️ 190K/200K`）。 */
-function cliffSegments(state: BillingGuardState, copy: BillingCopy, theme: Theme): readonly BillingSegment[] {
-  const cliff = state.nearestCliff
-  if (cliff === undefined) return []
-  const value = `${formatTokens(cliff.estimatedTokens)}/${formatTokens(cliff.thresholdTokens)}`
-  const fg =
-    cliff.status === "crossed"
-      ? theme.text.feedback.error.base
-      : cliff.status === "approaching"
-        ? theme.text.feedback.warning.base
-        : theme.text.muted
-  return [{ text: `${copy.icons.cliff} ${value}`, fg }]
-}
-
-/** 输入：评估状态 + 文案 + 主题；输出：最近缓存 TTL 符号片段（如 `⏳ 03:20`、`⌛ 00:00`）。 */
-function cacheSegments(state: BillingGuardState, copy: BillingCopy, theme: Theme): readonly BillingSegment[] {
-  const cache = state.nearestCache
-  if (cache === undefined) return []
-  if (cache.status === "expired") {
-    return [{ text: `${copy.icons.cacheExpired} 00:00`, fg: theme.text.feedback.error.base }]
-  }
-  const fg = cache.status === "expiring" ? theme.text.feedback.warning.base : theme.text.muted
-  return [{ text: `${copy.icons.cache} ${formatBillingClock(cache.remainingSeconds)}`, fg }]
-}
-
-/** 输入：评估状态 + 文案 + 主题；输出：缓存丢失单 emoji 片段（模型切换 `🔄` / 前缀变化 `✂️`）。 */
-function lossSegments(state: BillingGuardState, copy: BillingCopy, theme: Theme): readonly BillingSegment[] {
-  if (state.cacheLoss === "model-switch") {
-    return [{ text: copy.icons.modelSwitched, fg: theme.text.feedback.warning.base }]
-  }
-  if (state.cacheLoss === "prefix-change") {
-    return [{ text: copy.icons.prefixChanged, fg: theme.text.feedback.warning.base }]
-  }
-  return []
-}
-
-/** 输入：评估状态 + 文案 + 主题；输出：按顺序排列的全部符号片段。 */
-function allSegments(state: BillingGuardState, copy: BillingCopy, theme: Theme): readonly BillingSegment[] {
-  return [
-    ...timeSegments(state, copy, theme),
-    ...lossSegments(state, copy, theme),
-    ...cliffSegments(state, copy, theme),
-    ...cacheSegments(state, copy, theme),
-  ]
-}
-
 /** 输入：评估状态 + 文案 + 主题；输出：最严重的一条状态符号片段，无内容时 undefined。 */
 function worstSummary(state: BillingGuardState, copy: BillingCopy, theme: Theme): BillingSegment | undefined {
   const warning = state.warnings[0]
   if (warning !== undefined) {
+    const cliffText = (): string =>
+      warning.thresholdTokens === undefined || warning.estimatedTokens === undefined
+        ? `${copy.icons.cliff} !`
+        : `${copy.icons.cliff} ${formatTokens(warning.estimatedTokens)}/${formatTokens(warning.thresholdTokens)}`
     switch (warning.kind) {
       case "cache-expired":
         return { text: `${copy.icons.cacheExpired} 00:00`, fg: theme.text.feedback.error.base }
       case "cliff-crossed":
-        return {
-          text:
-            warning.thresholdTokens === undefined || warning.estimatedTokens === undefined
-              ? `${copy.icons.cliff} !`
-              : `${copy.icons.cliff} ${formatTokens(warning.estimatedTokens)}/${formatTokens(warning.thresholdTokens)}`,
-          fg: theme.text.feedback.error.base,
-        }
+        return { text: cliffText(), fg: theme.text.feedback.error.base }
       case "model-switch":
         return { text: copy.icons.modelSwitched, fg: theme.text.feedback.warning.base }
       case "prefix-change":
@@ -132,16 +84,31 @@ function worstSummary(state: BillingGuardState, copy: BillingCopy, theme: Theme)
           fg: theme.text.feedback.warning.base,
         }
       case "cliff-approaching":
-        return {
-          text:
-            warning.thresholdTokens === undefined || warning.estimatedTokens === undefined
-              ? `${copy.icons.cliff} !`
-              : `${copy.icons.cliff} ${formatTokens(warning.estimatedTokens)}/${formatTokens(warning.thresholdTokens)}`,
-          fg: theme.text.feedback.warning.base,
-        }
+        return { text: cliffText(), fg: theme.text.feedback.warning.base }
     }
   }
-  return allSegments(state, copy, theme)[0]
+  const time = timeSegments(state, copy, theme)[0]
+  if (time !== undefined) return time
+  if (state.cacheLoss === "model-switch") return { text: copy.icons.modelSwitched, fg: theme.text.feedback.warning.base }
+  if (state.cacheLoss === "prefix-change") return { text: copy.icons.prefixChanged, fg: theme.text.feedback.warning.base }
+  const cliff = state.nearestCliff
+  if (cliff !== undefined) {
+    const fg =
+      cliff.status === "crossed"
+        ? theme.text.feedback.error.base
+        : cliff.status === "approaching"
+          ? theme.text.feedback.warning.base
+          : theme.text.muted
+    return { text: `${copy.icons.cliff} ${formatTokens(cliff.estimatedTokens)}/${formatTokens(cliff.thresholdTokens)}`, fg }
+  }
+  const cache = state.nearestCache
+  if (cache === undefined) return undefined
+  return cache.status === "expired"
+    ? { text: `${copy.icons.cacheExpired} 00:00`, fg: theme.text.feedback.error.base }
+    : {
+        text: `${copy.icons.cache} ${formatBillingClock(cache.remainingSeconds)}`,
+        fg: cache.status === "expiring" ? theme.text.feedback.warning.base : theme.text.muted,
+      }
 }
 
 /** 计费守护组件统一入参。 */

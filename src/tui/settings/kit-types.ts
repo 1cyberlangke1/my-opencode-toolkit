@@ -181,7 +181,9 @@ export function stepLinear(
   min: number,
   max: number,
 ): number {
-  const next = current + delta * step
+  const base = Number.isFinite(current) ? current : min
+  const offset = Number.isFinite(step) ? delta * step : 0
+  const next = base + offset
   if (next < min) return min
   if (next > max) return max
   return next
@@ -200,12 +202,14 @@ export function auditSettingsTabs(tabs: readonly SettingsTab[]): readonly string
   const rowIds = new Set<string>()
 
   for (const tab of tabs) {
+    if (tab.id.trim().length === 0) issues.push("tab has empty id")
     if (tab.label.trim().length === 0) issues.push(`tab ${tab.id} has empty label`)
     if (LEADING_EMOJI_RE.test(tab.label.trim())) issues.push(`tab ${tab.id} has leading emoji`)
     if (tabIds.has(tab.id)) issues.push(`duplicate tab id: ${tab.id}`)
     tabIds.add(tab.id)
 
     for (const row of tab.rows) {
+      if (row.id.trim().length === 0) issues.push(`tab ${tab.id} has row with empty id`)
       if (rowIds.has(row.id)) issues.push(`duplicate row id: ${row.id}`)
       rowIds.add(row.id)
 

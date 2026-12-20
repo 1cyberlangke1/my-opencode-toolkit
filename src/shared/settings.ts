@@ -226,8 +226,8 @@ export function normalizeSettings(raw: unknown): Settings {
     time: {
       enabled: readBoolean(time["enabled"], DEFAULT_SETTINGS.time.enabled),
       mode: readEnum(time["mode"], ["interval", "steps"], DEFAULT_SETTINGS.time.mode),
-      intervalSeconds: readBoundedInt(time["intervalSeconds"], DEFAULT_SETTINGS.time.intervalSeconds, MIN_TIME_INTERVAL_SECONDS),
-      intervalSteps: readBoundedInt(time["intervalSteps"], DEFAULT_SETTINGS.time.intervalSteps, 1),
+      intervalSeconds: readBoundedInt(time["intervalSeconds"], DEFAULT_SETTINGS.time.intervalSeconds, MIN_TIME_INTERVAL_SECONDS, 30 * 86_400),
+      intervalSteps: readBoundedInt(time["intervalSteps"], DEFAULT_SETTINGS.time.intervalSteps, 1, Number.MAX_SAFE_INTEGER),
       format: readString(time["format"], DEFAULT_SETTINGS.time.format),
       timezone: readString(time["timezone"], DEFAULT_SETTINGS.time.timezone),
     },
@@ -334,6 +334,7 @@ function readEnum<T extends string>(value: unknown, allowed: readonly T[], fallb
 function readBoundedInt(value: unknown, fallback: number, min: number, max?: number): number {
   if (typeof value !== "number" || !Number.isFinite(value)) return fallback
   const rounded = Math.floor(value)
+  if (!Number.isSafeInteger(rounded)) return fallback
   if (rounded < min) return fallback
   if (max !== undefined && rounded > max) return fallback
   return rounded

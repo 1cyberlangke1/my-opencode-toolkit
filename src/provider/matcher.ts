@@ -3,7 +3,7 @@
  */
 
 import { formatTokens } from "../shared/format.ts"
-import { similarityScore } from "../shared/model-fuzzy.ts"
+import { similarityScore, similarityScoreLower } from "../shared/model-fuzzy.ts"
 import type {
   CustomModelCapabilities,
   CustomModelLimit,
@@ -26,6 +26,45 @@ export const FALLBACK_CAPABILITIES: CustomModelCapabilities = {
   output: ["text"],
 }
 
+type NormalizedKnownModel = {
+  readonly ref: KnownModelRef
+  readonly idLower: string
+  readonly idStrip: string
+  readonly nameLower: string
+  readonly nameStrip: string
+}
+
+type KnownModelIndex = {
+  readonly length: number
+  readonly exact: Map<string, KnownModelRef>
+  readonly entries: readonly NormalizedKnownModel[]
+}
+
+const knownModelIndexCache = new WeakMap<readonly KnownModelRef[], KnownModelIndex>()
+
+function getKnownModelIndex(knownModels: readonly KnownModelRef[]): KnownModelIndex {
+  const cached = knownModelIndexCache.get(knownModels)
+  if (cached?.length === knownModels.length) return cached
+  const exact = new Map<string, KnownModelRef>()
+  const entries: NormalizedKnownModel[] = []
+  for (const ref of knownModels) {
+    const idLower = ref.id.toLowerCase().trim()
+    const nameLower = ref.name.toLowerCase().trim()
+    if (!exact.has(idLower)) exact.set(idLower, ref)
+    if (!exact.has(nameLower)) exact.set(nameLower, ref)
+    entries.push({
+      ref,
+      idLower,
+      idStrip: idLower.replace(/[^a-z0-9]/g, ""),
+      nameLower,
+      nameStrip: nameLower.replace(/[^a-z0-9]/g, ""),
+    })
+  }
+  const index: KnownModelIndex = { length: knownModels.length, exact, entries }
+  knownModelIndexCache.set(knownModels, index)
+  return index
+}
+
 /**
  * 将远端模型 ID 与已知模型库做模糊匹配；若未匹配上则回落到 128k 兜底配置。
  *
@@ -37,16 +76,30 @@ export function matchModelCapabilities(
   modelID: string,
   knownModels: readonly KnownModelRef[],
 ): MatchedModelResult {
+  const queryLower = modelID.toLowerCase().trim()
+  const index = getKnownModelIndex(knownModels)
   let bestScore = 0
-  let bestKnown: KnownModelRef | undefined
+  let bestKnown = index.exact.get(queryLower)
 
-  for (const known of knownModels) {
-    const scoreId = similarityScore(modelID, known.id)
-    const scoreName = similarityScore(modelID, known.name)
-    const score = Math.max(scoreId, scoreName)
-    if (score > bestScore) {
-      bestScore = score
-      bestKnown = known
+  if (bestKnown !== undefined) {
+    bestScore = 1.0
+  } else {
+    const queryStrip = queryLower.replace(/[^a-z0-9]/g, "")
+    for (const entry of index.entries) {
+      const minScore = Math.max(0.5, bestScore)
+      const scoreId = similarityScoreLower(queryLower, entry.idLower, minScore, queryStrip, entry.idStrip)
+      if (scoreId > bestScore) {
+        bestScore = scoreId
+        bestKnown = entry.ref
+        if (bestScore === 1.0) break
+      }
+      const minScoreName = Math.max(0.5, bestScore)
+      const scoreName = similarityScoreLower(queryLower, entry.nameLower, minScoreName, queryStrip, entry.nameStrip)
+      if (scoreName > bestScore) {
+        bestScore = scoreName
+        bestKnown = entry.ref
+        if (bestScore === 1.0) break
+      }
     }
   }
 

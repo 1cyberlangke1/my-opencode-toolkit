@@ -2,7 +2,9 @@ import type { Plugin } from "@opencode/plugin"
 
 import type { SessionRoles } from "../shared/session-role.ts"
 import { localeOf, resolveMessages, type Messages } from "../i18n/index.ts"
+import { setBounded } from "../shared/bounded.ts"
 import { readEventSessionID } from "../shared/events.ts"
+import { truncate } from "../shared/format.ts"
 import { isSyntheticUserMessage } from "../shared/messages.ts"
 import { loadSettings } from "../shared/settings-store.ts"
 import type { Settings } from "../shared/settings.ts"
@@ -14,6 +16,8 @@ type NotificationKind = "completed" | "question" | "permission"
 
 /** 同一会话完成通知的去重窗口（idle 与 execution.succeeded 会同时到达）。 */
 const COMPLETE_DEDUPE_MS = 1000
+/** 完成通知去重表的容量上限，避免未删除会话导致缓存无界增长。 */
+const MAX_DEDUPE_ENTRIES = 500
 
 /** 预览文本上限。 */
 const PREVIEW_MAX = 200
@@ -37,8 +41,6 @@ function collapse(text: string): string {
     .join(" ")
 }
 
-import { truncate } from "../shared/format.ts"
-
 /**
  * 输入：插件上下文、存储、会话角色、可选发送函数与平台。
  * 输出：通知控制器。
@@ -59,7 +61,6 @@ export function createNotifier(args: {
   const clock = args.now ?? Date.now
   const lastCompleteAt = new Map<string, number>()
 
-  /** 输入：设置里的语言；输出：`resolveMessages` 需要的 locale。 */
   /**
    * 输入：会话 ID + 文案。
    * 输出：`User: ...` / `Assistant: ...` 两行（可能为空）。
@@ -82,8 +83,7 @@ export function createNotifier(args: {
           .filter((part) => part.type === "text")
           .map((part) => part.text)
           .join("\n")
-        const lines = collapse(text)
-        assistantText = lines
+        assistantText = collapse(text)
       }
       if (userText !== "" && assistantText !== "") break
     }
@@ -151,8 +151,10 @@ export function createNotifier(args: {
         if (!settings.notification.onComplete) return
         const at = clock()
         const last = lastCompleteAt.get(sessionID)
-        if (last !== undefined && at - last < COMPLETE_DEDUPE_MS) return
-        lastCompleteAt.set(sessionID, at)
+        if (last !== undefined && Number.isFinite(at) && Number.isFinite(last) && at >= last && at - last < COMPLETE_DEDUPE_MS) {
+          return
+        }
+        if (Number.isFinite(at)) setBounded(lastCompleteAt, sessionID, at, MAX_DEDUPE_ENTRIES)
         await notify(sessionID, settings, "completed")
         return
       }
@@ -164,7 +166,7 @@ export function createNotifier(args: {
     },
 
     async handleToolBefore(input) {
-      if (input.tool.toLowerCase() !== "question") return
+      if (typeof input.tool !== "string" || input.tool.toLowerCase() !== "question") return
 
       const settings = await currentSettings()
       if (!settings.enabled || !settings.notification.enabled || !settings.notification.onQuestion) return

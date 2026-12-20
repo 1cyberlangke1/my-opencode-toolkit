@@ -49,7 +49,8 @@ function expandField(field: string, range: FieldRange): FieldResult {
     const stepMatch = /^\*(?:\/(\d+))?$/.exec(part)
     if (stepMatch !== null) {
       const step = stepMatch[1] === undefined ? 1 : Number.parseInt(stepMatch[1], 10)
-      if (step < 1) return { ok: false, index, part, reason: "step must be >= 1" }
+      if (!Number.isSafeInteger(step) || step < 1 || step > max - min + 1)
+        return { ok: false, index, part, reason: `step must be between 1 and ${String(max - min + 1)}` }
       for (let i = min; i <= max; i += step) out.add(i)
       continue
     }
@@ -62,7 +63,8 @@ function expandField(field: string, range: FieldRange): FieldResult {
       // dayOfWeek: 范围里 7 作为周日别名（5-7 → [5,6,0]）
       const isDow = min === 0 && max === 6
       const effMax = isDow ? 7 : max
-      if (step < 1) return { ok: false, index, part, reason: "step must be >= 1" }
+      if (!Number.isSafeInteger(step) || step < 1 || step > effMax - min + 1)
+        return { ok: false, index, part, reason: `step must be between 1 and ${String(effMax - min + 1)}` }
       if (lo > hi) return { ok: false, index, part, reason: `range start ${String(lo)} > end ${String(hi)}` }
       if (lo < min || hi > effMax)
         return { ok: false, index, part, reason: `range ${String(lo)}-${String(hi)} exceeds ${String(min)}-${String(effMax)}` }
@@ -181,6 +183,78 @@ export function explainCronError(expr: string): CronFieldError | undefined {
   return firstFieldError(expr)
 }
 
+type CompiledCron = {
+  readonly monthMask: number
+  readonly domMask: number
+  readonly dowMask: number
+  readonly hourMask: number
+  readonly minuteLo: number
+  readonly minuteHi: number
+  readonly domWild: boolean
+  readonly dowWild: boolean
+  readonly nextHour: Int8Array
+  readonly nextMinute: Int8Array
+}
+
+const compiledCronCache = new WeakMap<CronFields, CompiledCron>()
+
+function compileCronFields(fields: CronFields): CompiledCron {
+  const cached = compiledCronCache.get(fields)
+  if (cached !== undefined) return cached
+
+  let monthMask = 0
+  for (const m of fields.month) monthMask |= 1 << m
+  let domMask = 0
+  for (const d of fields.dayOfMonth) domMask |= 1 << d
+  let dowMask = 0
+  for (const d of fields.dayOfWeek) dowMask |= 1 << d
+  let hourMask = 0
+  for (const h of fields.hour) hourMask |= 1 << h
+  let minuteLo = 0
+  let minuteHi = 0
+  for (const m of fields.minute) {
+    if (m < 32) minuteLo |= 1 << m
+    else minuteHi |= 1 << (m - 32)
+  }
+
+  const nextHour = new Int8Array(24)
+  nextHour.fill(-1)
+  for (let h = 0; h < 24; h += 1) {
+    for (const candidate of fields.hour) {
+      if (candidate > h) {
+        nextHour[h] = candidate
+        break
+      }
+    }
+  }
+
+  const nextMinute = new Int8Array(60)
+  nextMinute.fill(-1)
+  for (let m = 0; m < 60; m += 1) {
+    for (const candidate of fields.minute) {
+      if (candidate > m) {
+        nextMinute[m] = candidate
+        break
+      }
+    }
+  }
+
+  const compiled: CompiledCron = {
+    monthMask,
+    domMask,
+    dowMask,
+    hourMask,
+    minuteLo,
+    minuteHi,
+    domWild: fields.dayOfMonth.length === 31,
+    dowWild: fields.dayOfWeek.length === 7,
+    nextHour,
+    nextMinute,
+  }
+  compiledCronCache.set(fields, compiled)
+  return compiled
+}
+
 /**
  * 输入：展开后的字段 + 起点时间。
  * 输出：严格晚于起点、第一个匹配的本地时刻，四年内无匹配返回 `null`。
@@ -188,14 +262,8 @@ export function explainCronError(expr: string): CronFieldError | undefined {
  *       窗口取四年而不是一年，保证 `0 0 29 2 *`（闰日）能算出下一次。
  */
 export function computeNextCronRun(fields: CronFields, from: Date): Date | null {
-  const minuteSet = new Set(fields.minute)
-  const hourSet = new Set(fields.hour)
-  const domSet = new Set(fields.dayOfMonth)
-  const monthSet = new Set(fields.month)
-  const dowSet = new Set(fields.dayOfWeek)
-
-  const domWild = fields.dayOfMonth.length === 31
-  const dowWild = fields.dayOfWeek.length === 7
+  const { monthMask, domMask, dowMask, hourMask, minuteLo, minuteHi, domWild, dowWild, nextHour, nextMinute } =
+    compileCronFields(fields)
 
   const t = new Date(from.getTime())
   t.setSeconds(0, 0)
@@ -205,9 +273,12 @@ export function computeNextCronRun(fields: CronFields, from: Date): Date | null 
   // 用分钟数当上限会让不可达表达式空转到五万多年。
   const limit = new Date(from.getTime())
   limit.setFullYear(limit.getFullYear() + 4)
-  while (t.getTime() <= limit.getTime()) {
-    if (!monthSet.has(t.getMonth() + 1)) {
-      t.setMonth(t.getMonth() + 1, 1)
+  const limitMs = limit.getTime()
+
+  while (t.getTime() <= limitMs) {
+    const month = t.getMonth()
+    if ((monthMask & (1 << (month + 1))) === 0) {
+      t.setMonth(month + 1, 1)
       t.setHours(0, 0, 0, 0)
       continue
     }
@@ -216,10 +287,10 @@ export function computeNextCronRun(fields: CronFields, from: Date): Date | null 
       domWild && dowWild
         ? true
         : domWild
-          ? dowSet.has(t.getDay())
+          ? (dowMask & (1 << t.getDay())) !== 0
           : dowWild
-            ? domSet.has(t.getDate())
-            : domSet.has(t.getDate()) || dowSet.has(t.getDay())
+            ? (domMask & (1 << t.getDate())) !== 0
+            : (domMask & (1 << t.getDate())) !== 0 || (dowMask & (1 << t.getDay())) !== 0
 
     if (!dayMatches) {
       t.setDate(t.getDate() + 1)
@@ -227,11 +298,12 @@ export function computeNextCronRun(fields: CronFields, from: Date): Date | null 
       continue
     }
 
-    if (!hourSet.has(t.getHours())) {
+    const hour = t.getHours()
+    if ((hourMask & (1 << hour)) === 0) {
       // 输入：当前时刻；输出：跳到下一个允许小时（同日无则次日零点）。预期：稀疏小时表不逐小时空转。
-      const nextHour = fields.hour.find((value) => value > t.getHours())
-      if (nextHour !== undefined) {
-        t.setHours(nextHour, 0, 0, 0)
+      const nh = nextHour[hour] ?? -1
+      if (nh !== -1) {
+        t.setHours(nh, 0, 0, 0)
       } else {
         t.setDate(t.getDate() + 1)
         t.setHours(0, 0, 0, 0)
@@ -239,13 +311,15 @@ export function computeNextCronRun(fields: CronFields, from: Date): Date | null 
       continue
     }
 
-    if (!minuteSet.has(t.getMinutes())) {
+    const minute = t.getMinutes()
+    const hasMinute = minute < 32 ? (minuteLo & (1 << minute)) !== 0 : (minuteHi & (1 << (minute - 32))) !== 0
+    if (!hasMinute) {
       // 输入：当前时刻；输出：跳到下一个允许分钟（同小时无则下一小时整点）。预期：稀疏分钟表不逐分钟空转。
-      const nextMinute = fields.minute.find((value) => value > t.getMinutes())
-      if (nextMinute !== undefined) {
-        t.setMinutes(nextMinute, 0)
+      const nm = nextMinute[minute] ?? -1
+      if (nm !== -1) {
+        t.setMinutes(nm, 0)
       } else {
-        t.setHours(t.getHours() + 1, 0, 0, 0)
+        t.setHours(hour + 1, 0, 0, 0)
       }
       continue
     }
@@ -283,6 +357,7 @@ const DAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Frid
  * 输出：常见模式的结构化描述，无法识别时回退 `raw`。
  */
 function parseCronHuman(cron: string): CronHuman {
+  if (parseCronExpression(cron) === null) return { kind: "raw", text: cron }
   const parts = cron.trim().split(/\s+/)
   if (parts.length !== 5) return { kind: "raw", text: cron }
   const [minute = "", hour = "", dayOfMonth = "", month = "", dayOfWeek = ""] = parts
@@ -414,8 +489,10 @@ export const DEFAULT_CRON_JITTER_CONFIG: CronJitterConfig = {
  * 预期：非 hex id 回退 0（无抖动）。
  */
 function jitterFrac(taskId: string): number {
-  const frac = Number.parseInt(taskId.slice(0, 8), 16) / 0x1_0000_0000
-  return Number.isFinite(frac) ? frac : 0
+  const match = /^[0-9a-fA-F]{1,8}/.exec(taskId)
+  if (match === null) return 0
+  const frac = Number.parseInt(match[0], 16) / 0x1_0000_0000
+  return Number.isFinite(frac) && frac >= 0 && frac < 1 ? frac : 0
 }
 
 /**

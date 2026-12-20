@@ -24,7 +24,7 @@ export const MAX_VISIBLE_DETAIL_TOOLS = 10
  * 预期：`visible.length + hidden === items.length`；上限小于 0 时按 0 处理。
  */
 export function capList<T>(items: readonly T[], max: number): { readonly visible: readonly T[]; readonly hidden: number } {
-  const limit = Math.max(0, Math.floor(max))
+  const limit = Number.isFinite(max) ? Math.max(0, Math.floor(max)) : 0
   if (items.length <= limit) return { visible: items, hidden: 0 }
   return { visible: items.slice(0, limit), hidden: items.length - limit }
 }

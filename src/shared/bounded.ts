@@ -7,18 +7,28 @@
  *       缓存类数据（统计、时区、面板）必须走这里，避免会话数量增长导致内存无界。
  */
 
+/** 输入：上限数值；输出：非负整数上限，非有限值收敛为 0。 */
+function normalizeLimit(max: number): number {
+  return Number.isFinite(max) ? Math.max(0, Math.floor(max)) : 0
+}
+
 /**
  * 输入：Map + key + value + 上限。
  * 输出：无。
  * 预期：重复 key 先删后插，刷新其顺序；超出上限时逐出最旧项。
  */
 export function setBounded<K, V>(map: Map<K, V>, key: K, value: V, max: number): void {
+  const limit = normalizeLimit(max)
+  if (limit === 0) {
+    map.clear()
+    return
+  }
   map.delete(key)
   map.set(key, value)
-  while (map.size > max) {
-    const oldest = map.keys().next().value
-    if (oldest === undefined) break
-    map.delete(oldest)
+  while (map.size > limit) {
+    const first = map.keys().next()
+    if (first.done) break
+    map.delete(first.value)
   }
 }
 
@@ -28,12 +38,17 @@ export function setBounded<K, V>(map: Map<K, V>, key: K, value: V, max: number):
  * 预期：重复元素不改变顺序；超出上限时逐出最旧元素。
  */
 export function addBounded<T>(set: Set<T>, value: T, max: number): void {
+  const limit = normalizeLimit(max)
+  if (limit === 0) {
+    set.clear()
+    return
+  }
   set.delete(value)
   set.add(value)
-  while (set.size > max) {
-    const oldest = set.values().next().value
-    if (oldest === undefined) break
-    set.delete(oldest)
+  while (set.size > limit) {
+    const first = set.values().next()
+    if (first.done) break
+    set.delete(first.value)
   }
 }
 
@@ -49,7 +64,7 @@ export class BoundedSet<T> {
   readonly #max: number
 
   constructor(max: number) {
-    this.#max = Math.max(1, Math.floor(max))
+    this.#max = Math.max(1, normalizeLimit(max))
   }
 
   has(value: T): boolean {

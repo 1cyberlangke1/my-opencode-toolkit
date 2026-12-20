@@ -61,11 +61,8 @@ function panelStats(stats: SessionStats, subagents: number): PanelData["stats"] 
 export async function listKnownModels(ctx: Plugin.Context): Promise<readonly KnownModelRef[]> {
   try {
     const listRes: unknown = await ctx.model.list()
-    const raw = Array.isArray(listRes)
-      ? listRes
-      : typeof listRes === "object" && listRes !== null && Array.isArray((listRes as Record<string, unknown>)["data"])
-      ? ((listRes as Record<string, unknown>)["data"] as unknown[])
-      : []
+    const rawData = Array.isArray(listRes) ? listRes : asRecord(listRes)?.["data"]
+    const raw = Array.isArray(rawData) ? rawData : []
     const result: KnownModelRef[] = []
     for (const item of raw) {
       const m = asRecord(item)

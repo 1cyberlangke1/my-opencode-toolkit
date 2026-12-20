@@ -16,6 +16,7 @@ export { visualWidth, truncate, padRight }
 
 /** 输入：未来剩余毫秒；输出：`37s` / `4m32s` / `1h2m3s`。预期：显示到秒。 */
 export function formatCountdown(ms: number): string {
+  if (!Number.isFinite(ms)) return "0s"
   const total = Math.max(0, Math.ceil(ms / 1000))
   const seconds = total % 60
   const minutes = Math.floor(total / 60) % 60
@@ -27,6 +28,7 @@ export function formatCountdown(ms: number): string {
 
 /** 输入：毫秒；输出：粗粒度相对时间，避免历史时间每秒抖动。 */
 function coarseDuration(ms: number): string {
+  if (!Number.isFinite(ms)) return "0s"
   const seconds = Math.max(0, Math.ceil(ms / 1000))
   if (seconds < 60) return `${seconds.toString()}s`
   const minutes = Math.floor(seconds / 60)
@@ -38,13 +40,16 @@ function coarseDuration(ms: number): string {
 
 /** 输入：毫秒时间戳；输出：`MM-DD HH:MM`（本地时区）。预期：一次性任务显示用。 */
 export function formatDateTime(ms: number): string {
+  if (!Number.isFinite(ms)) return "--"
   const at = new Date(ms)
+  if (!Number.isFinite(at.getTime())) return "--"
   const pad = (value: number): string => value.toString().padStart(2, "0")
   return `${pad(at.getMonth() + 1)}-${pad(at.getDate())} ${pad(at.getHours())}:${pad(at.getMinutes())}`
 }
 
 /** 输入：过去的时间戳 + 当前时间；输出：`2m` / `3h` 这类相对时间。 */
 export function formatAgo(timestamp: number, now: number): string {
+  if (!Number.isFinite(timestamp) || !Number.isFinite(now)) return "0s"
   return coarseDuration(Math.max(0, now - timestamp))
 }
 
@@ -55,6 +60,7 @@ export { formatTokens } from "../shared/format.ts"
  * 输出：紧凑人类可读文本，例如 `30s`、`5m`、`1h`、`1h30m`、`1h1m5s`。
  */
 export function formatIntervalSeconds(seconds: number): string {
+  if (!Number.isFinite(seconds)) return "0s"
   const total = Math.max(0, Math.floor(seconds))
   const sec = total % 60
   const min = Math.floor(total / 60) % 60

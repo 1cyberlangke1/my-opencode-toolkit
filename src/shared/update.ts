@@ -2,6 +2,8 @@ import { spawn } from "node:child_process"
 import type { Readable } from "node:stream"
 import { stripVTControlCharacters } from "node:util"
 
+import { truncate } from "./format.ts"
+import { capTimerDelay } from "./timer.ts"
 import { PLUGIN_PACKAGE, PLUGIN_VERSION } from "./version.ts"
 
 /** registry 查询超时；超时后按“无法检查更新”处理。 */
@@ -159,11 +161,14 @@ async function runUpdateCheck(input: {
   const { currentVersion, current } = input
   const controller = new AbortController()
   let timer: ReturnType<typeof setTimeout> | undefined
+  const rawTimeout = input.timeoutMs ?? UPDATE_CHECK_TIMEOUT_MS
+  const timeoutMs =
+    Number.isFinite(rawTimeout) && rawTimeout > 0 ? capTimerDelay(rawTimeout) : UPDATE_CHECK_TIMEOUT_MS
   const timeout = new Promise<never>((_resolve, reject) => {
     timer = setTimeout(() => {
       controller.abort()
       reject(new Error("update check timed out"))
-    }, input.timeoutMs ?? UPDATE_CHECK_TIMEOUT_MS)
+    }, timeoutMs)
   })
 
   try {
@@ -337,5 +342,5 @@ function cleanProgressLine(value: string): string {
   const text = stripVTControlCharacters(value)
     .replace(/\s+/g, " ")
     .trim()
-  return text.length > 240 ? `${text.slice(0, 237)}...` : text
+  return truncate(text, 240, 3)
 }

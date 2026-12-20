@@ -11,7 +11,7 @@ import type { TextareaRenderable } from "@opentui/core"
 import { createMemo, createSignal, For, Show } from "solid-js"
 
 import { resolveMessages } from "../../i18n/index.ts"
-import { bindKeys, displayWidth, fitSingleLine, FocusTextarea } from "./ui-kit.tsx"
+import { bindKeys, displayWidth, fitSingleLine, FocusTextarea, type KeyCommandSpec } from "./ui-kit.tsx"
 
 export type UnifiedSelectOption<V extends string = string> = {
   readonly title: string
@@ -123,12 +123,31 @@ function applyCompactCentered(context: Context): void {
   context.ui.dialog.set({ size: "medium", centered: true })
 }
 
+function DialogShell(props: {
+  readonly context: Context
+  readonly title: string
+  readonly width: number
+  readonly onClose: () => void
+  readonly hint?: string
+  readonly children: unknown
+}) {
+  return (
+    <box flexDirection="column" gap={1} paddingLeft={1} paddingRight={1} paddingBottom={1} width="100%">
+      <DialogHeader context={props.context} title={props.title} width={props.width} onClose={props.onClose} />
+      {props.children as never}
+      <Show when={props.hint !== undefined}>
+        <DialogFooter context={props.context} text={props.hint ?? ""} />
+      </Show>
+    </box>
+  )
+}
+
 function runUnifiedDialog<T>(
   context: Context,
   shouldClear: (value: T) => boolean,
   render: (ctx: {
     readonly finish: (value: T) => void
-    readonly isSettled: () => boolean
+    readonly bindModal: (entries: (copy: ReturnType<typeof resolveMessages>["dialog"]) => readonly KeyCommandSpec[]) => void
     readonly dk: () => ReturnType<typeof resolveMessages>["dialog"]
     readonly width: () => number
   }) => unknown,
@@ -145,8 +164,19 @@ function runUnifiedDialog<T>(
     }
     const dk = () => resolveMessages(undefined).dialog
     const width = () => resolveDialogWidth(context)
+    const bindModal = (entries: (copy: ReturnType<typeof resolveMessages>["dialog"]) => readonly KeyCommandSpec[]) => {
+      context.keymap.layer(() => {
+        const copy = dk()
+        return {
+          mode: "modal",
+          enabled: !settled,
+          priority: 30,
+          commands: bindKeys(copy.groupDialog, entries(copy)),
+        }
+      })
+    }
     context.ui.dialog.show(() =>
-      render({ finish, isSettled: () => settled, dk, width }) as ReturnType<
+      render({ finish, bindModal, dk, width }) as ReturnType<
         Parameters<Context["ui"]["dialog"]["show"]>[0]
       >,
     )
@@ -212,7 +242,7 @@ export function showUnifiedSelect<V extends string>(
   return runUnifiedDialog<V | undefined>(
     context,
     (value) => value === undefined,
-    ({ finish, isSettled, dk, width }) => {
+    ({ finish, bindModal, dk, width }) => {
       const [cursor, setCursor] = createSignal(initialIndex)
       const [hoveredIdx, setHoveredIdx] = createSignal<number | undefined>(undefined)
       const [query, setQuery] = createSignal("")
@@ -233,29 +263,21 @@ export function showUnifiedSelect<V extends string>(
       const moveDown = () =>
         setCursor((idx) => Math.min(Math.max(0, filtered().length - 1), idx + 1))
 
-      context.keymap.layer(() => {
-        const copy = dk()
-        return {
-          mode: "modal",
-          enabled: !isSettled(),
-          priority: 30,
-          commands: bindKeys(copy.groupDialog, [
-            ["up", copy.keyUp, moveUp],
-            ...(searchable ? [] : ([["k", copy.keyUp, moveUp]] as const)),
-            ["down", copy.keyDown, moveDown],
-            ...(searchable ? [] : ([["j", copy.keyDown, moveDown]] as const)),
-            [
-              "enter",
-              copy.keySelect,
-              () => {
-                const item = filtered()[cursor()]
-                if (item !== undefined) finish(item.value)
-              },
-            ],
-            ["escape", copy.keyClose, () => { finish(undefined); }],
-          ]),
-        }
-      })
+      bindModal((copy) => [
+        ["up", copy.keyUp, moveUp],
+        ...(searchable ? [] : ([["k", copy.keyUp, moveUp]] as const)),
+        ["down", copy.keyDown, moveDown],
+        ...(searchable ? [] : ([["j", copy.keyDown, moveDown]] as const)),
+        [
+          "enter",
+          copy.keySelect,
+          () => {
+            const item = filtered()[cursor()]
+            if (item !== undefined) finish(item.value)
+          },
+        ],
+        ["escape", copy.keyClose, () => { finish(undefined); }],
+      ])
 
       const listHeight = () =>
         Math.max(
@@ -266,8 +288,13 @@ export function showUnifiedSelect<V extends string>(
           ),
         )
       return (
-        <box flexDirection="column" gap={1} paddingLeft={1} paddingRight={1} paddingBottom={1} width="100%">
-          <DialogHeader context={context} title={options.title} width={width()} onClose={() => { finish(undefined); }} />
+        <DialogShell
+          context={context}
+          title={options.title}
+          width={width()}
+          onClose={() => { finish(undefined); }}
+          hint={options.hint ?? dk().selectHint}
+        >
           <Show when={options.description !== undefined && options.description.length > 0}>
             <box paddingLeft={1} paddingRight={1}>
               <text fg={theme().text.muted} wrapMode="word" selectable={false}>
@@ -397,8 +424,7 @@ export function showUnifiedSelect<V extends string>(
               </For>
             </Show>
           </scrollbox>
-          <DialogFooter context={context} text={options.hint ?? dk().selectHint} />
-        </box>
+        </DialogShell>
       )
     },
   )
@@ -412,27 +438,24 @@ export function showUnifiedPrompt(
   return runUnifiedDialog<string | undefined>(
     context,
     (value) => value === undefined,
-    ({ finish, isSettled, dk, width }) => {
+    ({ finish, bindModal, dk, width }) => {
       const [textValue, setTextValue] = createSignal(options.value ?? "")
       let inputRef: TextareaRenderable | undefined
       const theme = () => context.theme
 
-      context.keymap.layer(() => {
-        const copy = dk()
-        return {
-          mode: "modal",
-          enabled: !isSettled(),
-          priority: 30,
-          commands: bindKeys(copy.groupDialog, [
-            ["enter", copy.keyCommit, () => { finish(inputRef?.plainText ?? textValue()); }],
-            ["escape", copy.keyCancelEdit, () => { finish(undefined); }],
-          ]),
-        }
-      })
+      bindModal((copy) => [
+        ["enter", copy.keyCommit, () => { finish(inputRef?.plainText ?? textValue()) }],
+        ["escape", copy.keyCancelEdit, () => { finish(undefined) }],
+      ])
 
       return (
-        <box flexDirection="column" gap={1} paddingLeft={1} paddingRight={1} paddingBottom={1} width="100%">
-          <DialogHeader context={context} title={options.title} width={width()} onClose={() => { finish(undefined); }} />
+        <DialogShell
+          context={context}
+          title={options.title}
+          width={width()}
+          onClose={() => { finish(undefined) }}
+          hint={options.hint ?? dk().promptHint}
+        >
           <Show when={options.description !== undefined && options.description.length > 0}>
             <box paddingLeft={1} paddingRight={1}>
               <text fg={theme().text.muted} wrapMode="word" selectable={false}>
@@ -458,8 +481,7 @@ export function showUnifiedPrompt(
               onChange={setTextValue}
             />
           </box>
-          <DialogFooter context={context} text={options.hint ?? dk().promptHint} />
-        </box>
+        </DialogShell>
       )
     },
   )
@@ -473,34 +495,27 @@ export function showUnifiedConfirm(
   return runUnifiedDialog<boolean>(
     context,
     (value) => !value,
-    ({ finish, isSettled, dk, width }) => {
+    ({ finish, bindModal, dk, width }) => {
       const [selected, setSelected] = createSignal<"confirm" | "cancel">("cancel")
       const theme = () => context.theme
 
-      context.keymap.layer(() => {
-        const copy = dk()
-        return {
-          mode: "modal",
-          enabled: !isSettled(),
-          priority: 30,
-          commands: bindKeys(copy.groupDialog, [
-            ["left", copy.keyPrev, () => setSelected("confirm")],
-            ["right", copy.keyNext, () => setSelected("cancel")],
-            [
-              "tab",
-              copy.keyToggle,
-              () => setSelected((cur) => (cur === "confirm" ? "cancel" : "confirm")),
-            ],
-            ["enter", copy.keyConfirm, () => { finish(selected() === "confirm"); }],
-            ["escape", copy.keyCancelEdit, () => { finish(false); }],
-          ]),
-        }
-      })
+      bindModal((copy) => [
+        ["left", copy.keyPrev, () => setSelected("confirm")],
+        ["right", copy.keyNext, () => setSelected("cancel")],
+        ["tab", copy.keyToggle, () => setSelected((cur) => (cur === "confirm" ? "cancel" : "confirm"))],
+        ["enter", copy.keyConfirm, () => { finish(selected() === "confirm") }],
+        ["escape", copy.keyCancelEdit, () => { finish(false) }],
+      ])
 
       const dialogCopy = dk()
       return (
-        <box flexDirection="column" gap={1} paddingLeft={1} paddingRight={1} paddingBottom={1} width="100%">
-          <DialogHeader context={context} title={options.title} width={width()} onClose={() => { finish(false); }} />
+        <DialogShell
+          context={context}
+          title={options.title}
+          width={width()}
+          onClose={() => { finish(false) }}
+          hint={options.hint ?? dialogCopy.confirmHint}
+        >
           <box paddingLeft={1} paddingRight={1}>
             <text fg={theme().text.base} wrapMode="word" selectable={false}>
               {options.message}
@@ -512,18 +527,17 @@ export function showUnifiedConfirm(
               label={options.confirmLabel ?? dialogCopy.ok}
               active={selected() === "confirm"}
               accent={options.danger === true ? "danger" : "success"}
-              onPress={() => { finish(true); }}
+              onPress={() => { finish(true) }}
             />
             <DialogButton
               context={context}
               label={options.cancelLabel ?? dialogCopy.cancel}
               active={selected() === "cancel"}
               mutedWhenIdle
-              onPress={() => { finish(false); }}
+              onPress={() => { finish(false) }}
             />
           </box>
-          <DialogFooter context={context} text={options.hint ?? dialogCopy.confirmHint} />
-        </box>
+        </DialogShell>
       )
     },
   )
@@ -537,27 +551,23 @@ export function showUnifiedAlert(
   return runUnifiedDialog<undefined>(
     context,
     () => true,
-    ({ finish, isSettled, dk, width }) => {
-      const theme = () => context.theme
-      context.keymap.layer(() => {
-        const copy = dk()
-        return {
-          mode: "modal",
-          enabled: !isSettled(),
-          priority: 30,
-          commands: bindKeys(copy.groupDialog, [
-            ["enter", copy.ok, () => { finish(undefined) }],
-            ["escape", copy.keyClose, () => { finish(undefined) }],
-          ]),
-        }
-      })
+    ({ finish, bindModal, dk, width }) => {
+      bindModal((copy) => [
+        ["enter", copy.ok, () => { finish(undefined) }],
+        ["escape", copy.keyClose, () => { finish(undefined) }],
+      ])
 
       const dialogCopy = dk()
       return (
-        <box flexDirection="column" gap={1} paddingLeft={1} paddingRight={1} paddingBottom={1} width="100%">
-          <DialogHeader context={context} title={options.title} width={width()} onClose={() => { finish(undefined) }} />
+        <DialogShell
+          context={context}
+          title={options.title}
+          width={width()}
+          onClose={() => { finish(undefined) }}
+          hint={options.hint ?? dialogCopy.alertHint}
+        >
           <box paddingLeft={1} paddingRight={1}>
-            <text fg={theme().text.base} wrapMode="word" selectable={false}>
+            <text fg={context.theme.text.base} wrapMode="word" selectable={false}>
               {options.message}
             </text>
           </box>
@@ -568,8 +578,7 @@ export function showUnifiedAlert(
               onPress={() => { finish(undefined) }}
             />
           </box>
-          <DialogFooter context={context} text={options.hint ?? dialogCopy.alertHint} />
-        </box>
+        </DialogShell>
       )
     },
   ).then(() => undefined)
@@ -609,15 +618,12 @@ export function showUnifiedProgress(
       return current === undefined ? undefined : formatProgressBar(current, barCells())
     }
     return (
-      <box flexDirection="column" gap={1} paddingLeft={1} paddingRight={1} paddingBottom={1} width="100%">
-        <DialogHeader
-          context={context}
-          title={title}
-          width={width()}
-          onClose={() => {
-            context.ui.dialog.clear()
-          }}
-        />
+      <DialogShell
+        context={context}
+        title={title}
+        width={width()}
+        onClose={() => { context.ui.dialog.clear() }}
+      >
         <box paddingLeft={1} paddingRight={1}>
           <text fg={context.theme.text.muted} wrapMode="word" selectable={false}>
             {message()}
@@ -636,7 +642,7 @@ export function showUnifiedProgress(
             </box>
           )}
         </Show>
-      </box>
+      </DialogShell>
     )
   })
   applyCompactCentered(context)

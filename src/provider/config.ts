@@ -82,10 +82,17 @@ export async function loadCustomProviders(
       for (const [modelID, rawModel] of Object.entries(rawModels)) {
         if (!isRecord(rawModel)) continue
         const modelName = typeof rawModel["name"] === "string" ? rawModel["name"] : modelID
-        const limit = isRecord(rawModel["limit"])
+        const rawLimit = rawModel["limit"]
+        const limit = isRecord(rawLimit)
           ? {
-              context: typeof rawModel["limit"]["context"] === "number" ? rawModel["limit"]["context"] : 128000,
-              output: typeof rawModel["limit"]["output"] === "number" ? rawModel["limit"]["output"] : 4096,
+              context:
+                typeof rawLimit["context"] === "number" && Number.isFinite(rawLimit["context"]) && rawLimit["context"] > 0
+                  ? rawLimit["context"]
+                  : 128000,
+              output:
+                typeof rawLimit["output"] === "number" && Number.isFinite(rawLimit["output"]) && rawLimit["output"] > 0
+                  ? rawLimit["output"]
+                  : 4096,
             }
           : { context: 128000, output: 4096 }
         const capabilities = isRecord(rawModel["capabilities"])

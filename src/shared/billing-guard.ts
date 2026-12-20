@@ -163,21 +163,22 @@ function nextTransitionAt(now: number, windows: readonly BillingTimeWindow[]): n
   if (windows.length === 0) return undefined
   let best: number | undefined
   const todayUtc0 = dayMinuteEpoch(now, 0)
+  const baseUtcDay = new Date(todayUtc0).getUTCDay()
   for (const window of windows) {
+    const days = window.daysOfWeek
     for (let dayOffset = -1; dayOffset <= 8; dayOffset += 1) {
-      const baseDay = todayUtc0 + dayOffset * MINUTES_PER_DAY * 60_000
-      if (window.daysOfWeek !== undefined) {
-        const startDay = new Date(baseDay).getUTCDay()
-        if (!window.daysOfWeek.includes(startDay)) continue
+      if (days !== undefined) {
+        const startDay = (baseUtcDay + dayOffset + 7) % 7
+        if (!days.includes(startDay)) continue
       }
+      const baseDay = todayUtc0 + dayOffset * MINUTES_PER_DAY * 60_000
       const startEpoch = baseDay + window.startMinuteUtc * 60_000
       const endEpoch =
         window.startMinuteUtc < window.endMinuteUtc
           ? baseDay + window.endMinuteUtc * 60_000
           : baseDay + (MINUTES_PER_DAY + window.endMinuteUtc) * 60_000
-      for (const candidate of [startEpoch, endEpoch]) {
-        if (candidate > now && (best === undefined || candidate < best)) best = candidate
-      }
+      if (startEpoch > now && (best === undefined || startEpoch < best)) best = startEpoch
+      if (endEpoch > now && (best === undefined || endEpoch < best)) best = endEpoch
     }
   }
   return best
@@ -228,12 +229,13 @@ export function evaluateBillingGuard(input: BillingGuardInput): BillingGuardStat
 
   const timeWindows: BillingTimeState[] = []
   const cliffs: BillingCliffState[] = []
-  const ttlRules = rules.filter(
-    (rule): rule is BillingCacheTtlRule => rule.kind === "cache-ttl" && billingRuleMatches(rule, model),
-  )
+  const ttlRules: BillingCacheTtlRule[] = []
 
   for (const rule of rules) {
-    if (rule.kind === "time-window" && billingRuleMatches(rule, model)) {
+    if (!billingRuleMatches(rule, model)) continue
+    if (rule.kind === "cache-ttl") {
+      ttlRules.push(rule)
+    } else if (rule.kind === "time-window") {
       const activeWindow = rule.windows.find((window) => isInBillingWindow(now, window))
       const transition = nextTransitionAt(now, rule.windows)
       timeWindows.push({
@@ -245,7 +247,7 @@ export function evaluateBillingGuard(input: BillingGuardInput): BillingGuardStat
         secondsToNextTransition:
           transition === undefined ? undefined : Math.max(0, Math.floor((transition - now) / 1000)),
       })
-    } else if (rule.kind === "context-cliff" && billingRuleMatches(rule, model)) {
+    } else {
       const ratio = rule.thresholdTokens > 0 ? estimated / rule.thresholdTokens : 0
       const approachingRatio = rule.approachingRatio ?? DEFAULT_APPROACHING_RATIO
       cliffs.push({
