@@ -7,7 +7,9 @@ import { resolveMessages } from "../src/i18n/index.ts"
 import { DEFAULT_SETTINGS, type Settings } from "../src/shared/settings.ts"
 import {
   buildSubagentModelPickerItems,
+  clampViewportOffset,
   showSubagentModelsDialog,
+  toggleFilteredModels,
   toggleSelectedModel,
 } from "../src/tui/settings/subagent-models-dialog.tsx"
 import { buildSettingsTabs } from "../src/tui/settings/tabs.ts"
@@ -37,13 +39,13 @@ function findPosition(frame: string, needle: string): { readonly col: number; re
   throw new Error(`Needle not found in frame: ${needle}\n${frame}`)
 }
 
-async function createDialogHarness() {
+async function createDialogHarness(height = 24) {
   const layers: (() => LayerSpec)[] = []
   let clears = 0
   const [content, setContent] = createSignal<(() => JSX.Element) | undefined>(undefined)
 
   const context = {
-    renderer: { width: 88, height: 24 },
+    renderer: { width: 96, height },
     theme: {
       text: {
         base: "#ffffff",
@@ -85,7 +87,7 @@ async function createDialogHarness() {
         <Show when={content()}>{(render) => render()()}</Show>
       </box>
     ),
-    { width: 88, height: 24 },
+    { width: 96, height },
   )
 
   const press = (bind: string): boolean => {
@@ -107,30 +109,42 @@ async function createDialogHarness() {
 }
 
 describe("subagent-models-dialog helpers & settings tab wiring", () => {
-  test("merges live models with unavailable saved entries without duplicates", () => {
+  test("merges live models with unavailable saved entries, pinning selected models first", () => {
     const items = buildSubagentModelPickerItems(
       [
-        { providerID: "openai", id: "gpt-5.4-mini", name: "GPT-5.4 Mini" },
         { providerID: "google", id: "gemini-2.5-flash", name: "gemini-2.5-flash" },
+        { providerID: "openai", id: "gpt-5.4-mini", name: "GPT-5.4 Mini" },
       ],
       ["OpenAI/GPT-5.4-Mini", "legacy/old-model"],
       "当前不可用",
     )
     expect(items).toEqual([
       { ref: "openai/gpt-5.4-mini", detail: "GPT-5.4 Mini" },
-      { ref: "google/gemini-2.5-flash", detail: "" },
       { ref: "legacy/old-model", detail: "当前不可用", unavailable: true },
+      { ref: "google/gemini-2.5-flash", detail: "" },
     ])
   })
 
-  test("toggles selected models case-insensitively", () => {
+  test("toggles individual and filtered model selections case-insensitively", () => {
     const added = toggleSelectedModel([], "openai/gpt-5.4-mini")
     expect(added).toEqual(["openai/gpt-5.4-mini"])
     const removed = toggleSelectedModel(added, "OpenAI/GPT-5.4-Mini")
     expect(removed).toEqual([])
+
+    const batchAdded = toggleFilteredModels(["anthropic/claude-haiku-4-5"], ["openai/gpt-5.4-mini", "google/gemini-2.5-flash"])
+    expect(batchAdded).toEqual(["anthropic/claude-haiku-4-5", "openai/gpt-5.4-mini", "google/gemini-2.5-flash"])
+    const batchRemoved = toggleFilteredModels(batchAdded, ["OPENAI/GPT-5.4-MINI", "google/gemini-2.5-flash"])
+    expect(batchRemoved).toEqual(["anthropic/claude-haiku-4-5"])
   })
 
-  test("features tab exposes subagentModelGuard toggle (default OFF) and picker row", async () => {
+  test("clamps viewport offset to keep cursor visible", () => {
+    expect(clampViewportOffset(0, 0, 50, 8)).toBe(0)
+    expect(clampViewportOffset(9, 0, 50, 8)).toBe(2)
+    expect(clampViewportOffset(1, 5, 50, 8)).toBe(1)
+    expect(clampViewportOffset(49, 0, 50, 8)).toBe(42)
+  })
+
+  test("features tab exposes subagentModelGuard toggle (default OFF), picker row, and prune toggle (default ON)", async () => {
     let current: Settings = DEFAULT_SETTINGS
     let manageCalls = 0
     const copy = resolveMessages("zh")
@@ -191,7 +205,7 @@ describe("subagent-models-dialog helpers & settings tab wiring", () => {
 })
 
 describe("showSubagentModelsDialog OpenTUI E2E", () => {
-  test("supports keyboard toggle, mouse toggle, clear button, and Ctrl+S save", async () => {
+  test("supports pinned selection, Tab filter, Ctrl+A toggle all, prune unavailable button, and Ctrl+S save", async () => {
     const h = await createDialogHarness()
     try {
       const copy = resolveMessages("zh")
@@ -207,62 +221,76 @@ describe("showSubagentModelsDialog OpenTUI E2E", () => {
       await h.app.renderOnce()
       const frame0 = h.app.captureCharFrame()
       expect(frame0).toContain("选择允许的子代理模型")
-      expect(frame0).toContain("[○] openai/gpt-5.4-mini")
-      expect(frame0).toContain("[●] legacy/offline-model")
+      // 初始已选的 offline 模型置顶，且显示一键清理不可用按钮
+      expect(frame0).toContain("▸ [●] legacy/offline-model")
+      expect(frame0).toContain("[ 清理不可用 (1) ]")
       expect(frame0).toContain("[ 保存 (1) ]")
 
-      // 键盘 Enter 勾选第一项 openai/gpt-5.4-mini
-      expect(h.press("enter")).toBe(true)
+      // Tab 切到「仅看已选」，只显示 legacy/offline-model
+      expect(h.press("tab")).toBe(true)
       await h.app.renderOnce()
-      const frame1 = h.app.captureCharFrame()
-      expect(frame1).toContain("[●] openai/gpt-5.4-mini")
-      expect(frame1).toContain("[ 保存 (2) ]")
+      const frameTab = h.app.captureCharFrame()
+      expect(frameTab).toContain("[仅看已选]")
+      expect(frameTab).toContain("legacy/offline-model")
+      expect(frameTab).not.toContain("openai/gpt-5.4-mini")
 
-      // 鼠标单击勾选第二项 google/gemini-2.5-flash
-      const flashPos = findPosition(frame1, "google/gemini-2.5-flash")
-      await h.app.mockMouse.click(flashPos.col, flashPos.row)
+      // 再按 Tab 切回「全部」
+      expect(h.press("tab")).toBe(true)
       await h.app.renderOnce()
-      const frame2 = h.app.captureCharFrame()
-      expect(frame2).toContain("[●] google/gemini-2.5-flash")
-      expect(frame2).toContain("[ 保存 (3) ]")
+      expect(h.app.captureCharFrame()).toContain("[全部]")
 
-      // 点击「清空」再重新用键盘选回第一项
-      const clearPos = findPosition(frame2, "[ 清空 ]")
-      await h.app.mockMouse.click(clearPos.col + 2, clearPos.row)
+      // Ctrl+A 全选当前筛选结果（3 项全选）
+      expect(h.press("ctrl+a")).toBe(true)
       await h.app.renderOnce()
-      expect(h.app.captureCharFrame()).toContain("[ 保存 (0) ]")
+      const frameAll = h.app.captureCharFrame()
+      expect(frameAll).toContain("[ 保存 (3) ]")
 
-      expect(h.press("up")).toBe(true)
-      expect(h.press("enter")).toBe(true)
+      // 点击「清理不可用 (1)」移除离线模型，保留 2 个在线模型
+      const prunePos = findPosition(frameAll, "[ 清理不可用 (1) ]")
+      await h.app.mockMouse.click(prunePos.col + 2, prunePos.row)
       await h.app.renderOnce()
-      expect(h.app.captureCharFrame()).toContain("[ 保存 (1) ]")
+      const framePruned = h.app.captureCharFrame()
+      expect(framePruned).toContain("[ 保存 (2) ]")
+      expect(framePruned).not.toContain("清理不可用")
 
-      // Ctrl+S 保存并返回选中列表
+      // Ctrl+S 保存并返回剩余 2 个在线模型
       expect(h.press("ctrl+s")).toBe(true)
       const result = await promise
-      expect(result).toEqual(["openai/gpt-5.4-mini"])
+      expect(result).toEqual(["openai/gpt-5.4-mini", "google/gemini-2.5-flash"])
     } finally {
       h.app.renderer.destroy()
     }
   })
 
-  test("Esc cancels without returning changes and clears dialog", async () => {
-    const h = await createDialogHarness()
+  test("windowed viewport follows PageDown/PageUp across large model lists", async () => {
+    const h = await createDialogHarness(18)
     try {
+      const models = Array.from({ length: 40 }, (_, i) => ({
+        providerID: "openrouter",
+        id: `model-${String(i).padStart(2, "0")}`,
+        name: `Model ${String(i)}`,
+      }))
       const promise = showSubagentModelsDialog(h.context, {
         copy: resolveMessages("en"),
-        availableModels: [{ providerID: "openai", id: "gpt-5.4-mini", name: "GPT-5.4 Mini" }],
+        availableModels: models,
         selected: [],
       })
 
       await h.app.renderOnce()
-      expect(h.press("enter")).toBe(true)
+      const frame0 = h.app.captureCharFrame()
+      expect(frame0).toContain("openrouter/model-00")
+      expect(frame0).not.toContain("openrouter/model-39")
+
+      // 连续 PageDown 翻页，视口自动跟随滚动并显示后续模型
+      expect(h.press("pagedown")).toBe(true)
+      expect(h.press("pagedown")).toBe(true)
       await h.app.renderOnce()
-      expect(h.app.captureCharFrame()).toContain("[ Save (1) ]")
+      const frameDown = h.app.captureCharFrame()
+      expect(frameDown).not.toContain("openrouter/model-00")
+      expect(frameDown).toContain("openrouter/model-06")
 
       expect(h.press("escape")).toBe(true)
-      const result = await promise
-      expect(result).toBeUndefined()
+      expect(await promise).toBeUndefined()
       expect(h.getClears()).toBeGreaterThanOrEqual(1)
     } finally {
       h.app.renderer.destroy()

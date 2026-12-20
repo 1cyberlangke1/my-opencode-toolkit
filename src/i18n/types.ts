@@ -62,6 +62,11 @@ export type Messages = {
     readonly subagentModelGuardEmpty: string
     readonly subagentModelGuardUnavailable: string
     readonly subagentModelGuardLoadFailed: string
+    readonly subagentModelGuardFilterAll: string
+    readonly subagentModelGuardFilterSelected: string
+    readonly subagentModelGuardToggleAllKey: string
+    readonly subagentModelGuardPruneBtn: (count: number) => string
+    readonly subagentModelGuardSavedWhileOff: string
     /** 时间感知子菜单。 */
     readonly time: string
     readonly timeMode: string

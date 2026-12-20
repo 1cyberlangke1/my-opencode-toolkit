@@ -7,6 +7,8 @@ import type { SessionRoles } from "../shared/session-role.ts"
 import type { SubagentModelGuardSettings } from "../shared/settings.ts"
 
 const MAX_TRACKED_SESSIONS = 1024
+/** 提供商可用模型列表短缓存 TTL；收到 model.updated / provider.updated 事件会立即失效。 */
+const DEFAULT_AVAILABLE_MODELS_TTL_MS = 10_000
 
 /** 子代理模型守卫句柄。 */
 export type SubagentModelGuardHandle = {
@@ -18,6 +20,8 @@ export type SubagentModelGuardHandle = {
     readonly sessionID: string
     readonly input: unknown
   }) => Promise<void>
+  /** 收到 model.updated / provider.updated 事件时立即失效可用模型短缓存。 */
+  readonly invalidateAvailableModels: () => void
   /** 会话删除时释放追踪状态。 */
   readonly forget: (sessionID: string) => void
   /** 插件卸载时释放所有状态。 */
@@ -35,6 +39,11 @@ export type PolicyNoticeChanges = {
 type SessionPolicyState = {
   readonly allowedModels: readonly string[]
   readonly hash: string
+}
+
+type AvailableModelsCacheEntry = {
+  readonly baseSet: ReadonlySet<string>
+  readonly at: number
 }
 
 /** 去除模型引用首尾空白。 */
@@ -67,6 +76,39 @@ export function isModelAllowed(candidate: string, allowedModels: readonly string
   return false
 }
 
+function toAvailableBaseSet(refs: readonly string[] | undefined): ReadonlySet<string> | undefined {
+  if (refs === undefined || refs.length === 0) return undefined
+  const set = new Set<string>()
+  for (const ref of refs) {
+    const base = stripModelVariant(normalizeModelRef(ref)).toLowerCase()
+    if (base.length > 0) set.add(base)
+  }
+  return set.size > 0 ? set : undefined
+}
+
+function pruneWithBaseSet(
+  allowedModels: readonly string[],
+  availableBaseSet: ReadonlySet<string> | undefined,
+): {
+  readonly effective: readonly string[]
+  readonly pruned: readonly string[]
+} {
+  if (availableBaseSet === undefined || availableBaseSet.size === 0) {
+    return { effective: [...allowedModels], pruned: [] }
+  }
+  const effective: string[] = []
+  const pruned: string[] = []
+  for (const entry of allowedModels) {
+    const base = stripModelVariant(normalizeModelRef(entry)).toLowerCase()
+    if (base.length > 0 && availableBaseSet.has(base)) {
+      effective.push(entry)
+    } else {
+      pruned.push(entry)
+    }
+  }
+  return { effective, pruned }
+}
+
 /**
  * 输入：用户配置的白名单与当前提供商实际可用模型列表（`providerID/modelID`）。
  * 输出：过滤后的有效白名单与被移除的不可用模型列表。
@@ -80,29 +122,7 @@ export function pruneUnavailableAllowedModels(
   readonly effective: readonly string[]
   readonly pruned: readonly string[]
 } {
-  if (availableModelRefs === undefined || availableModelRefs.length === 0) {
-    return { effective: [...allowedModels], pruned: [] }
-  }
-  const availableBaseSet = new Set<string>()
-  for (const ref of availableModelRefs) {
-    const base = stripModelVariant(normalizeModelRef(ref)).toLowerCase()
-    if (base.length > 0) availableBaseSet.add(base)
-  }
-  if (availableBaseSet.size === 0) {
-    return { effective: [...allowedModels], pruned: [] }
-  }
-
-  const effective: string[] = []
-  const pruned: string[] = []
-  for (const entry of allowedModels) {
-    const base = stripModelVariant(normalizeModelRef(entry)).toLowerCase()
-    if (base.length > 0 && availableBaseSet.has(base)) {
-      effective.push(entry)
-    } else {
-      pruned.push(entry)
-    }
-  }
-  return { effective, pruned }
+  return pruneWithBaseSet(allowedModels, toAvailableBaseSet(availableModelRefs))
 }
 
 /**
@@ -321,6 +341,7 @@ function hashModelList(models: readonly string[]): string {
  *
  * - 关闭或白名单为空时完全零注入、零拦截，与原生 OpenCode 行为一致；
  * - 默认开启 `pruneUnavailableModels`：自动剔除当前提供商列表中已下架或不可用的模型；
+ *   内置 10s 短缓存 + `invalidateAvailableModels()` 事件即时失效，热路径零重复 RPC 往返；
  * - 开启后在主会话 prompt 边界按需追加一次性/变更后的尾部 synthetic 提示，明确说明新增与删除的模型，
  *   不改写 system prompt 或工具定义，不破坏前缀缓存；
  * - 在 `execute.before` 对 `subagent` 工具做硬校验，不静默改写参数，而是抛出 `Error`（由 SDK 包装为 `Tool.Error`）并返回完整白名单供主代理重试。
@@ -330,10 +351,25 @@ export function createSubagentModelGuard(deps: {
   readonly roles: SessionRoles
   readonly readSettings: () => Promise<SubagentModelGuardSettings>
   readonly listAvailableModelRefs?: () => Promise<readonly string[] | undefined>
+  readonly availableModelsTtlMs?: number
 }): SubagentModelGuardHandle {
   const { ctx, roles, readSettings } = deps
   const getAvailableModelRefs = deps.listAvailableModelRefs ?? (() => readAvailableModelRefs(ctx))
+  const ttlMs = deps.availableModelsTtlMs ?? DEFAULT_AVAILABLE_MODELS_TTL_MS
   const lastNotified = new Map<string, SessionPolicyState>()
+  let availableCache: AvailableModelsCacheEntry | undefined
+
+  const getAvailableBaseSet = async (): Promise<ReadonlySet<string> | undefined> => {
+    const now = Date.now()
+    if (ttlMs > 0 && availableCache !== undefined && now - availableCache.at < ttlMs) {
+      return availableCache.baseSet
+    }
+    const baseSet = toAvailableBaseSet(await getAvailableModelRefs())
+    if (baseSet !== undefined && ttlMs > 0) {
+      availableCache = { baseSet, at: now }
+    }
+    return baseSet
+  }
 
   const resolveEffective = async (
     settings: SubagentModelGuardSettings,
@@ -341,8 +377,8 @@ export function createSubagentModelGuard(deps: {
     if (!settings.pruneUnavailableModels) {
       return { effective: [...settings.allowedModels], pruned: [] }
     }
-    const available = await getAvailableModelRefs()
-    return pruneUnavailableAllowedModels(settings.allowedModels, available)
+    const baseSet = await getAvailableBaseSet()
+    return pruneWithBaseSet(settings.allowedModels, baseSet)
   }
 
   const triggerPrompt = async (sessionID: string): Promise<void> => {
@@ -437,10 +473,14 @@ export function createSubagentModelGuard(deps: {
   return {
     triggerPrompt,
     handleToolBefore,
+    invalidateAvailableModels: () => {
+      availableCache = undefined
+    },
     forget: (sessionID) => {
       lastNotified.delete(sessionID)
     },
     dispose: () => {
+      availableCache = undefined
       lastNotified.clear()
     },
   }

@@ -258,8 +258,30 @@ describe("createSubagentModelGuard", () => {
       }),
     ).resolves.toBeUndefined()
 
-    // Provider delists google/gemini-2.5-flash mid-session
+    // Repeated checks within TTL reuse cached available models without re-fetching
+    const listSpy = vi.fn().mockImplementation(() => Promise.resolve(available))
+    const cachedGuard = createSubagentModelGuard({
+      ctx,
+      roles,
+      readSettings: () => Promise.resolve(config),
+      listAvailableModelRefs: listSpy,
+      availableModelsTtlMs: 10_000,
+    })
+    await cachedGuard.handleToolBefore({
+      tool: "subagent",
+      sessionID: "ses_main",
+      input: { agent: "general", model: "openai/gpt-5.4-mini" },
+    })
+    await cachedGuard.handleToolBefore({
+      tool: "subagent",
+      sessionID: "ses_main",
+      input: { agent: "general", model: "google/gemini-2.5-flash" },
+    })
+    expect(listSpy).toHaveBeenCalledTimes(1)
+
+    // Provider delists google/gemini-2.5-flash mid-session and event invalidates cache
     available = ["openai/gpt-5.4-mini"]
+    guard.invalidateAvailableModels()
     await guard.triggerPrompt("ses_main")
     expect(synthetic).toHaveBeenCalledTimes(2)
     const prunedNotice = String((synthetic.mock.calls[1]?.[0] as { text?: string } | undefined)?.text)

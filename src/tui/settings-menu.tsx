@@ -250,6 +250,9 @@ export function createSettingsMenu(deps: SettingsMenuDeps): {
           ...current,
           subagentModelGuard: { ...current.subagentModelGuard, allowedModels: [...next] },
         })
+        if (next.length > 0 && !current.subagentModelGuard.enabled) {
+          toast(text.menu.subagentModelGuardSavedWhileOff)
+        }
       }
       openPanel("features")
     }

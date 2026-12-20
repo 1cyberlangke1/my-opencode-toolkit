@@ -224,6 +224,12 @@ export default Plugin.define({
         void notifier.handle(event).catch(() => undefined)
         return Promise.resolve()
       },
+      (event) => {
+        if (event.type === "model.updated" || event.type === "provider.updated") {
+          subagentModelGuard.invalidateAvailableModels()
+        }
+        return Promise.resolve()
+      },
       (event) => timePulse.handle(event),
       (event) => {
         // step 结束或失败后触发面板刷新，避免 TUI 读到旧状态。

@@ -27,6 +27,8 @@ describe("HANDLED_EVENT_TYPES", () => {
       "session.compaction.ended",
       "session.moved",
       "permission.asked",
+      "model.updated",
+      "provider.updated",
     ]
     for (const type of required) {
       expect(isHandledEventType(type)).toBe(true)

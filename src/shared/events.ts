@@ -29,6 +29,8 @@ export const HANDLED_EVENT_TYPES = [
   "session.usage.updated",
   "session.moved",
   "permission.asked",
+  "model.updated",
+  "provider.updated",
 ] as const
 
 const HANDLED_EVENT_TYPE_SET: ReadonlySet<string> = new Set(HANDLED_EVENT_TYPES)
