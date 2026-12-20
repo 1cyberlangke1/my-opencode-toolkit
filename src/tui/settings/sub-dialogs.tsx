@@ -10,8 +10,15 @@ import type { Context } from "@opencode/plugin/tui/context"
 import type { TextareaRenderable } from "@opentui/core"
 import { createMemo, createSignal, For, Show } from "solid-js"
 
-import { resolveMessages } from "../../i18n/index.ts"
-import { bindKeys, displayWidth, fitSingleLine, FocusTextarea, type KeyCommandSpec } from "./ui-kit.tsx"
+import {
+  applyCompactCentered,
+  DialogButton,
+  DialogShell,
+  DialogText,
+  resolveDialogWidth,
+  runUnifiedDialog,
+} from "./dialog-shell.tsx"
+import { displayWidth, fitSingleLine, FocusTextarea } from "./ui-kit.tsx"
 
 export type UnifiedSelectOption<V extends string = string> = {
   readonly title: string
@@ -58,167 +65,6 @@ export type UnifiedAlertOptions = {
 export type UnifiedProgressHandle = {
   readonly update: (line: string, ratio?: number) => void
   readonly close: () => void
-}
-
-function resolveDialogWidth(context: Context): number {
-  const width = context.renderer.width
-  return Math.max(44, Math.min(84, width - 4))
-}
-
-function hoverProps(setActive: (active: boolean) => void) {
-  return {
-    onMouseOver: () => { setActive(true) },
-    onMouseOut: () => { setActive(false) },
-  }
-}
-
-function DialogText(props: { readonly context: Context; readonly text: string; readonly muted?: boolean }) {
-  const theme = () => props.context.theme
-  return (
-    <box paddingLeft={1} paddingRight={1}>
-      <text fg={props.muted ? theme().text.muted : theme().text.base} wrapMode="word" selectable={false}>
-        {props.text}
-      </text>
-    </box>
-  )
-}
-
-function DialogHeader(props: {
-  readonly context: Context
-  readonly title: string
-  readonly width: number
-  readonly onClose: () => void
-}) {
-  const [escHovered, setEscHovered] = createSignal(false)
-  const theme = () => props.context.theme
-  return (
-    <box
-      flexDirection="row"
-      justifyContent="space-between"
-      width="100%"
-      height={1}
-      flexShrink={0}
-      paddingLeft={1}
-      paddingRight={1}
-      gap={2}
-    >
-      <text fg={theme().text.base} wrapMode="none" selectable={false}>
-        <b>{fitSingleLine(props.title, Math.max(12, props.width - 10))}</b>
-      </text>
-      <text
-        flexShrink={0}
-        fg={escHovered() ? theme().text.feedback.error.base : theme().text.muted}
-        wrapMode="none"
-        selectable={false}
-        {...hoverProps(setEscHovered)}
-        onMouseUp={props.onClose}
-      >
-        esc
-      </text>
-    </box>
-  )
-}
-
-function DialogFooter(props: { readonly context: Context; readonly text: string }) {
-  return (
-    <box flexDirection="row" width="100%" flexShrink={0} minHeight={1} paddingLeft={1} paddingRight={1}>
-      <text fg={props.context.theme.text.muted} wrapMode="word" selectable={false}>
-        {props.text}
-      </text>
-    </box>
-  )
-}
-
-function applyCompactCentered(context: Context): void {
-  context.ui.dialog.set({ size: "medium", centered: true })
-}
-
-function DialogShell(props: {
-  readonly context: Context
-  readonly title: string
-  readonly width: number
-  readonly onClose: () => void
-  readonly hint?: string
-  readonly children: unknown
-}) {
-  return (
-    <box flexDirection="column" gap={1} paddingLeft={1} paddingRight={1} paddingBottom={1} width="100%">
-      <DialogHeader context={props.context} title={props.title} width={props.width} onClose={props.onClose} />
-      {props.children as never}
-      <Show when={props.hint !== undefined}>
-        <DialogFooter context={props.context} text={props.hint ?? ""} />
-      </Show>
-    </box>
-  )
-}
-
-function runUnifiedDialog<T>(
-  context: Context,
-  shouldClear: (value: T) => boolean,
-  render: (ctx: {
-    readonly finish: (value: T) => void
-    readonly bindModal: (entries: (copy: ReturnType<typeof resolveMessages>["dialog"]) => readonly KeyCommandSpec[]) => void
-    readonly dk: () => ReturnType<typeof resolveMessages>["dialog"]
-    readonly width: () => number
-  }) => unknown,
-): Promise<T> {
-  return new Promise((resolve) => {
-    let settled = false
-    const finish = (value: T): void => {
-      if (settled) return
-      settled = true
-      setTimeout(() => {
-        if (shouldClear(value)) context.ui.dialog.clear()
-        resolve(value)
-      }, 0)
-    }
-    const dk = () => resolveMessages(undefined).dialog
-    const width = () => resolveDialogWidth(context)
-    const bindModal = (entries: (copy: ReturnType<typeof resolveMessages>["dialog"]) => readonly KeyCommandSpec[]) => {
-      context.keymap.layer(() => {
-        const copy = dk()
-        return { mode: "modal", enabled: !settled, priority: 30, commands: bindKeys(copy.groupDialog, entries(copy)) }
-      })
-    }
-    context.ui.dialog.show(() =>
-      render({ finish, bindModal, dk, width }) as ReturnType<
-        Parameters<Context["ui"]["dialog"]["show"]>[0]
-      >,
-    )
-    applyCompactCentered(context)
-  })
-}
-
-function DialogButton(props: {
-  readonly context: Context
-  readonly label: string
-  readonly active?: boolean
-  readonly accent?: "danger" | "success" | "info"
-  readonly mutedWhenIdle?: boolean
-  readonly onPress: () => void
-}) {
-  const [hovered, setHovered] = createSignal(false)
-  const theme = () => props.context.theme
-  const activeOrHovered = () => props.active === true || hovered()
-  const fg = () => {
-    if (props.accent === "danger") return activeOrHovered() ? theme().text.feedback.error.base : theme().text.base
-    if (props.accent === "success") return activeOrHovered() ? theme().text.feedback.success.base : theme().text.base
-    if (hovered()) return theme().text.feedback.info.base
-    return props.active === true || props.mutedWhenIdle !== true ? theme().text.base : theme().text.muted
-  }
-  return (
-    <box
-      paddingLeft={1}
-      paddingRight={1}
-      backgroundColor={activeOrHovered() ? theme().background.raised.high : theme().background.base}
-      {...hoverProps(setHovered)}
-      onMouseUp={props.onPress}
-    >
-      <text fg={fg()} wrapMode="none" selectable={false}>
-        {`[ ${props.label} ]`}
-      </text>
-    </box>
-  )
 }
 
 /** 统一风格选择弹窗：支持键盘上下回车、Esc 取消、鼠标悬停高亮与单击直选。 */

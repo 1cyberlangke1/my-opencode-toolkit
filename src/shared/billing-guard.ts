@@ -13,9 +13,11 @@ import {
   BUILTIN_BILLING_RULES,
   billingRuleMatches,
   type BillingCacheTtlRule,
+  type BillingContextCliffRule,
   type BillingModelIdentity,
   type BillingRule,
   type BillingTimeWindow,
+  type BillingTimeWindowRule,
   type BillingWindowLabel,
 } from "./billing-rules.ts"
 
@@ -123,11 +125,8 @@ function nonNegative(value: number | undefined): number {
   return value === undefined || !Number.isFinite(value) || value < 0 ? 0 : value
 }
 
-/** 输入：时刻 ms + 当天分钟；输出：该分钟当天 UTC 00:00 起算的 epoch ms（含次日进位）。 */
-function dayMinuteEpoch(now: number, minuteOfDay: number): number {
-  const date = new Date(now)
-  return Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()) + minuteOfDay * 60_000
-}
+const MS_PER_MINUTE = 60_000
+const MS_PER_DAY = MINUTES_PER_DAY * MS_PER_MINUTE
 
 /**
  * 输入：时刻 ms + 一个时间窗。
@@ -136,9 +135,10 @@ function dayMinuteEpoch(now: number, minuteOfDay: number): number {
  *       若声明 `daysOfWeek`，同日窗检查当天 UTC 星期，跨午夜窗凌晨段检查前一天 UTC 星期。
  */
 export function isInBillingWindow(now: number, window: BillingTimeWindow): boolean {
-  const date = new Date(now)
-  const minute = date.getUTCHours() * 60 + date.getUTCMinutes()
-  const day = date.getUTCDay()
+  const epochMin = Math.floor(now / MS_PER_MINUTE)
+  const epochDay = Math.floor(epochMin / MINUTES_PER_DAY)
+  const minute = epochMin - epochDay * MINUTES_PER_DAY
+  const day = ((epochDay + 4) % 7 + 7) % 7
   const { startMinuteUtc, endMinuteUtc, daysOfWeek } = window
   if (startMinuteUtc < endMinuteUtc) {
     if (daysOfWeek !== undefined && !daysOfWeek.includes(day)) return false
@@ -162,8 +162,9 @@ export function isInBillingWindow(now: number, window: BillingTimeWindow): boole
 function nextTransitionAt(now: number, windows: readonly BillingTimeWindow[]): number | undefined {
   if (windows.length === 0) return undefined
   let best: number | undefined
-  const todayUtc0 = dayMinuteEpoch(now, 0)
-  const baseUtcDay = new Date(todayUtc0).getUTCDay()
+  const epochDay = Math.floor(now / MS_PER_DAY)
+  const todayUtc0 = epochDay * MS_PER_DAY
+  const baseUtcDay = ((epochDay + 4) % 7 + 7) % 7
   for (const window of windows) {
     const days = window.daysOfWeek
     for (let dayOffset = -1; dayOffset <= 8; dayOffset += 1) {
@@ -171,12 +172,12 @@ function nextTransitionAt(now: number, windows: readonly BillingTimeWindow[]): n
         const startDay = (baseUtcDay + dayOffset + 7) % 7
         if (!days.includes(startDay)) continue
       }
-      const baseDay = todayUtc0 + dayOffset * MINUTES_PER_DAY * 60_000
-      const startEpoch = baseDay + window.startMinuteUtc * 60_000
+      const baseDay = todayUtc0 + dayOffset * MS_PER_DAY
+      const startEpoch = baseDay + window.startMinuteUtc * MS_PER_MINUTE
       const endEpoch =
         window.startMinuteUtc < window.endMinuteUtc
-          ? baseDay + window.endMinuteUtc * 60_000
-          : baseDay + (MINUTES_PER_DAY + window.endMinuteUtc) * 60_000
+          ? baseDay + window.endMinuteUtc * MS_PER_MINUTE
+          : baseDay + (MINUTES_PER_DAY + window.endMinuteUtc) * MS_PER_MINUTE
       if (startEpoch > now && (best === undefined || startEpoch < best)) best = startEpoch
       if (endEpoch > now && (best === undefined || endEpoch < best)) best = endEpoch
     }
@@ -212,6 +213,42 @@ const WARNING_PRIORITY: Readonly<Record<BillingWarningKind, number>> = {
   "cliff-approaching": 4,
 }
 
+type MatchedRules = {
+  readonly timeWindowRules: readonly BillingTimeWindowRule[]
+  readonly cliffRules: readonly BillingContextCliffRule[]
+  readonly ttlRules: readonly BillingCacheTtlRule[]
+}
+
+const BUILTIN_MATCH_CACHE_LIMIT = 128
+const builtinMatchCache = new Map<string, MatchedRules>()
+
+function partitionMatchedRules(rules: readonly BillingRule[], model: BillingModelIdentity | undefined): MatchedRules {
+  const timeWindowRules: BillingTimeWindowRule[] = []
+  const cliffRules: BillingContextCliffRule[] = []
+  const ttlRules: BillingCacheTtlRule[] = []
+  for (const rule of rules) {
+    if (!billingRuleMatches(rule, model)) continue
+    if (rule.kind === "cache-ttl") ttlRules.push(rule)
+    else if (rule.kind === "time-window") timeWindowRules.push(rule)
+    else cliffRules.push(rule)
+  }
+  return { timeWindowRules, cliffRules, ttlRules }
+}
+
+function getMatchedRules(rules: readonly BillingRule[], model: BillingModelIdentity | undefined): MatchedRules {
+  if (rules !== BUILTIN_BILLING_RULES) return partitionMatchedRules(rules, model)
+  const key = model === undefined ? "\0\0" : `${model.providerID ?? ""}\0${model.id ?? ""}\0${model.name ?? ""}`
+  const cached = builtinMatchCache.get(key)
+  if (cached !== undefined) return cached
+  const matched = partitionMatchedRules(rules, model)
+  if (builtinMatchCache.size >= BUILTIN_MATCH_CACHE_LIMIT) {
+    const oldestKey = builtinMatchCache.keys().next().value
+    if (oldestKey !== undefined) builtinMatchCache.delete(oldestKey)
+  }
+  builtinMatchCache.set(key, matched)
+  return matched
+}
+
 /**
  * 输入：评估入参。
  * 输出：完整评估状态（见 `BillingGuardState`）。
@@ -227,66 +264,65 @@ export function evaluateBillingGuard(input: BillingGuardInput): BillingGuardStat
   const rules = input.rules ?? BUILTIN_BILLING_RULES
   const estimated = Math.floor(nonNegative(input.estimatedTokens))
 
+  const { timeWindowRules, cliffRules, ttlRules } = getMatchedRules(rules, model)
   const timeWindows: BillingTimeState[] = []
   const cliffs: BillingCliffState[] = []
-  const ttlRules: BillingCacheTtlRule[] = []
 
-  for (const rule of rules) {
-    if (!billingRuleMatches(rule, model)) continue
-    if (rule.kind === "cache-ttl") {
-      ttlRules.push(rule)
-    } else if (rule.kind === "time-window") {
-      const activeWindow = rule.windows.find((window) => isInBillingWindow(now, window))
-      const transition = nextTransitionAt(now, rule.windows)
-      timeWindows.push({
-        ruleId: rule.id,
-        label: rule.label,
-        inWindow: activeWindow !== undefined,
-        windowLabel: activeWindow?.label ?? rule.outsideLabel,
-        nextTransitionAt: transition,
-        secondsToNextTransition:
-          transition === undefined ? undefined : Math.max(0, Math.floor((transition - now) / 1000)),
-      })
-    } else {
-      const ratio = rule.thresholdTokens > 0 ? estimated / rule.thresholdTokens : 0
-      const approachingRatio = rule.approachingRatio ?? DEFAULT_APPROACHING_RATIO
-      cliffs.push({
-        ruleId: rule.id,
-        label: rule.label,
-        thresholdTokens: rule.thresholdTokens,
-        estimatedTokens: estimated,
-        remainingTokens: rule.thresholdTokens - estimated,
-        ratio,
-        status: ratio >= 1 ? "crossed" : ratio >= approachingRatio ? "approaching" : "ok",
-      })
-    }
+  for (const rule of timeWindowRules) {
+    const activeWindow = rule.windows.find((window) => isInBillingWindow(now, window))
+    const transition = nextTransitionAt(now, rule.windows)
+    timeWindows.push({
+      ruleId: rule.id,
+      label: rule.label,
+      inWindow: activeWindow !== undefined,
+      windowLabel: activeWindow?.label ?? rule.outsideLabel,
+      nextTransitionAt: transition,
+      secondsToNextTransition:
+        transition === undefined ? undefined : Math.max(0, Math.floor((transition - now) / 1000)),
+    })
   }
 
-  const caches: BillingCacheState[] = (input.cacheAnchors ?? []).flatMap((anchor) => {
-    if (!Number.isFinite(anchor.at)) return []
+  for (const rule of cliffRules) {
+    const ratio = rule.thresholdTokens > 0 ? estimated / rule.thresholdTokens : 0
+    const approachingRatio = rule.approachingRatio ?? DEFAULT_APPROACHING_RATIO
+    cliffs.push({
+      ruleId: rule.id,
+      label: rule.label,
+      thresholdTokens: rule.thresholdTokens,
+      estimatedTokens: estimated,
+      remainingTokens: rule.thresholdTokens - estimated,
+      ratio,
+      status: ratio >= 1 ? "crossed" : ratio >= approachingRatio ? "approaching" : "ok",
+    })
+  }
+
+  const caches: BillingCacheState[] = []
+  const anchors = input.cacheAnchors
+  if (anchors !== undefined && anchors.length > 0) {
     const rule = ttlRules[0]
-    const anchorTtl =
-      anchor.ttlSeconds !== undefined && Number.isFinite(anchor.ttlSeconds) && anchor.ttlSeconds > 0
-        ? anchor.ttlSeconds
-        : undefined
-    // 只有锚点自带 TTL 或命中官方/用户声明的 cache-ttl 规则时才算倒计时，绝不给未知模型硬套 5 分钟。
-    const ttlSeconds = anchorTtl ?? rule?.ttlSeconds
-    if (ttlSeconds === undefined) return []
-    const expiresAt = anchor.at + ttlSeconds * 1000
-    const remainingSeconds = Math.floor((expiresAt - now) / 1000)
     const soonSeconds = rule?.expiringSoonSeconds ?? DEFAULT_EXPIRING_SOON_SECONDS
-    return [
-      {
+    for (const anchor of anchors) {
+      if (!Number.isFinite(anchor.at)) continue
+      const anchorTtl =
+        anchor.ttlSeconds !== undefined && Number.isFinite(anchor.ttlSeconds) && anchor.ttlSeconds > 0
+          ? anchor.ttlSeconds
+          : undefined
+      // 只有锚点自带 TTL 或命中官方/用户声明的 cache-ttl 规则时才算倒计时，绝不给未知模型硬套 5 分钟。
+      const ttlSeconds = anchorTtl ?? rule?.ttlSeconds
+      if (ttlSeconds === undefined) continue
+      const expiresAt = anchor.at + ttlSeconds * 1000
+      const remainingSeconds = Math.floor((expiresAt - now) / 1000)
+      caches.push({
         ruleId: rule?.id,
         anchorAt: anchor.at,
         expiresAt,
         ttlSeconds,
         remainingSeconds,
-        status: remainingSeconds <= 0 ? "expired" : remainingSeconds <= soonSeconds ? "expiring" : ("ok" as const),
-      },
-    ]
-  })
-  caches.sort((left, right) => left.expiresAt - right.expiresAt)
+        status: remainingSeconds <= 0 ? "expired" : remainingSeconds <= soonSeconds ? "expiring" : "ok",
+      })
+    }
+    if (caches.length > 1) caches.sort((left, right) => left.expiresAt - right.expiresAt)
+  }
 
   const previous = input.previousModel
   const modelSwitched =

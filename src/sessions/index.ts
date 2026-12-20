@@ -115,7 +115,8 @@ function toSummary(info: ListedSession): ManagedSessionSummary {
   const createdAt = toEpochMs(info.time.created)
   const updatedAt = toEpochMs(info.time.updated) || createdAt
   const archivedAt = toEpochMs(info.time.archived)
-  const title = info.title !== undefined && info.title.trim().length > 0 ? info.title.trim() : info.id
+  const trimmedTitle = info.title !== undefined ? info.title.trim() : ""
+  const title = trimmedTitle.length > 0 ? trimmedTitle : info.id
   return {
     id: info.id,
     title,
@@ -145,7 +146,9 @@ async function collectPages(
       ...(cursor !== undefined ? { cursor } : {}),
     })
     const batch = result.data
-    collected.push(...batch)
+    for (const item of batch) {
+      collected.push(item)
+    }
     const next = result.cursor.next
     if (next === null || next === undefined || batch.length === 0) break
     cursor = next
@@ -174,13 +177,14 @@ export async function listManagedSessions(
     ])
 
     const byID = new Map<string, ManagedSessionSummary>()
-    for (const info of [...activeSessions, ...archivedSessions]) {
-      if (!byID.has(info.id)) {
-        byID.set(info.id, toSummary(info))
-      }
+    for (const info of activeSessions) {
+      if (!byID.has(info.id)) byID.set(info.id, toSummary(info))
+    }
+    for (const info of archivedSessions) {
+      if (!byID.has(info.id)) byID.set(info.id, toSummary(info))
     }
 
-    const sessions = [...byID.values()].sort((left, right) => right.updatedAt - left.updatedAt)
+    const sessions = Array.from(byID.values()).sort((left, right) => right.updatedAt - left.updatedAt)
     return { ok: true, sessions }
   } catch (error) {
     return {
@@ -229,6 +233,7 @@ export async function pruneExpiredSessions(
   const retentionDays = clampRetentionDays(options.retentionDays)
   const dryRun = options.dryRun === true
   const nowMs = options.nowMs ?? Date.now()
+  const cutoff = nowMs - retentionDays * MS_PER_DAY
   const excluded = new Set(options.excludeSessionIDs ?? [])
 
   const listed = await listManagedSessions(sessionApi, { includeArchived: true })
@@ -248,7 +253,8 @@ export async function pruneExpiredSessions(
   let skippedRunning = 0
 
   for (const session of listed.sessions) {
-    if (!isSessionExpired(session.updatedAt, session.createdAt, nowMs, retentionDays)) continue
+    const reference = session.updatedAt > 0 ? session.updatedAt : session.createdAt
+    if (reference <= 0 || reference >= cutoff) continue
     if (session.running || excluded.has(session.id)) {
       skippedRunning += 1
       continue

@@ -6,7 +6,7 @@
  */
 
 import type { Context } from "@opencode/plugin/tui/context"
-import type { MouseEvent, ScrollBoxRenderable, TextareaRenderable } from "@opentui/core"
+import type { ScrollBoxRenderable, TextareaRenderable } from "@opentui/core"
 import { createEffect, createMemo, createSignal, For, Show } from "solid-js"
 
 import { resolveMessages } from "../../i18n/index.ts"
@@ -22,115 +22,26 @@ import {
   type StepperRow,
   type TextRow,
 } from "./kit-types.ts"
+import { SettingsPickerView, type PickerState } from "./ui-picker.tsx"
+import {
+  bindKeys,
+  defaultUiCopy,
+  FocusTextarea,
+  INLINE_CYCLE_LIMIT,
+  NAV_WIDTH,
+  SettingsHeaderBar,
+  StepperButton,
+  WIDE_BREAKPOINT,
+  type KeyCommandSpec,
+  type SettingsUiCopy,
+} from "./ui-primitives.tsx"
+import { SettingsRowItem } from "./ui-row.tsx"
 
-export { displayWidth, fitSingleLine }
-
-const WIDE_BREAKPOINT = 72
-const NAV_WIDTH = 16
-const INLINE_CYCLE_LIMIT = 6
-
-export type SettingsUiCopy = {
-  readonly footerHint: string
-  readonly footerHintEditing: string
-  readonly footerHintPicker: string
-  readonly searchPlaceholder: string
-  readonly invalidInput: string
-}
-
-function defaultUiCopy(): SettingsUiCopy {
-  const menu = resolveMessages(undefined).menu
-  return {
-    footerHint: menu.footerHint,
-    footerHintEditing: menu.footerHintEditing,
-    footerHintPicker: menu.footerHintPicker,
-    searchPlaceholder: menu.searchPlaceholder,
-    invalidInput: menu.invalidInput,
-  }
-}
-
-export type KeyCommandSpec = readonly [bind: string, title: string, run: () => void]
-
-export function bindKeys(group: string, entries: readonly KeyCommandSpec[]) {
-  return entries.map(([bind, title, run]) => ({ bind, title, group, run }))
-}
-
-export function FocusTextarea(props: {
-  readonly value: string
-  readonly placeholder: string
-  readonly context: Context
-  readonly onChange: (text: string) => void
-  readonly flexGrow?: number
-  readonly refCb?: (node: TextareaRenderable) => void
-}) {
-  let nodeRef: TextareaRenderable | undefined
-  const theme = () => props.context.theme
-  return (
-    <textarea
-      ref={(node: TextareaRenderable) => {
-        nodeRef = node
-        props.refCb?.(node)
-        setTimeout(() => {
-          if (!node.isDestroyed) node.focus()
-        }, 1)
-      }}
-      height={1}
-      flexGrow={props.flexGrow ?? 1}
-      wrapMode="none"
-      initialValue={props.value}
-      placeholder={props.placeholder}
-      placeholderColor={theme().text.muted}
-      textColor={theme().text.formfield.base}
-      focusedTextColor={theme().text.formfield.base}
-      cursorColor={theme().text.base}
-      onContentChange={() => {
-        props.onChange(nodeRef?.plainText ?? "")
-      }}
-    />
-  )
-}
-
-function hoverProps(setActive: (active: boolean) => void) {
-  return {
-    onMouseOver: () => { setActive(true) },
-    onMouseOut: () => { setActive(false) },
-  }
-}
-
-export function StepperButton(props: {
-  readonly label: string
-  readonly hovered: boolean
-  readonly muted: boolean
-  readonly context: Context
-  readonly onHover: (active: boolean) => void
-  readonly onPress: () => void
-}) {
-  const theme = () => props.context.theme
-  return (
-    <text
-      fg={props.hovered ? theme().text.feedback.info.base : props.muted ? theme().text.muted : theme().text.base}
-      wrapMode="none"
-      selectable={false}
-      {...hoverProps(props.onHover)}
-      onMouseUp={(event: MouseEvent) => {
-        event.stopPropagation()
-        props.onPress()
-      }}
-    >
-      {props.label}
-    </text>
-  )
-}
+export { bindKeys, displayWidth, fitSingleLine, FocusTextarea, StepperButton, type KeyCommandSpec, type SettingsUiCopy }
 
 type InlineEditState =
   | { readonly kind: "stepper"; readonly row: StepperRow }
   | { readonly kind: "text"; readonly row: TextRow }
-
-type PickerState = {
-  readonly title: string
-  readonly current: string
-  readonly options: readonly SelectOption[]
-  readonly onPick: (value: string) => void | Promise<void>
-}
 
 export type SettingsPanelProps = {
   readonly context: Context
@@ -139,15 +50,6 @@ export type SettingsPanelProps = {
   readonly updateBadge?: () => HeaderUpdateBadge | undefined
   readonly uiCopy?: () => SettingsUiCopy
   readonly initialTabId?: string
-}
-
-function treePrefix(row: SettingsRow): string {
-  if (row.kind === "header" || row.kind === "note" || row.indent !== 1) return ""
-  return row.isLastChild === true ? "└─ " : "├─ "
-}
-
-function isAddLabel(label: string): boolean {
-  return label.startsWith("+") || label.startsWith("＋")
 }
 
 export function SettingsPanel(props: SettingsPanelProps) {
@@ -365,14 +267,7 @@ export function SettingsPanel(props: SettingsPanelProps) {
       priority: 20,
       commands: bindKeys(dk.groupSettings, [
         ["enter", dk.keyCommit, commitInlineEdit],
-        [
-          "escape",
-          dk.keyCancelEdit,
-          () => {
-            setEditing(undefined)
-            setEditError(undefined)
-          },
-        ],
+        ["escape", dk.keyCancelEdit, () => { setEditing(undefined); setEditError(undefined) }],
       ]),
     }
   })
@@ -416,19 +311,7 @@ export function SettingsPanel(props: SettingsPanelProps) {
     return isWide() ? Math.max(24, dialogWidth - NAV_WIDTH - 8) : Math.max(24, dialogWidth - 6)
   })
 
-  const bodyHeight = createMemo(() => {
-    const height = props.context.renderer.height
-    return Math.max(10, Math.min(24, height - 10))
-  })
-
-  const badgeColor = (tone: HeaderUpdateBadge["tone"], hovered: boolean) => {
-    if (hovered) {
-      return tone === "muted" ? theme.text.feedback.info.base : theme.text.base
-    }
-    if (tone === "warning") return theme.text.feedback.warning.base
-    if (tone === "error") return theme.text.feedback.error.base
-    return theme.text.muted
-  }
+  const bodyHeight = createMemo(() => Math.max(10, Math.min(24, props.context.renderer.height - 10)))
 
   const footerText = createMemo(() => {
     if (picker() !== undefined) return uiCopy().footerHintPicker
@@ -436,210 +319,40 @@ export function SettingsPanel(props: SettingsPanelProps) {
     return uiCopy().footerHint
   })
 
-  const renderControl = (row: SettingsRow, rowHovered: () => boolean, maxValueCols: number) => {
-    if (row.kind === "header" || row.kind === "note") return null
-    const muted = row.dimmed === true
-    const valueFg = () => (rowHovered() ? theme.text.feedback.info.base : muted ? theme.text.muted : theme.text.base)
-    if (row.kind === "toggle") {
-      const fg = () =>
-        row.value
-          ? muted ? theme.text.muted : theme.text.feedback.success.base
-          : rowHovered() ? theme.text.base : theme.text.muted
-      return <text fg={fg()} wrapMode="none" selectable={false}>{row.value ? "[●]" : "[○]"}</text>
-    }
-    if (row.kind === "segment") {
-      return (
-        <box flexDirection="row" gap={0} flexShrink={0}>
-          <For each={row.options}>
-            {(opt, idx) => {
-              const selected = opt.value === row.value
-              const segKey = `${row.id}:${opt.value}`
-              const segHovered = () => hoveredSeg() === segKey
-              return (
-                <>
-                  <Show when={idx() > 0}>
-                    <text fg={theme.text.muted} wrapMode="none" selectable={false}>{" │ "}</text>
-                  </Show>
-                  <text
-                    fg={
-                      segHovered()
-                        ? theme.text.feedback.info.base
-                        : selected && !muted
-                          ? theme.text.base
-                          : theme.text.muted
-                    }
-                    wrapMode="none"
-                    selectable={false}
-                    onMouseOver={() => { setHoveredSeg(segKey) }}
-                    onMouseOut={() => { if (hoveredSeg() === segKey) setHoveredSeg(undefined) }}
-                    onMouseUp={(event: MouseEvent) => {
-                      event.stopPropagation()
-                      void row.onChange(opt.value)
-                    }}
-                  >
-                    {selected ? <b>{opt.label}</b> : opt.label}
-                  </text>
-                </>
-              )
-            }}
-          </For>
-        </box>
-      )
-    }
-    if (row.kind === "select") {
-      return (
-        <box flexDirection="row" gap={1} flexShrink={0}>
-          <text fg={valueFg()} wrapMode="none" selectable={false}>
-            {fitSingleLine(row.display, Math.max(8, maxValueCols - 2))}
-          </text>
-          <text
-            fg={rowHovered() ? theme.text.feedback.info.base : theme.text.muted}
-            wrapMode="none"
-            selectable={false}
-          >
-            ▾
-          </text>
-        </box>
-      )
-    }
-    if (row.kind === "stepper") {
-      const hoverFor = (key: string) => (active: boolean) => {
-        if (active) setHoveredStep(key)
-        else if (hoveredStep() === key) setHoveredStep(undefined)
-      }
-      const btn = (suffix: string, label: string, onPress: () => void) => (
-        <StepperButton
-          label={label}
-          hovered={hoveredStep() === `${row.id}:${suffix}`}
-          muted={muted}
-          context={props.context}
-          onHover={hoverFor(`${row.id}:${suffix}`)}
-          onPress={onPress}
-        />
-      )
-      return (
-        <box flexDirection="row" gap={1} flexShrink={0}>
-          {btn("-", "◀", () => { void row.onStep(-1) })}
-          {btn("val", row.display, () => { startInlineEdit(row) })}
-          {btn("+", "▶", () => { void row.onStep(1) })}
-          <Show when={row.preview !== undefined}>
-            <text fg={theme.text.muted} wrapMode="none" selectable={false}>{row.preview}</text>
-          </Show>
-        </box>
-      )
-    }
-    if (row.kind === "text") {
-      return <text fg={valueFg()} wrapMode="none" selectable={false}>{fitSingleLine(row.display, maxValueCols)}</text>
-    }
-    const detail = row.detail !== undefined ? fitSingleLine(row.detail, Math.max(8, maxValueCols - 2)) : undefined
-    return (
-      <box flexDirection="row" gap={1} flexShrink={0}>
-        <Show when={detail !== undefined}>
-          <text
-            fg={rowHovered() ? theme.text.base : theme.text.muted}
-            wrapMode="none"
-            selectable={false}
-          >
-            {detail}
-          </text>
-        </Show>
-        <text
-          fg={rowHovered() ? theme.text.feedback.info.base : theme.text.muted}
-          wrapMode="none"
-          selectable={false}
-        >
-          ›
-        </text>
-      </box>
-    )
-  }
-
   return (
     <box flexDirection="column" width="100%" paddingLeft={2} paddingRight={2} paddingBottom={1} gap={1}>
-      <box flexDirection="row" justifyContent="space-between" width="100%" gap={2}>
-        <text fg={theme.text.base} wrapMode="none" flexShrink={1}><b>{props.title}</b></text>
-        <box flexDirection="row" gap={2} flexShrink={0}>
-          <Show when={props.updateBadge?.()}>
-            {(badge) => (
-              <box
-                backgroundColor={badgeHovered() ? theme.background.raised.high : theme.background.base}
-                {...hoverProps(setBadgeHovered)}
-                onMouseUp={() => { deferSubDialog(() => badge().onTrigger()) }}
-              >
-                <text fg={badgeColor(badge().tone, badgeHovered())} wrapMode="none" selectable={false}>
-                  {badge().label}
-                </text>
-              </box>
-            )}
-          </Show>
-          <text
-            fg={escHovered() ? theme.text.feedback.error.base : theme.text.muted}
-            wrapMode="none"
-            selectable={false}
-            {...hoverProps(setEscHovered)}
-            onMouseUp={() => { props.context.ui.dialog.clear() }}
-          >
-            esc
-          </text>
-        </box>
-      </box>
+      <SettingsHeaderBar
+        context={props.context}
+        title={props.title}
+        updateBadge={props.updateBadge}
+        badgeHovered={badgeHovered}
+        setBadgeHovered={setBadgeHovered}
+        escHovered={escHovered}
+        setEscHovered={setEscHovered}
+        onTriggerBadge={(badge) => { deferSubDialog(() => badge.onTrigger()) }}
+        onClose={() => { props.context.ui.dialog.clear() }}
+      />
 
       <Show when={picker()}>
         {(current) => (
-          <box flexDirection="column" gap={1} height={bodyHeight()} width="100%">
-            <text fg={theme.text.base} wrapMode="none"><b>{current().title}</b></text>
-            <FocusTextarea
-              context={props.context}
-              value={pickerQuery()}
-              placeholder={uiCopy().searchPlaceholder}
-              flexGrow={0}
-              onChange={(text) => {
-                setPickerQuery(text)
-                setPickerIndex(0)
-              }}
-            />
-            <scrollbox flexGrow={1} width="100%">
-              <For each={filteredPickerOptions()}>
-                {(opt, idx) => {
-                  const active = () => idx() === pickerIndex()
-                  const hovered = () => hoveredPickerIdx() === idx()
-                  const isCurrent = () => opt.value === current().current
-                  const pick = () => {
-                    const p = picker()
-                    if (p === undefined) return
-                    setPicker(undefined)
-                    void p.onPick(opt.value)
-                  }
-                  return (
-                    <box
-                      flexDirection="row"
-                      justifyContent="space-between"
-                      width="100%"
-                      height={1}
-                      gap={2}
-                      paddingLeft={1}
-                      paddingRight={1}
-                      backgroundColor={active() || hovered() ? theme.background.raised.high : theme.background.base}
-                      onMouseOver={() => { setHoveredPickerIdx(idx()) }}
-                      onMouseOut={() => { if (hoveredPickerIdx() === idx()) setHoveredPickerIdx(undefined) }}
-                      onMouseUp={pick}
-                    >
-                      <text
-                        fg={hovered() ? theme.text.feedback.info.base : theme.text.base}
-                        wrapMode="none"
-                        selectable={false}
-                      >
-                        {`${isCurrent() ? "● " : "  "}${opt.label}`}
-                      </text>
-                      <Show when={opt.detail !== undefined}>
-                        <text fg={theme.text.muted} wrapMode="none" selectable={false}>{opt.detail}</text>
-                      </Show>
-                    </box>
-                  )
-                }}
-              </For>
-            </scrollbox>
-          </box>
+          <SettingsPickerView
+            context={props.context}
+            current={current}
+            height={bodyHeight}
+            query={pickerQuery}
+            placeholder={() => uiCopy().searchPlaceholder}
+            options={filteredPickerOptions}
+            pickerIndex={pickerIndex}
+            hoveredPickerIdx={hoveredPickerIdx}
+            onQueryChange={(text) => { setPickerQuery(text); setPickerIndex(0) }}
+            onHover={setHoveredPickerIdx}
+            onPick={(value) => {
+              const p = picker()
+              if (p === undefined) return
+              setPicker(undefined)
+              void p.onPick(value)
+            }}
+          />
         )}
       </Show>
 
@@ -680,80 +393,26 @@ export function SettingsPanel(props: SettingsPanelProps) {
 
           <scrollbox ref={(node: ScrollBoxRenderable) => { listBox = node }} flexGrow={1} width="100%">
             <For each={rows()}>
-              {(row, idx) => {
-                if (row.kind === "header") {
-                  return (
-                    <box
-                      id={`settings-row-${row.id}`}
-                      paddingTop={idx() === 0 ? 0 : 1}
-                      paddingLeft={1}
-                      height={idx() === 0 ? 1 : 2}
-                    >
-                      <text fg={theme.text.muted} wrapMode="none" selectable={false}><b>{row.label}</b></text>
-                    </box>
-                  )
-                }
-                if (row.kind === "note") {
-                  return (
-                    <box id={`settings-row-${row.id}`} paddingLeft={row.indent === 1 ? 4 : 2}>
-                      <text fg={theme.text.muted} wrapMode="word" selectable={false}>{row.text}</text>
-                    </box>
-                  )
-                }
-                const active = () => idx() === focusedIndex()
-                const hovered = () => hoveredRowId() === row.id
-                const muted = row.dimmed === true
-                const prefix = treePrefix(row)
-                const isAdd = row.kind === "action" && isAddLabel(row.label)
-                const labelCols = 2 + displayWidth(prefix) + displayWidth(row.label)
-                const maxValueCols = Math.max(12, listWidth() - labelCols - 4)
-                const labelFg = () => {
-                  if (isAdd) return hovered() || active() ? theme.text.feedback.success.base : theme.text.feedback.info.base
-                  return muted ? theme.text.muted : theme.text.base
-                }
-                return (
-                  <box
-                    id={`settings-row-${row.id}`}
-                    flexDirection="row"
-                    justifyContent="space-between"
-                    width="100%"
-                    height={1}
-                    gap={2}
-                    paddingLeft={1}
-                    paddingRight={1}
-                    backgroundColor={active() || hovered() ? theme.background.raised.high : theme.background.base}
-                    onMouseOver={() => { setHoveredRowId(row.id) }}
-                    onMouseOut={() => { if (hoveredRowId() === row.id) setHoveredRowId(undefined) }}
-                    onMouseUp={() => {
-                      setCursor(idx())
-                      activateRow(row)
-                    }}
-                  >
-                    <box flexDirection="row" gap={0} flexShrink={0}>
-                      <text
-                        fg={
-                          active()
-                            ? theme.text.feedback.success.base
-                            : hovered()
-                              ? theme.text.feedback.info.base
-                              : theme.text.muted
-                        }
-                        wrapMode="none"
-                        selectable={false}
-                      >
-                        {active() ? "▸ " : "  "}
-                      </text>
-                      <Show when={prefix.length > 0}>
-                        <text fg={theme.text.muted} wrapMode="none" selectable={false}>{prefix}</text>
-                      </Show>
-                      <text fg={labelFg()} wrapMode="none" selectable={false}>{row.label}</text>
-                    </box>
-                    <box flexDirection="row" gap={1} flexShrink={0}>
-                      {renderControl(row, hovered, maxValueCols)}
-                    </box>
-                  </box>
-                )
-              }}
+              {(row, idx) => (
+                <SettingsRowItem
+                  context={props.context}
+                  row={row}
+                  idx={idx}
+                  focusedIndex={focusedIndex}
+                  hoveredRowId={hoveredRowId}
+                  setHoveredRowId={setHoveredRowId}
+                  listWidth={listWidth}
+                  hoveredSeg={hoveredSeg}
+                  setHoveredSeg={setHoveredSeg}
+                  hoveredStep={hoveredStep}
+                  setHoveredStep={setHoveredStep}
+                  onActivate={(index, target) => {
+                    setCursor(index)
+                    activateRow(target)
+                  }}
+                  onStartInlineEdit={startInlineEdit}
+                />
+              )}
             </For>
           </scrollbox>
         </box>
@@ -767,10 +426,7 @@ export function SettingsPanel(props: SettingsPanelProps) {
                 value={editText()}
                 placeholder={current().row.placeholder ?? ""}
                 refCb={(node) => { editArea = node }}
-                onChange={(text) => {
-                  setEditText(text)
-                  setEditError(undefined)
-                }}
+                onChange={(text) => { setEditText(text); setEditError(undefined) }}
               />
               <Show when={editError() !== undefined}>
                 <text fg={theme.text.feedback.error.base} wrapMode="none" selectable={false}>{editError()}</text>
