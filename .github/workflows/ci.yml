@@ -81,7 +81,7 @@ jobs:
       # prepack 会跑 build:tui，产物口径与发布一致。
       - run: bun scripts/ci-plugin-load.mjs
 
-  # 真实 opencode + 假 provider 的端到端链路：拆成 3 路并行分片并与 check 同时起跑。
+  # 真实 opencode + 假 provider 的端到端链路：拆成 4 路并行分片并与 check 同时起跑。
   e2e:
     name: e2e (${{ matrix.shard }})
     runs-on: ubuntu-latest
@@ -97,6 +97,9 @@ jobs:
               bun scripts/e2e-time.mjs
               bun scripts/e2e-settings-sync.mjs
               bun scripts/e2e-sessions.mjs
+          - shard: subagent-guard
+            run: |
+              bun scripts/e2e-subagent-model-guard.mjs
           - shard: tui
             run: |
               pnpm build:tui
