@@ -156,8 +156,13 @@ describe("subagent-models-dialog helpers & settings tab wiring", () => {
     const rows0 = build().flatMap((tab) => tab.rows)
     const toggle = rows0.find((row) => row.id === "subagentModelGuard.enabled")
     const modelsRow0 = rows0.find((row) => row.id === "subagentModelGuard.allowedModels")
+    const pruneRow0 = rows0.find((row) => row.id === "subagentModelGuard.pruneUnavailableModels")
     expect(toggle?.kind).toBe("toggle")
     expect(modelsRow0?.kind).toBe("action")
+    expect(pruneRow0?.kind).toBe("toggle")
+    if (pruneRow0?.kind === "toggle") {
+      expect(pruneRow0.value).toBe(true)
+    }
     if (toggle?.kind === "toggle") {
       expect(toggle.value).toBe(false)
       await toggle.onToggle()
@@ -166,7 +171,11 @@ describe("subagent-models-dialog helpers & settings tab wiring", () => {
 
     current = {
       ...current,
-      subagentModelGuard: { enabled: true, allowedModels: ["openai/gpt-5.4-mini", "google/gemini-2.5-flash"] },
+      subagentModelGuard: {
+        enabled: true,
+        allowedModels: ["openai/gpt-5.4-mini", "google/gemini-2.5-flash"],
+        pruneUnavailableModels: true,
+      },
     }
     const modelsRow1 = build()
       .flatMap((tab) => tab.rows)

@@ -383,7 +383,7 @@ try {
         notification: { enabled: false },
         scheduling: { enabled: false },
         time: { enabled: false },
-        subagentModelGuard: { enabled: true, allowedModels: ["fake/allowed-sub"] },
+        subagentModelGuard: { enabled: true, allowedModels: ["fake/allowed-sub", "fake/delisted-sub"] },
       },
       null,
       2,
@@ -416,8 +416,11 @@ try {
   )
   const firstGuardedText = extractText(primaryRequestsByPhase.guarded[0])
   assert.ok(
-    firstGuardedText.includes("[Subagent Model Policy]") && firstGuardedText.includes("fake/allowed-sub"),
-    "first guarded LLM request must contain initial tail policy notice",
+    firstGuardedText.includes("[Subagent Model Policy]") &&
+      firstGuardedText.includes("fake/allowed-sub") &&
+      firstGuardedText.includes("Removed unavailable models") &&
+      firstGuardedText.includes("fake/delisted-sub"),
+    "first guarded LLM request must contain initial tail policy notice and pruned delisted model",
   )
 
   // 验证第 2 步工具报错完整返回给主代理（包含被拒模型和允许列表）
@@ -441,7 +444,7 @@ try {
         notification: { enabled: false },
         scheduling: { enabled: false },
         time: { enabled: false },
-        subagentModelGuard: { enabled: true, allowedModels: ["fake/allowed-sub", "fake/blocked-sub"] },
+        subagentModelGuard: { enabled: true, allowedModels: ["fake/blocked-sub"] },
       },
       null,
       2,
@@ -460,8 +463,12 @@ try {
   assert.equal(calls.blockedSub, 2, "expanded allowlist must now allow fake/blocked-sub")
   const updatedText = extractText(primaryRequestsByPhase.updated[0])
   assert.ok(
-    updatedText.includes("[Subagent Model Policy Updated]") && updatedText.includes("fake/blocked-sub"),
-    "mid-session allowlist update must append one updated tail policy notice",
+    updatedText.includes("[Subagent Model Policy Updated]") &&
+      updatedText.includes("Removed:") &&
+      updatedText.includes("fake/allowed-sub") &&
+      updatedText.includes("Added:") &&
+      updatedText.includes("fake/blocked-sub"),
+    "mid-session allowlist update must append one updated tail policy notice describing removed & added models",
   )
 
   // 查库验证 synthetic 数量精确为：offSession=0, guardedSession=2（初始 1 条 + 更新 1 条）

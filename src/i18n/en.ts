@@ -44,6 +44,7 @@ export const en: Messages = {
     sessionCleanupManageNow: "Manage / search / delete sessions (/sessions)",
     subagentModelGuard: "Subagent model allowlist",
     subagentModelGuardModels: "Allowed subagent models",
+    subagentModelGuardPruneUnavailable: "Auto-prune unavailable models",
     subagentModelGuardCount: (count) => `${String(count)} selected`,
     subagentModelGuardNone: "None (unrestricted)",
     subagentModelGuardPickerTitle: "Select allowed subagent models",

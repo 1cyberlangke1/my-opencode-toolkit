@@ -293,9 +293,15 @@ export function buildSettingsTabs(input: BuildToolkitTabsInput): readonly Settin
         allowedSubagentCount > 0
           ? copy.menu.subagentModelGuardCount(allowedSubagentCount)
           : copy.menu.subagentModelGuardNone,
-      ...child(subagentGuardOff, true),
+      ...child(subagentGuardOff),
       onRun: () => input.onManageSubagentModels?.(),
     },
+    "subagentModelGuard.pruneUnavailableModels": toggleRow(
+      "subagentModelGuard",
+      "pruneUnavailableModels",
+      copy.menu.subagentModelGuardPruneUnavailable,
+      child(subagentGuardOff, true),
+    ),
   }
 
   const ruleRows: readonly SettingsRow[] = rules.map((rule, index) => ({
@@ -363,6 +369,7 @@ export function buildSettingsTabs(input: BuildToolkitTabsInput): readonly Settin
         },
         rowByPath["subagentModelGuard.enabled"],
         rowByPath["subagentModelGuard.allowedModels"],
+        rowByPath["subagentModelGuard.pruneUnavailableModels"],
       ],
     },
     {

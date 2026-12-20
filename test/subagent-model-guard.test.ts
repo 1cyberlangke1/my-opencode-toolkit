@@ -11,8 +11,10 @@ import {
 import {
   buildDisallowedModelError,
   createSubagentModelGuard,
+  diffModelLists,
   formatAllowedModelsNotice,
   isModelAllowed,
+  pruneUnavailableAllowedModels,
 } from "../src/subagent-model-guard/index.ts"
 
 function createMockContext(opts?: {
@@ -73,26 +75,66 @@ describe("subagent-model-guard pure helpers", () => {
     expect(isModelAllowed("", allowed)).toBe(false)
   })
 
-  it("formats initial vs updated notice and error messages clearly", () => {
-    const allowed = ["openai/gpt-5.4-mini", "google/gemini-2.5-flash"]
-    expect(formatAllowedModelsNotice(allowed, false)).toContain("[Subagent Model Policy]")
-    expect(formatAllowedModelsNotice(allowed, true)).toContain("[Subagent Model Policy Updated]")
-    expect(buildDisallowedModelError("anthropic/claude-opus-4-6", allowed)).toContain("anthropic/claude-opus-4-6")
-    expect(buildDisallowedModelError("anthropic/claude-opus-4-6", allowed)).toContain("- openai/gpt-5.4-mini")
-    expect(buildDisallowedModelError(undefined, allowed)).toContain("no `model` was specified")
+  it("prunes unavailable models safely and skips pruning when available list is empty", () => {
+    const configured = ["openai/gpt-5.4-mini#high", "google/delisted-model"]
+    expect(pruneUnavailableAllowedModels(configured, [])).toEqual({
+      effective: configured,
+      pruned: [],
+    })
+    expect(
+      pruneUnavailableAllowedModels(configured, ["OpenAI/GPT-5.4-Mini", "anthropic/claude-haiku-4-5"]),
+    ).toEqual({
+      effective: ["openai/gpt-5.4-mini#high"],
+      pruned: ["google/delisted-model"],
+    })
   })
 
-  it("normalizes settings with default OFF and deduplicates allowedModels", () => {
-    expect(DEFAULT_SETTINGS.subagentModelGuard).toEqual({ enabled: false, allowedModels: [] })
+  it("diffs added and removed models and formats removal/update notices clearly", () => {
+    const diff = diffModelLists(["openai/gpt-5.4-mini", "google/gemini-2.5-flash"], ["openai/gpt-5.4-mini", "anthropic/claude-haiku-4-5"])
+    expect(diff).toEqual({
+      added: ["anthropic/claude-haiku-4-5"],
+      removed: ["google/gemini-2.5-flash"],
+    })
+
+    const initial = formatAllowedModelsNotice(["openai/gpt-5.4-mini"], false, {
+      removedUnavailable: ["google/delisted-model"],
+    })
+    expect(initial).toContain("[Subagent Model Policy]")
+    expect(initial).toContain("Removed unavailable models: `google/delisted-model` (unavailable in provider)")
+
+    const updated = formatAllowedModelsNotice(["anthropic/claude-haiku-4-5"], true, {
+      added: ["anthropic/claude-haiku-4-5"],
+      removed: ["openai/gpt-5.4-mini"],
+      removedUnavailable: ["google/delisted-model"],
+    })
+    expect(updated).toContain("[Subagent Model Policy Updated]")
+    expect(updated).toContain("Removed: `openai/gpt-5.4-mini`, `google/delisted-model` (unavailable in provider)")
+    expect(updated).toContain("Added: `anthropic/claude-haiku-4-5`")
+
+    expect(buildDisallowedModelError("anthropic/claude-opus-4-6", ["openai/gpt-5.4-mini"])).toContain("anthropic/claude-opus-4-6")
+    expect(buildDisallowedModelError(undefined, ["openai/gpt-5.4-mini"])).toContain("no `model` was specified")
+    expect(buildDisallowedModelError("google/delisted-model", [], ["google/delisted-model"])).toContain(
+      "no allowed subagent models are currently available",
+    )
+  })
+
+  it("normalizes settings with default OFF guard, default ON pruneUnavailableModels, and deduplicates allowedModels", () => {
+    expect(DEFAULT_SETTINGS.subagentModelGuard).toEqual({
+      enabled: false,
+      allowedModels: [],
+      pruneUnavailableModels: true,
+    })
     const normalized = normalizeSettings({
       subagentModelGuard: {
         enabled: true,
         allowedModels: [" openai/gpt-5.4-mini ", "", "OPENAI/GPT-5.4-MINI", "google/gemini-2.5-flash", 123],
+        pruneUnavailableModels: false,
       },
     })
     expect(normalized.subagentModelGuard).toEqual({
       enabled: true,
       allowedModels: ["openai/gpt-5.4-mini", "google/gemini-2.5-flash"],
+      pruneUnavailableModels: false,
     })
     expect(subagentModelGuardSettingsFor({ ...normalized, enabled: false }).enabled).toBe(false)
   })
@@ -102,7 +144,11 @@ describe("createSubagentModelGuard", () => {
   it("is a complete no-op when disabled or when allowlist is empty", async () => {
     const { ctx, synthetic } = createMockContext()
     const roles = { isSubagent: vi.fn().mockResolvedValue(false), forget: vi.fn() }
-    let config: SubagentModelGuardSettings = { enabled: false, allowedModels: ["openai/gpt-5.4-mini"] }
+    let config: SubagentModelGuardSettings = {
+      enabled: false,
+      allowedModels: ["openai/gpt-5.4-mini"],
+      pruneUnavailableModels: true,
+    }
     const guard = createSubagentModelGuard({ ctx, roles, readSettings: () => Promise.resolve(config) })
 
     await guard.triggerPrompt("ses_main")
@@ -115,7 +161,7 @@ describe("createSubagentModelGuard", () => {
       }),
     ).resolves.toBeUndefined()
 
-    config = { enabled: true, allowedModels: [] }
+    config = { enabled: true, allowedModels: [], pruneUnavailableModels: true }
     await guard.triggerPrompt("ses_main")
     expect(synthetic).not.toHaveBeenCalled()
     await expect(
@@ -127,7 +173,7 @@ describe("createSubagentModelGuard", () => {
     ).resolves.toBeUndefined()
   })
 
-  it("injects append-only tail notice once per allowlist version on main sessions only", async () => {
+  it("injects append-only tail notice once per allowlist version and explicitly reports additions, removals, and disabling", async () => {
     const { ctx, synthetic } = createMockContext()
     const roles = {
       isSubagent: vi.fn().mockImplementation((id: string) => Promise.resolve(id === "ses_sub")),
@@ -135,7 +181,8 @@ describe("createSubagentModelGuard", () => {
     }
     let config: SubagentModelGuardSettings = {
       enabled: true,
-      allowedModels: ["openai/gpt-5.4-mini"],
+      allowedModels: ["openai/gpt-5.4-mini", "google/gemini-2.5-flash"],
+      pruneUnavailableModels: true,
     }
     const guard = createSubagentModelGuard({ ctx, roles, readSettings: () => Promise.resolve(config) })
 
@@ -158,17 +205,85 @@ describe("createSubagentModelGuard", () => {
     await guard.triggerPrompt("ses_main")
     expect(synthetic).toHaveBeenCalledTimes(1)
 
-    // Updating allowlist mid-session injects ONE updated tail notice
-    config = { enabled: true, allowedModels: ["openai/gpt-5.4-mini", "google/gemini-2.5-flash"] }
+    // Removing one model and adding another mid-session explicitly reports both Removed and Added
+    config = {
+      enabled: true,
+      allowedModels: ["openai/gpt-5.4-mini", "anthropic/claude-haiku-4-5"],
+      pruneUnavailableModels: true,
+    }
     await guard.triggerPrompt("ses_main")
     expect(synthetic).toHaveBeenCalledTimes(2)
-    expect(String((synthetic.mock.calls[1]?.[0] as { text?: string } | undefined)?.text)).toContain("[Subagent Model Policy Updated]")
+    const updateText = String((synthetic.mock.calls[1]?.[0] as { text?: string } | undefined)?.text)
+    expect(updateText).toContain("[Subagent Model Policy Updated]")
+    expect(updateText).toContain("Removed: `google/gemini-2.5-flash`")
+    expect(updateText).toContain("Added: `anthropic/claude-haiku-4-5`")
 
-    // Forgetting session resets tracking
-    guard.forget("ses_main")
+    // Disabling guard mid-session appends a single disabled notice
+    config = { ...config, enabled: false }
     await guard.triggerPrompt("ses_main")
     expect(synthetic).toHaveBeenCalledTimes(3)
-    expect(String((synthetic.mock.calls[2]?.[0] as { text?: string } | undefined)?.text)).toContain("[Subagent Model Policy]")
+    expect(String((synthetic.mock.calls[2]?.[0] as { text?: string } | undefined)?.text)).toContain("has been disabled")
+
+    // Re-enabling starts fresh
+    config = { ...config, enabled: true }
+    await guard.triggerPrompt("ses_main")
+    expect(synthetic).toHaveBeenCalledTimes(4)
+    expect(String((synthetic.mock.calls[3]?.[0] as { text?: string } | undefined)?.text)).toContain("[Subagent Model Policy]")
+  })
+
+  it("auto-prunes delisted provider models by default and announces removal in tail notice", async () => {
+    let available = ["openai/gpt-5.4-mini", "google/gemini-2.5-flash"]
+    const { ctx, synthetic } = createMockContext()
+    const roles = { isSubagent: vi.fn().mockResolvedValue(false), forget: vi.fn() }
+    let config: SubagentModelGuardSettings = {
+      enabled: true,
+      allowedModels: ["openai/gpt-5.4-mini", "google/gemini-2.5-flash"],
+      pruneUnavailableModels: true,
+    }
+    const guard = createSubagentModelGuard({
+      ctx,
+      roles,
+      readSettings: () => Promise.resolve(config),
+      listAvailableModelRefs: () => Promise.resolve(available),
+    })
+
+    // Initially both models are available
+    await guard.triggerPrompt("ses_main")
+    expect(synthetic).toHaveBeenCalledTimes(1)
+    await expect(
+      guard.handleToolBefore({
+        tool: "subagent",
+        sessionID: "ses_main",
+        input: { agent: "general", model: "google/gemini-2.5-flash" },
+      }),
+    ).resolves.toBeUndefined()
+
+    // Provider delists google/gemini-2.5-flash mid-session
+    available = ["openai/gpt-5.4-mini"]
+    await guard.triggerPrompt("ses_main")
+    expect(synthetic).toHaveBeenCalledTimes(2)
+    const prunedNotice = String((synthetic.mock.calls[1]?.[0] as { text?: string } | undefined)?.text)
+    expect(prunedNotice).toContain("[Subagent Model Policy Updated]")
+    expect(prunedNotice).toContain("Removed: `google/gemini-2.5-flash` (unavailable in provider)")
+
+    // execute.before now rejects the delisted model
+    await expect(
+      guard.handleToolBefore({
+        tool: "subagent",
+        sessionID: "ses_main",
+        input: { agent: "general", model: "google/gemini-2.5-flash" },
+      }),
+    ).rejects.toThrow(/gemini-2\.5-flash/)
+
+    // When pruneUnavailableModels is disabled, the delisted model is kept in allowlist
+    config = { ...config, pruneUnavailableModels: false }
+    await expect(
+      guard.handleToolBefore({
+        tool: "subagent",
+        sessionID: "ses_main",
+        input: { agent: "general", model: "google/gemini-2.5-flash" },
+      }),
+    ).resolves.toBeUndefined()
   })
 
   it("enforces allowlist in execute.before without mutating input", async () => {
@@ -189,6 +304,7 @@ describe("createSubagentModelGuard", () => {
       readSettings: () => Promise.resolve({
         enabled: true,
         allowedModels: ["openai/gpt-5.4-mini", "google/gemini-2.5-flash"],
+        pruneUnavailableModels: true,
       }),
     })
 

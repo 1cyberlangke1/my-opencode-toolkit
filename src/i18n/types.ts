@@ -49,6 +49,7 @@ export type Messages = {
     /** 子代理模型白名单守卫。 */
     readonly subagentModelGuard: string
     readonly subagentModelGuardModels: string
+    readonly subagentModelGuardPruneUnavailable: string
     readonly subagentModelGuardCount: (count: number) => string
     readonly subagentModelGuardNone: string
     readonly subagentModelGuardPickerTitle: string

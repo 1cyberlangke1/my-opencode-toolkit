@@ -24,6 +24,19 @@ export type SubagentModelGuardHandle = {
   readonly dispose: () => void
 }
 
+/** 策略声明的变更明细（供尾部追加提示明确告知主代理哪些模型被移除或新增）。 */
+export type PolicyNoticeChanges = {
+  readonly added?: readonly string[]
+  readonly removed?: readonly string[]
+  readonly removedUnavailable?: readonly string[]
+}
+
+/** 单会话已通知的策略快照。 */
+type SessionPolicyState = {
+  readonly allowedModels: readonly string[]
+  readonly hash: string
+}
+
 /** 去除模型引用首尾空白。 */
 export function normalizeModelRef(raw: string): string {
   return raw.trim()
@@ -55,25 +68,158 @@ export function isModelAllowed(candidate: string, allowedModels: readonly string
 }
 
 /**
- * 输入：当前允许的模型列表 + 是否为会话中途变更后的更新提示。
- * 输出：追加到对话尾部的简明策略声明（不修改 system prompt，保护前缀缓存）。
+ * 输入：用户配置的白名单与当前提供商实际可用模型列表（`providerID/modelID`）。
+ * 输出：过滤后的有效白名单与被移除的不可用模型列表。
+ * 预期：当 `availableModelRefs` 为空（如提供商尚未就绪或拉取失败）时不做误删，原样返回；
+ *       匹配时忽略大小写并剥离白名单条目的 `#variant` 后缀与提供商模型比对。
  */
-export function formatAllowedModelsNotice(allowedModels: readonly string[], isUpdate: boolean): string {
-  const list = allowedModels.map((m) => `\`${m}\``).join(", ")
-  if (isUpdate) {
-    return `[Subagent Model Policy Updated] Allowed models for the \`subagent\` tool are now: ${list}. Always pass one of these in \`model\` (or omit \`model\` only if the target agent's configured model is in this list); any other model will be rejected.`
+export function pruneUnavailableAllowedModels(
+  allowedModels: readonly string[],
+  availableModelRefs: readonly string[] | undefined,
+): {
+  readonly effective: readonly string[]
+  readonly pruned: readonly string[]
+} {
+  if (availableModelRefs === undefined || availableModelRefs.length === 0) {
+    return { effective: [...allowedModels], pruned: [] }
   }
-  return `[Subagent Model Policy] When invoking the \`subagent\` tool, you may only use these allowed models: ${list}. Always pass one of these in \`model\` (or omit \`model\` only if the target agent's configured model is in this list); any other model will be rejected.`
+  const availableBaseSet = new Set<string>()
+  for (const ref of availableModelRefs) {
+    const base = stripModelVariant(normalizeModelRef(ref)).toLowerCase()
+    if (base.length > 0) availableBaseSet.add(base)
+  }
+  if (availableBaseSet.size === 0) {
+    return { effective: [...allowedModels], pruned: [] }
+  }
+
+  const effective: string[] = []
+  const pruned: string[] = []
+  for (const entry of allowedModels) {
+    const base = stripModelVariant(normalizeModelRef(entry)).toLowerCase()
+    if (base.length > 0 && availableBaseSet.has(base)) {
+      effective.push(entry)
+    } else {
+      pruned.push(entry)
+    }
+  }
+  return { effective, pruned }
 }
 
 /**
- * 输入：被拒绝的模型（或无法确认继承模型时为 `undefined`）与当前白名单。
+ * 输入：上一次与当前白名单。
+ * 输出：大小写不敏感计算出的新增与移除模型列表。
+ */
+export function diffModelLists(
+  previous: readonly string[],
+  next: readonly string[],
+): {
+  readonly added: readonly string[]
+  readonly removed: readonly string[]
+} {
+  const prevSet = new Set(previous.map((m) => normalizeModelRef(m).toLowerCase()))
+  const nextSet = new Set(next.map((m) => normalizeModelRef(m).toLowerCase()))
+  const added = next.filter((m) => !prevSet.has(normalizeModelRef(m).toLowerCase()))
+  const removed = previous.filter((m) => !nextSet.has(normalizeModelRef(m).toLowerCase()))
+  return { added, removed }
+}
+
+function formatCodeList(models: readonly string[]): string {
+  return models.map((m) => `\`${m}\``).join(", ")
+}
+
+/**
+ * 输入：当前有效允许模型列表、是否为会话中途变更、以及新增/移除/下架明细。
+ * 输出：追加到对话尾部的简明策略声明（不修改 system prompt，保护前缀缓存）。
+ */
+export function formatAllowedModelsNotice(
+  allowedModels: readonly string[],
+  isUpdate: boolean,
+  changes?: PolicyNoticeChanges,
+): string {
+  const removedSet = new Set<string>()
+  const unavailableSet = new Set((changes?.removedUnavailable ?? []).map((m) => normalizeModelRef(m).toLowerCase()))
+  const removedEntries: string[] = []
+  for (const model of [...(changes?.removed ?? []), ...(changes?.removedUnavailable ?? [])]) {
+    const key = normalizeModelRef(model).toLowerCase()
+    if (key.length === 0 || removedSet.has(key)) continue
+    removedSet.add(key)
+    removedEntries.push(unavailableSet.has(key) ? `\`${model}\` (unavailable in provider)` : `\`${model}\``)
+  }
+
+  const added = (changes?.added ?? []).filter((m) => normalizeModelRef(m).length > 0)
+  const parts: string[] = []
+
+  if (isUpdate) {
+    if (allowedModels.length > 0) {
+      parts.push(`[Subagent Model Policy Updated] Allowed models for the \`subagent\` tool are now: ${formatCodeList(allowedModels)}.`)
+    } else {
+      parts.push("[Subagent Model Policy Updated] No allowed models for the `subagent` tool are currently available.")
+    }
+    if (removedEntries.length > 0) {
+      parts.push(`Removed: ${removedEntries.join(", ")}.`)
+    }
+    if (added.length > 0) {
+      parts.push(`Added: ${formatCodeList(added)}.`)
+    }
+    if (allowedModels.length > 0) {
+      parts.push(
+        "Always pass one of these allowed models in `model` (or omit `model` only if the target agent's configured model is in this list); any other model will be rejected.",
+      )
+    } else {
+      parts.push("Do not invoke `subagent` until at least one available model is allowed.")
+    }
+    return parts.join(" ")
+  }
+
+  if (allowedModels.length > 0) {
+    parts.push(
+      `[Subagent Model Policy] When invoking the \`subagent\` tool, you may only use these allowed models: ${formatCodeList(allowedModels)}.`,
+    )
+    if (removedEntries.length > 0) {
+      parts.push(`Removed unavailable models: ${removedEntries.join(", ")}.`)
+    }
+    parts.push(
+      "Always pass one of these in `model` (or omit `model` only if the target agent's configured model is in this list); any other model will be rejected.",
+    )
+    return parts.join(" ")
+  }
+
+  parts.push("[Subagent Model Policy] No allowed models for the `subagent` tool are currently available.")
+  if (removedEntries.length > 0) {
+    parts.push(`Removed unavailable models: ${removedEntries.join(", ")}.`)
+  }
+  parts.push("Do not invoke `subagent` until at least one available model is allowed.")
+  return parts.join(" ")
+}
+
+/**
+ * 输入：上一次被限制的模型列表（可选）。
+ * 输出：守卫在会话中途被关闭时的尾部解除声明。
+ */
+export function formatPolicyDisabledNotice(previousAllowed: readonly string[]): string {
+  const suffix =
+    previousAllowed.length > 0
+      ? ` Previously restricted allowlist (${formatCodeList(previousAllowed)}) is no longer enforced.`
+      : ""
+  return `[Subagent Model Policy Updated] Subagent model allowlist restriction has been disabled.${suffix}`
+}
+
+/**
+ * 输入：被拒绝的模型（或无法确认继承模型时为 `undefined`）、当前有效白名单与被剔除的不可用模型。
  * 输出：返还给主代理的清晰错误信息，包含完整可用模型列表以便立即重试。
  */
 export function buildDisallowedModelError(
   attemptedModel: string | undefined,
   allowedModels: readonly string[],
+  prunedUnavailable: readonly string[] = [],
 ): string {
+  if (allowedModels.length === 0) {
+    const unavailableNote =
+      prunedUnavailable.length > 0
+        ? ` Removed unavailable models: ${prunedUnavailable.join(", ")}.`
+        : ""
+    return `Subagent call blocked by subagentModelGuard: no allowed subagent models are currently available in active providers.${unavailableNote}`
+  }
   const list = allowedModels.map((m) => `- ${m}`).join("\n")
   if (attemptedModel === undefined || attemptedModel.length === 0) {
     return [
@@ -102,6 +248,35 @@ function readModelRefObject(value: unknown): string | undefined {
   if (providerID.length === 0 || modelID.length === 0) return undefined
   const variant = typeof rec["variant"] === "string" ? rec["variant"].trim() : ""
   return variant.length > 0 ? `${providerID}/${modelID}#${variant}` : `${providerID}/${modelID}`
+}
+
+async function readAvailableModelRefs(ctx: Plugin.Context): Promise<readonly string[] | undefined> {
+  try {
+    const modelApi = asRecord(ctx)?.["model"]
+    const listFn = asRecord(modelApi)?.["list"]
+    if (typeof listFn !== "function") return undefined
+    const listRes: unknown = await (listFn as () => Promise<unknown>).call(modelApi)
+    const rawData = Array.isArray(listRes) ? listRes : asRecord(listRes)?.["data"]
+    if (!Array.isArray(rawData)) return undefined
+    const refs: string[] = []
+    for (const item of rawData) {
+      const m = asRecord(item)
+      if (m === undefined || m["enabled"] === false) continue
+      const providerID = typeof m["providerID"] === "string" ? m["providerID"].trim() : ""
+      const id =
+        typeof m["id"] === "string"
+          ? m["id"].trim()
+          : typeof m["modelID"] === "string"
+            ? m["modelID"].trim()
+            : ""
+      if (providerID.length > 0 && id.length > 0) {
+        refs.push(`${providerID}/${id}`)
+      }
+    }
+    return refs.length > 0 ? refs : undefined
+  } catch {
+    return undefined
+  }
 }
 
 async function resolveAgentModel(ctx: Plugin.Context, agentID: string): Promise<string | undefined> {
@@ -137,44 +312,88 @@ function readInputString(input: Record<string, unknown>, ...keys: readonly strin
   return ""
 }
 
+function hashModelList(models: readonly string[]): string {
+  return models.map((m) => normalizeModelRef(m).toLowerCase()).join("\n")
+}
+
 /**
  * 创建子代理模型白名单守卫。
  *
  * - 关闭或白名单为空时完全零注入、零拦截，与原生 OpenCode 行为一致；
- * - 开启后在主会话 prompt 边界按需追加一次性/变更后的尾部 synthetic 提示，不改写 system prompt 或工具定义，不破坏前缀缓存；
+ * - 默认开启 `pruneUnavailableModels`：自动剔除当前提供商列表中已下架或不可用的模型；
+ * - 开启后在主会话 prompt 边界按需追加一次性/变更后的尾部 synthetic 提示，明确说明新增与删除的模型，
+ *   不改写 system prompt 或工具定义，不破坏前缀缓存；
  * - 在 `execute.before` 对 `subagent` 工具做硬校验，不静默改写参数，而是抛出 `Error`（由 SDK 包装为 `Tool.Error`）并返回完整白名单供主代理重试。
  */
 export function createSubagentModelGuard(deps: {
   readonly ctx: Plugin.Context
   readonly roles: SessionRoles
   readonly readSettings: () => Promise<SubagentModelGuardSettings>
+  readonly listAvailableModelRefs?: () => Promise<readonly string[] | undefined>
 }): SubagentModelGuardHandle {
   const { ctx, roles, readSettings } = deps
-  const lastNotifiedHash = new Map<string, string>()
+  const getAvailableModelRefs = deps.listAvailableModelRefs ?? (() => readAvailableModelRefs(ctx))
+  const lastNotified = new Map<string, SessionPolicyState>()
+
+  const resolveEffective = async (
+    settings: SubagentModelGuardSettings,
+  ): Promise<{ readonly effective: readonly string[]; readonly pruned: readonly string[] }> => {
+    if (!settings.pruneUnavailableModels) {
+      return { effective: [...settings.allowedModels], pruned: [] }
+    }
+    const available = await getAvailableModelRefs()
+    return pruneUnavailableAllowedModels(settings.allowedModels, available)
+  }
 
   const triggerPrompt = async (sessionID: string): Promise<void> => {
     const settings = await readSettings()
+    const previous = lastNotified.get(sessionID)
+
     if (!settings.enabled || settings.allowedModels.length === 0) {
-      lastNotifiedHash.delete(sessionID)
+      if (previous === undefined) return
+      if (await roles.isSubagent(sessionID)) return
+      if (!(await ownsSession(ctx, sessionID))) return
+      try {
+        await ctx.session.synthetic({
+          sessionID,
+          text: formatPolicyDisabledNotice(previous.allowedModels),
+          description: "subagent-model-guard",
+          delivery: "steer",
+          resume: false,
+          metadata: { subagentModelGuard: true },
+        })
+        lastNotified.delete(sessionID)
+      } catch {
+        // 注入失败不影响正常对话
+      }
       return
     }
+
     if (await roles.isSubagent(sessionID)) return
     if (!(await ownsSession(ctx, sessionID))) return
 
-    const hash = settings.allowedModels.join("\n")
-    if (lastNotifiedHash.get(sessionID) === hash) return
+    const { effective, pruned } = await resolveEffective(settings)
+    const hash = hashModelList(effective)
+    if (previous?.hash === hash) return
 
-    const isUpdate = lastNotifiedHash.has(sessionID)
+    const isUpdate = previous !== undefined
+    const diff = isUpdate ? diffModelLists(previous.allowedModels, effective) : { added: [], removed: [] }
+    const text = formatAllowedModelsNotice(effective, isUpdate, {
+      added: diff.added,
+      removed: diff.removed,
+      removedUnavailable: pruned,
+    })
+
     try {
       await ctx.session.synthetic({
         sessionID,
-        text: formatAllowedModelsNotice(settings.allowedModels, isUpdate),
+        text,
         description: "subagent-model-guard",
         delivery: "steer",
         resume: false,
         metadata: { subagentModelGuard: true },
       })
-      setBounded(lastNotifiedHash, sessionID, hash, MAX_TRACKED_SESSIONS)
+      setBounded(lastNotified, sessionID, { allowedModels: effective, hash }, MAX_TRACKED_SESSIONS)
     } catch {
       // 注入失败不影响正常对话，下次 prompt 会重试
     }
@@ -189,11 +408,13 @@ export function createSubagentModelGuard(deps: {
     const settings = await readSettings()
     if (!settings.enabled || settings.allowedModels.length === 0) return
 
+    const { effective, pruned } = await resolveEffective(settings)
+
     const input = asRecord(event.input) ?? {}
     const explicitModel = readInputString(input, "model")
     if (explicitModel.length > 0) {
-      if (!isModelAllowed(explicitModel, settings.allowedModels)) {
-        throw new Error(buildDisallowedModelError(explicitModel, settings.allowedModels))
+      if (!isModelAllowed(explicitModel, effective)) {
+        throw new Error(buildDisallowedModelError(explicitModel, effective, pruned))
       }
       return
     }
@@ -208,8 +429,8 @@ export function createSubagentModelGuard(deps: {
       (agentID.length > 0 ? await resolveAgentModel(ctx, agentID) : undefined) ??
       (await resolveSessionModel(ctx, event.sessionID))
 
-    if (inherited === undefined || !isModelAllowed(inherited, settings.allowedModels)) {
-      throw new Error(buildDisallowedModelError(inherited, settings.allowedModels))
+    if (inherited === undefined || !isModelAllowed(inherited, effective)) {
+      throw new Error(buildDisallowedModelError(inherited, effective, pruned))
     }
   }
 
@@ -217,10 +438,10 @@ export function createSubagentModelGuard(deps: {
     triggerPrompt,
     handleToolBefore,
     forget: (sessionID) => {
-      lastNotifiedHash.delete(sessionID)
+      lastNotified.delete(sessionID)
     },
     dispose: () => {
-      lastNotifiedHash.clear()
+      lastNotified.clear()
     },
   }
 }

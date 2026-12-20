@@ -110,6 +110,8 @@ export type SubagentModelGuardSettings = {
   readonly enabled: boolean
   /** 允许子代理使用的模型列表（格式：`providerID/modelID`，可选 `#variant`）。 */
   readonly allowedModels: readonly string[]
+  /** 自动移除提供商里已下架或不可用的模型（默认开启）。 */
+  readonly pruneUnavailableModels: boolean
 }
 
 /** 插件全部设置。 */
@@ -185,6 +187,7 @@ export const DEFAULT_SETTINGS: Settings = {
   subagentModelGuard: {
     enabled: false,
     allowedModels: [],
+    pruneUnavailableModels: true,
   },
 }
 
@@ -271,6 +274,10 @@ export function normalizeSettings(raw: unknown): Settings {
     subagentModelGuard: {
       enabled: readBoolean(subagentModelGuard["enabled"], d.subagentModelGuard.enabled),
       allowedModels: readModelList(subagentModelGuard["allowedModels"], d.subagentModelGuard.allowedModels),
+      pruneUnavailableModels: readBoolean(
+        subagentModelGuard["pruneUnavailableModels"],
+        d.subagentModelGuard.pruneUnavailableModels,
+      ),
     },
   }
 }

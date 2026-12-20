@@ -78,6 +78,7 @@ export const SETTING_UI_BINDINGS = {
   "sessionCleanup.showInSidebar": { kind: "menu", menu: "ui" },
   "subagentModelGuard.enabled": { kind: "menu", menu: "features" },
   "subagentModelGuard.allowedModels": { kind: "menu", menu: "features" },
+  "subagentModelGuard.pruneUnavailableModels": { kind: "menu", menu: "features" },
 } as const satisfies Record<SettingLeafPath, SettingUiBinding>
 
 /** 编译期自动推导的全部需渲染 TUI 行的设置路径联合。 */

@@ -44,6 +44,7 @@ export const zh: Messages = {
     sessionCleanupManageNow: "管理 / 搜索 / 删除会话 (/sessions)",
     subagentModelGuard: "子代理模型白名单",
     subagentModelGuardModels: "允许的子代理模型",
+    subagentModelGuardPruneUnavailable: "自动移除不可用模型",
     subagentModelGuardCount: (count) => `已选 ${String(count)} 个`,
     subagentModelGuardNone: "未选择（不限制）",
     subagentModelGuardPickerTitle: "选择允许的子代理模型",

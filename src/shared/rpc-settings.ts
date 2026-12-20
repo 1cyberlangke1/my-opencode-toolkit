@@ -130,8 +130,9 @@ const SettingsFields = {
     properties: {
       enabled: { type: "boolean" },
       allowedModels: { type: "array", items: { type: "string" } },
+      pruneUnavailableModels: { type: "boolean" },
     },
-    required: ["enabled", "allowedModels"],
+    required: ["enabled", "allowedModels", "pruneUnavailableModels"],
     additionalProperties: false,
   },
 } as const
