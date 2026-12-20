@@ -29,6 +29,10 @@ import { createSubagentListCache } from "../src/stats.ts"
 import { checkLatestVersion } from "../src/shared/update.ts"
 import { createPanelReader } from "../src/tui/panel-cache.ts"
 import { createToolVisibility } from "../src/tool-visibility.ts"
+import { rewriteGitCommitCommand } from "../src/commit-attribution/git-command.ts"
+import { pruneExpiredSessions } from "../src/sessions/index.ts"
+import { evaluateBillingGuard } from "../src/shared/billing-guard.ts"
+import { matchesAnyCanonicalModel } from "../src/shared/model-fuzzy.ts"
 
 function percentile(sorted: readonly number[], p: number): number {
   if (sorted.length === 0) return 0
@@ -135,6 +139,67 @@ async function runBench() {
     const matcherStart = performance.now()
     for (let i = 0; i < 50_000; i += 1) hotSink += similarityScore("deepseek-chat-v3", "deepseek-chta-v3")
     const matcherAvgUs = ((performance.now() - matcherStart) * 1000) / 50_000
+
+    // 1c. Batch 10 + 终局回归门禁热路径：计费守卫、git commit 改写、模型模糊匹配、550 会话过期清理。
+    const BILLING_GUARD_BUDGET_US = 50
+    const GIT_REWRITE_BUDGET_US = 40
+    const MODEL_FUZZY_BUDGET_US = 30
+    const SESSIONS_PRUNE_BUDGET_MS = 50
+
+    const billingInput = {
+      now: Date.UTC(2026, 0, 5, 18, 30, 0),
+      model: { providerID: "anthropic", modelID: "claude-sonnet-4-5" },
+      estimatedTokens: 120_000,
+    }
+    const billingProbe = evaluateBillingGuard(billingInput)
+    const billingCorrect = Array.isArray(billingProbe.warnings)
+    for (let i = 0; i < 500; i += 1) evaluateBillingGuard(billingInput)
+    const billingStart = performance.now()
+    for (let i = 0; i < 10_000; i += 1) hotSink += evaluateBillingGuard(billingInput).warnings.length
+    const billingGuardAvgUs = ((performance.now() - billingStart) * 1000) / 10_000
+
+    const gitSampleCmd = 'git add -A && git commit -m "feat: add feature" && echo done'
+    const gitTrailers = ["Co-authored-by: gemini-moe[bot] <370713483+gemini-moe[bot]@users.noreply.github.com>"]
+    const gitProbe = rewriteGitCommitCommand(gitSampleCmd, gitTrailers)
+    const gitRewriteCorrect = gitProbe.changed && gitProbe.command.includes("Co-authored-by:")
+    for (let i = 0; i < 500; i += 1) rewriteGitCommitCommand(gitSampleCmd, gitTrailers)
+    const gitStart = performance.now()
+    for (let i = 0; i < 5_000; i += 1) hotSink += rewriteGitCommitCommand(gitSampleCmd, gitTrailers).command.length
+    const gitRewriteAvgUs = ((performance.now() - gitStart) * 1000) / 5_000
+
+    const fuzzyCanonicals = ["claude-sonnet-4-5", "gpt-5.2-codex", "deepseek-chat-v3", "gemini-2.5-pro", "qwen3-coder"]
+    const fuzzyCorrect = matchesAnyCanonicalModel(["anthropic/claude-sonnet-4.5-20260101"], fuzzyCanonicals)
+    for (let i = 0; i < 500; i += 1) matchesAnyCanonicalModel(["openai/gpt-5.2-codex-preview"], fuzzyCanonicals)
+    const fuzzyStart = performance.now()
+    for (let i = 0; i < 10_000; i += 1) {
+      hotSink += matchesAnyCanonicalModel(["openai/gpt-5.2-codex-preview"], fuzzyCanonicals) ? 1 : 0
+    }
+    const modelFuzzyAvgUs = ((performance.now() - fuzzyStart) * 1000) / 10_000
+
+    const pruneNowMs = Date.UTC(2026, 6, 1)
+    const mockSessions = Array.from({ length: 550 }, (_, i) => ({
+      id: `sess-${i.toString()}`,
+      projectID: "proj_bench",
+      location: { directory: tempDir },
+      time: {
+        created: new Date(pruneNowMs - (i % 90) * 86_400_000).toISOString(),
+        updated: new Date(pruneNowMs - (i % 90) * 86_400_000).toISOString(),
+      },
+      tokens: { input: 100, output: 50, reasoning: 0, cache: { read: 0, write: 0 } },
+    }))
+    const mockSessionApi = {
+      async list() {
+        return { data: mockSessions, cursor: { next: undefined } }
+      },
+      async remove() {},
+    }
+    const pruneProbe = await pruneExpiredSessions(mockSessionApi, { retentionDays: 30, dryRun: true, nowMs: pruneNowMs })
+    const sessionsPruneCorrect = pruneProbe.ok && pruneProbe.matchedCount > 0 && pruneProbe.deletedIDs.length === 0
+    const pruneStart = performance.now()
+    for (let i = 0; i < 10; i += 1) {
+      await pruneExpiredSessions(mockSessionApi, { retentionDays: 30, dryRun: true, nowMs: pruneNowMs })
+    }
+    const sessionsPruneAvgMs = (performance.now() - pruneStart) / 10
     void hotSink
 
     // 2. 高频 loadSettings（100 次读取，模拟 context/prompt/tool/event 密集调用）
@@ -650,6 +715,18 @@ async function runBench() {
         matcherAvgUs: round(matcherAvgUs),
         matcherBudgetUs: MATCHER_BUDGET_US,
         matcherScore: round(matcherScore, 4),
+        billingGuardAvgUs: round(billingGuardAvgUs),
+        billingGuardBudgetUs: BILLING_GUARD_BUDGET_US,
+        billingCorrect,
+        gitRewriteAvgUs: round(gitRewriteAvgUs),
+        gitRewriteBudgetUs: GIT_REWRITE_BUDGET_US,
+        gitRewriteCorrect,
+        modelFuzzyAvgUs: round(modelFuzzyAvgUs),
+        modelFuzzyBudgetUs: MODEL_FUZZY_BUDGET_US,
+        fuzzyCorrect,
+        sessionsPruneAvgMs: round(sessionsPruneAvgMs, 3),
+        sessionsPruneBudgetMs: SESSIONS_PRUNE_BUDGET_MS,
+        sessionsPruneCorrect,
       },
       settingsLoad100: {
         totalMs: round(settings100Ms),
@@ -735,6 +812,22 @@ async function runBench() {
       }
       if (matcherAvgUs > MATCHER_BUDGET_US) {
         failures.push(`matcher levenshtein ${matcherAvgUs.toFixed(2)} µs/op > budget ${MATCHER_BUDGET_US} µs/op`)
+      }
+      if (!billingCorrect) failures.push("billing guard self-check failed")
+      if (billingGuardAvgUs > BILLING_GUARD_BUDGET_US) {
+        failures.push(`billing guard ${billingGuardAvgUs.toFixed(2)} µs/op > budget ${BILLING_GUARD_BUDGET_US} µs/op`)
+      }
+      if (!gitRewriteCorrect) failures.push("git commit rewrite self-check failed")
+      if (gitRewriteAvgUs > GIT_REWRITE_BUDGET_US) {
+        failures.push(`git commit rewrite ${gitRewriteAvgUs.toFixed(2)} µs/op > budget ${GIT_REWRITE_BUDGET_US} µs/op`)
+      }
+      if (!fuzzyCorrect) failures.push("model fuzzy self-check failed")
+      if (modelFuzzyAvgUs > MODEL_FUZZY_BUDGET_US) {
+        failures.push(`model fuzzy ${modelFuzzyAvgUs.toFixed(2)} µs/op > budget ${MODEL_FUZZY_BUDGET_US} µs/op`)
+      }
+      if (!sessionsPruneCorrect) failures.push("sessions prune self-check failed")
+      if (sessionsPruneAvgMs > SESSIONS_PRUNE_BUDGET_MS) {
+        failures.push(`sessions prune ${sessionsPruneAvgMs.toFixed(3)} ms > budget ${SESSIONS_PRUNE_BUDGET_MS} ms`)
       }
       if (failures.length > 0) {
         console.error(`bench --assert FAILED: ${failures.join("; ")}`)

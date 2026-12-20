@@ -1,5 +1,10 @@
 import type { Plugin } from "@opencode/plugin"
 
+import { setBounded } from "./bounded.ts"
+
+/** 会话角色缓存上限；超限时按插入顺序淘汰最旧会话，防止长生命周期进程遗漏 forget 时无限增长。 */
+const SESSION_ROLE_CACHE_MAX = 1024
+
 /** 会话角色查询。 */
 export type SessionRoles = {
   /** 输入：会话 ID；输出：是否子代理会话。预期：结果缓存，父会话 ID 不会变。 */
@@ -27,7 +32,7 @@ export function createSessionRoles(ctx: Plugin.Context): SessionRoles {
 
       const parentID = session.parentID
       const value = typeof parentID === "string" && parentID.length > 0
-      cache.set(sessionID, value)
+      setBounded(cache, sessionID, value, SESSION_ROLE_CACHE_MAX)
       return value
     },
 
