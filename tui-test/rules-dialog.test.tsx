@@ -145,9 +145,9 @@ describe("RulesDialogView E2E", () => {
 
       // 3. 左侧列表五种层级（全局/项目/子目录/引用 + 未创建）路径起始列严格对齐（0 列偏差）
       e2e.assertRowsAligned(
-        ["~/.config/op", "~/.claude/CL", "AGENTS.md", "packages/web", "docs/guide.md"],
+        ["~/.config/", "~/.claude/", "AGENTS.md", "packages/", "docs/guide"],
         (row) => {
-          const tokens = ["~/.config/op", "~/.claude/CL", "AGENTS.md", "packages/web", "docs/guide.md"]
+          const tokens = ["~/.config/", "~/.claude/", "AGENTS.md", "packages/", "docs/guide"]
           return tokens.find((t) => row.includes(t)) ?? ""
         },
       )

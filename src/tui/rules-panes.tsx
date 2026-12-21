@@ -21,7 +21,7 @@ import {
 } from "./rules-model.ts"
 import { HoverButton, wheelScrollHandler } from "./settings/ui-primitives.tsx"
 
-const SCOPE_BADGE_WIDTH = 8
+const SCOPE_BADGE_WIDTH = 9
 
 function scopeLabel(scope: RuleScope, r: Messages["rules"]): string {
   if (scope === "global") return r.scopeGlobal
@@ -119,7 +119,7 @@ export function RulesListPane(props: RulesListPaneProps) {
                   ? `${String(item.lines)}L · ${formatRuleTokens(item.estimatedTokens)}`
                   : r().statusMissing
             const metaWidth = () => displayWidth(meta())
-            // 精确扣除：左右内边距(2) + 指示符(1) + 固定徽章(8) + 3 处 gap(3) + 元信息宽
+            // 精确扣除：左右内边距(2) + 指示符(1) + 固定徽章(9) + 3 处 gap(3) + 元信息宽
             const pathCols = () =>
               Math.max(8, props.layout().listWidth - 2 - 1 - SCOPE_BADGE_WIDTH - 3 - metaWidth())
             return (

@@ -85,7 +85,9 @@ try {
 
   const opened = await session.waitForScreen(
     ({ text }) =>
-      shows(text, (copy) => copy.rules.title) && shows(text, (copy) => copy.rules.footerHint),
+      shows(text, (copy) => copy.rules.title) &&
+      shows(text, (copy) => copy.rules.footerHint) &&
+      text.includes("GLOBAL_LINE_01_MARKER"),
     12_000,
     "/rules modal open",
   )
@@ -100,8 +102,8 @@ try {
   assertColumnsAligned(
     opened.lines,
     (line) => {
-      if (line.includes("CLAUDE.md") && !line.includes("AGENTS.md")) return ".claude"
-      if (line.includes("packages/web") && line.includes("L")) return "packages/web"
+      if (line.includes("~/.claude/") && !line.includes("AGENTS.md")) return "~/.claude/"
+      if (line.includes("packages/") && line.includes("L")) return "packages/"
       if (
         (line.includes("项目") || line.includes("Project")) &&
         line.includes("AGENTS.md")
