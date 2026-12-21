@@ -97,8 +97,8 @@ export function RulesDialogView(props: RulesDialogProps) {
     return idx >= 0 ? list[idx] : undefined
   })
 
-  // 两段式无环高度计算：先算水平布局，再按左右栏内容行数紧凑收敛总高。
-  const baseLayout = createMemo(() =>
+  // 固定弹窗高度（按终端比例撑满，即使选中空文件/未创建条目或搜索无结果也不上下跳动）。
+  const layout = createMemo(() =>
     resolveRulesLayout(props.context.renderer.width, props.context.renderer.height),
   )
 
@@ -106,25 +106,9 @@ export function RulesDialogView(props: RulesDialogProps) {
     const entry = selectedEntry()
     if (entry === undefined || !entry.exists || entry.status === "url") return []
     const gutter = 6
-    const maxCols = Math.max(16, baseLayout().detailWidth - gutter - 2)
+    const maxCols = Math.max(16, layout().detailWidth - gutter - 2)
     return wrapPreviewLines(entry.content, maxCols)
   })
-
-  const neededBodyRows = createMemo(() => {
-    const listRows = Math.max(4, filtered().length + 2)
-    const detailRows = editing()
-      ? 24
-      : Math.max(8, previewLines().length + 6)
-    return baseLayout().wide ? Math.max(listRows, detailRows) : Math.max(listRows, 14)
-  })
-
-  const layout = createMemo(() =>
-    resolveRulesLayout(
-      props.context.renderer.width,
-      props.context.renderer.height,
-      neededBodyRows(),
-    ),
-  )
 
   const listViewportRows = () => Math.max(4, layout().bodyHeight - 1)
   const previewViewportRows = () => Math.max(5, layout().bodyHeight - 5)

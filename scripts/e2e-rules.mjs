@@ -148,15 +148,28 @@ try {
   )
   await session.sendKey("pageup", 2, 120)
 
-  // 6. 纯键盘 ↓ 切换到项目根目录 `AGENTS.md`（未创建），按 `n` 新建模板并验证落盘
+  // 6. 纯键盘 ↓ 切换到项目根目录 `AGENTS.md`（未创建），验证弹窗保持固定高度不塌陷，再按 `n` 新建模板并验证落盘
   // 列表顺序：0=全局 AGENTS.md, 1=全局 CLAUDE.md, 2=项目 AGENTS.md(未创建), 3=子目录 packages/web/AGENTS.md
+  const dialogBounds = (lines) => ({
+    top: lines.findIndex((line) => line.includes("┌") && line.includes("┐")),
+    bottom: lines.findLastIndex((line) => line.includes("└") && line.includes("┘")),
+  })
+  const fullBounds = dialogBounds(opened.lines)
+  assert.ok(fullBounds.top >= 0 && fullBounds.bottom > fullBounds.top, "expected visible /rules border frame")
+
   await session.sendKey("down", 2, 120)
-  await session.waitForScreen(
+  const missingScreen = await session.waitForScreen(
     ({ text }) =>
       shows(text, (copy) => copy.rules.statusMissing) &&
       shows(text, (copy) => copy.rules.actionCreate),
     6_000,
     "arrow down selects missing project AGENTS.md",
+  )
+  const emptyBounds = dialogBounds(missingScreen.lines)
+  assert.deepEqual(
+    emptyBounds,
+    fullBounds,
+    `expected fixed /rules dialog height even when empty: full=${JSON.stringify(fullBounds)} empty=${JSON.stringify(emptyBounds)}`,
   )
   assert.equal(existsSync(projectAgentsPath), false, "project AGENTS.md should not exist before pressing n")
 

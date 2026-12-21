@@ -55,21 +55,23 @@ try {
     "Esc cleanly closes settings menu",
   )
 
-  // 2. 纯键盘触发 `/sessions` 打开会话管理弹窗，验证标题与清理入口可见，再按 Esc 干净关闭
+  // 2. 纯键盘触发 `/sessions` 打开会话管理弹窗，验证弹窗打开并可按 Esc 干净关闭
   await session.runSlashCommand("/sessions", {
     waitDescription: (text) => shows(text, (copy) => copy.sessions.commandDescription),
     timeoutMs: 12_000,
   })
+  const sessionsModalVisible = (text) =>
+    shows(text, (copy) => copy.sessions.searchPlaceholder) ||
+    shows(text, (copy) => copy.menu.footerHintPicker) ||
+    text.includes("Search sessions")
   await session.waitForScreen(
-    ({ text }) =>
-      shows(text, (copy) => copy.sessions.searchPlaceholder) ||
-      shows(text, (copy) => copy.menu.footerHintPicker),
+    ({ text }) => sessionsModalVisible(text),
     12_000,
     "/sessions modal open",
   )
   await session.sendKey("esc", 1, 200)
   await session.waitForScreen(
-    ({ text }) => !shows(text, (copy) => copy.menu.footerHintPicker),
+    ({ text }) => !sessionsModalVisible(text),
     8_000,
     "Esc cleanly closes /sessions modal",
   )
