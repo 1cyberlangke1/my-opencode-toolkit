@@ -11,6 +11,8 @@ type LayerSpec = {
   readonly commands?: readonly { readonly bind?: string; readonly run: () => void }[]
 }
 
+const LONG_RAW = Array.from({ length: 60 }, (_, i) => `LINE_${String(i + 1).padStart(2, "0")}_RAW_CONTENT`).join("\n")
+
 const TRACE_FIXTURE: ContextTraceData = {
   sessionID: "ses_trace_test",
   title: "Ping",
@@ -53,7 +55,7 @@ const TRACE_FIXTURE: ContextTraceData = {
       requestNumber: 1,
       title: "pong",
       preview: "pong",
-      rawContent: "FULL_RAW_ASSISTANT_BODY",
+      rawContent: `FULL_RAW_ASSISTANT_BODY\n${LONG_RAW}`,
       reasoning: "Thinking step",
       status: "completed",
       startedAt: Date.UTC(2026, 11, 12, 7, 34, 57, 476),
@@ -80,10 +82,45 @@ const TRACE_FIXTURE: ContextTraceData = {
   ],
 }
 
-function createHarness(width: number, height: number) {
+function createHarness(width: number, height: number, opts?: { readonly withSlot?: boolean }) {
   const layers: (() => LayerSpec)[] = []
   const toasts: { readonly message: string; readonly variant: string }[] = []
   const [dialogView, setDialogView] = createSignal<(() => JSX.Element) | undefined>(undefined)
+  let slotMounted = 0
+  let slotDisposed = 0
+
+  const ui: Record<string, unknown> = {
+    toast: {
+      show: (input: { readonly message: string; readonly variant: string }) => {
+        toasts.push(input)
+      },
+    },
+    dialog: {
+      show: (render: () => JSX.Element) => {
+        layers.length = 0
+        setDialogView(() => render)
+      },
+      set: () => undefined,
+      clear: () => {
+        layers.length = 0
+        setDialogView(undefined)
+      },
+    },
+    router: { current: () => ({ type: "session", sessionID: "ses_trace_test" }) },
+  }
+
+  if (opts?.withSlot === true) {
+    ui["slot"] = (claim: { readonly append?: string; readonly render: () => JSX.Element }) => {
+      slotMounted += 1
+      layers.length = 0
+      setDialogView(() => claim.render)
+      return () => {
+        slotDisposed += 1
+        layers.length = 0
+        setDialogView(undefined)
+      }
+    }
+  }
 
   const context = {
     renderer: { width, height },
@@ -113,25 +150,7 @@ function createHarness(width: number, height: number) {
         }
       },
     },
-    ui: {
-      toast: {
-        show: (input: { readonly message: string; readonly variant: string }) => {
-          toasts.push(input)
-        },
-      },
-      dialog: {
-        show: (render: () => JSX.Element) => {
-          layers.length = 0
-          setDialogView(() => render)
-        },
-        set: () => undefined,
-        clear: () => {
-          layers.length = 0
-          setDialogView(undefined)
-        },
-      },
-      router: { current: () => ({ type: "session", sessionID: "ses_trace_test" }) },
-    },
+    ui,
   } as unknown as Context
 
   const trigger = (bind: string): void => {
@@ -144,12 +163,18 @@ function createHarness(width: number, height: number) {
     }
   }
 
-  return { context, toasts, dialogView, trigger }
+  return {
+    context,
+    toasts,
+    dialogView,
+    trigger,
+    getSlotStats: () => ({ slotMounted, slotDisposed }),
+  }
 }
 
 describe("TraceDialogView", () => {
-  test("宽屏下支持选择条目、展开概述与切换到原始内容，以及切换时长模式与折叠调用", async () => {
-    const h = createHarness(140, 38)
+  test("宽屏下渲染统一搜索框、展开概述与原文、支持滚轮滚动与折叠开关", async () => {
+    const h = createHarness(160, 42)
     let closed = false
     const copy = resolveMessages("zh")
     const view = await testRender(
@@ -164,12 +189,14 @@ describe("TraceDialogView", () => {
           }}
         />
       ),
-      { width: 140, height: 38 },
+      { width: 160, height: 42 },
     )
     await view.renderOnce()
     const initial = view.captureCharFrame()
     expect(initial).toContain("上下文轨迹")
     expect(initial).toContain("初始系统提示词")
+    expect(initial).toContain("▍ ⌕")
+    expect(initial).toContain("esc")
 
     // 移动到助手行（index 2）并打开详情检查器
     h.trigger("down")
@@ -189,6 +216,13 @@ describe("TraceDialogView", () => {
     const rawFrame = view.captureCharFrame()
     expect(rawFrame).toContain("FULL_RAW_ASSISTANT_BODY")
     expect(rawFrame).toContain("[*] 时长")
+    expect(rawFrame).toContain("第 1-")
+
+    // 模拟详情区域鼠标滚轮下滚，行号范围应推进
+    await view.mockMouse.scroll(120, 20, "down")
+    await view.renderOnce()
+    const scrolledFrame = view.captureCharFrame()
+    expect(scrolledFrame).toContain("第 4-")
 
     // 折叠工具调用（c）
     h.trigger("c")
@@ -206,8 +240,8 @@ describe("TraceDialogView", () => {
     view.renderer.destroy()
   })
 
-  test("窄屏下列表与详情全屏切换，无会话时弹 warning toast", async () => {
-    const h = createHarness(68, 26)
+  test("窄屏下列表与详情全屏切换，无会话时弹 warning toast，且优先挂载 app slot", async () => {
+    const h = createHarness(68, 26, { withSlot: true })
     const copy = resolveMessages("zh")
 
     // 无会话场景
@@ -219,7 +253,7 @@ describe("TraceDialogView", () => {
     expect(h.toasts).toHaveLength(1)
     expect(h.toasts[0]?.variant).toBe("warning")
 
-    // 窄屏渲染：Enter 切全屏详情，Esc 退回列表
+    // 窄屏渲染：通过 app slot 挂载大浮层，Enter 切全屏详情，Esc 退回列表再关闭
     const view = await testRender(
       () => (
         <Show when={h.dialogView()}>
@@ -228,13 +262,14 @@ describe("TraceDialogView", () => {
       ),
       { width: 68, height: 26 },
     )
-    void openTraceDialog({
+    const openPromise = openTraceDialog({
       context: h.context,
       copy: () => copy,
       loadTrace: async () => TRACE_FIXTURE,
     })
     await Bun.sleep(10)
     await view.renderOnce()
+    expect(h.getSlotStats().slotMounted).toBe(1)
     expect(view.captureCharFrame()).toContain("ping")
 
     h.trigger("down")
@@ -246,6 +281,10 @@ describe("TraceDialogView", () => {
     h.trigger("escape")
     await view.renderOnce()
     expect(view.captureCharFrame()).toContain("初始系统提示词")
+
+    h.trigger("escape")
+    await openPromise
+    expect(h.getSlotStats().slotDisposed).toBe(1)
 
     view.renderer.destroy()
   })

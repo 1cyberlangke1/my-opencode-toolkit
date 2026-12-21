@@ -83,9 +83,16 @@ describe("createTraceRecorder", () => {
         },
         {
           id: "m4",
-          type: "compaction-completed",
+          type: "compaction",
+          status: "completed",
+          reason: "auto",
           time: { created: 1_700_000_009_000 },
-          text: "Compacted summary",
+          summary: "Compacted session summary body",
+        },
+        {
+          id: "m5",
+          type: "idle",
+          time: { created: 1_700_000_009_100 },
         },
       ],
     })
@@ -126,11 +133,57 @@ describe("createTraceRecorder", () => {
     expect(sub?.isError).toBe(true)
     expect(sub?.outputRaw).toBe("timeout")
 
+    const compaction = trace.entries[6]
+    expect(compaction?.kind).toBe("compaction")
+    expect(compaction?.lane).toBe(0)
+    expect(compaction?.rawContent).toBe("Compacted session summary body")
+
     // forget + dispose clean up cached snapshot
     now += 1000
     recorder.forget("ses_1")
     const afterForget = await recorder.buildTrace(ctx, "ses_1")
     expect(afterForget.tools).toEqual([])
     recorder.dispose()
+  })
+
+  it("支持仅包含 compaction 摘要与未知上下文类型的真实压缩后会话", async () => {
+    const recorder = createTraceRecorder()
+    const ctx = mockCtx({
+      sessionTitle: "Compacted Session",
+      messages: [
+        {
+          id: "c1",
+          type: "compaction",
+          status: "completed",
+          reason: "manual",
+          summary: "§HANDOFF\nCompressed history",
+          time: { created: 1_700_000_000_000 },
+        },
+        {
+          id: "s1",
+          type: "model-switched",
+          time: { created: 1_700_000_000_100 },
+        },
+        {
+          id: "u_syn",
+          type: "user",
+          synthetic: true,
+          text: "<system-reminder>Injected context</system-reminder>",
+          time: { created: 1_700_000_000_200 },
+        },
+        {
+          id: "custom1",
+          type: "custom-attachment",
+          text: "Attachment payload",
+          time: { created: 1_700_000_000_300 },
+        },
+      ],
+    })
+
+    const trace = await recorder.buildTrace(ctx, "ses_compacted")
+    expect(trace.entries.map((e) => e.kind)).toEqual(["compaction", "context", "context"])
+    expect(trace.entries[0]?.lane).toBe(0)
+    expect(trace.entries[0]?.rawContent).toContain("§HANDOFF")
+    expect(trace.entries[2]?.rawContent).toContain("Attachment payload")
   })
 })

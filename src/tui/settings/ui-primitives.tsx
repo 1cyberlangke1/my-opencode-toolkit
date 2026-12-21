@@ -1,16 +1,20 @@
 /**
- * 设置面板与子弹窗共用的基础 UI 原语与布局常量。
+ * 设置面板与全插件弹窗共用的基础 UI 原语与布局常量。
  *
- * 输入：TUI 上下文、文案覆写、按键声明或悬浮回调。
- * 输出：可复用的 `FocusTextarea`、`StepperButton`、`bindKeys`、`hoverProps` 与排版辅助函数。
- * 预期：严格保持 SolidJS 响应式读取在 JSX 表达式或 thunk 内执行，不在组件顶层提前解包 signal。
+ * 输入：TUI 上下文、文案覆写、按键声明、搜索状态或交互回调。
+ * 输出：可复用的 `FocusTextarea`、`SearchBar`、`HoverButton`、`CloseButton`、`StepperButton`、
+ *       `wheelScrollHandler`、`bindKeys`、`hoverProps` 与排版辅助函数。
+ * 预期：
+ *   - 全插件所有弹窗共用同一套 `▍ ⌕` 搜索框、自带悬停变色的按钮与滚轮处理器，防呆且风格统一；
+ *   - 严格保持 SolidJS 响应式读取在 JSX 表达式或 thunk 内执行，不在组件顶层提前解包 signal。
  */
 
 import type { Context } from "@opencode/plugin/tui/context"
 import type { MouseEvent, TextareaRenderable } from "@opentui/core"
-import { Show } from "solid-js"
+import { createSignal, Show, type JSX } from "solid-js"
 
 import { resolveMessages } from "../../i18n/index.ts"
+import { fitSingleLine } from "../../shared/display-width.ts"
 import type { HeaderUpdateBadge, SettingsRow } from "./kit-types.ts"
 
 export const WIDE_BREAKPOINT = 72
@@ -49,6 +53,16 @@ export function hoverProps(setActive: (active: boolean) => void) {
   }
 }
 
+/** 统一鼠标滚轮处理器：屏蔽非上下滚动并阻止冒泡，默认每次滚动 3 行。 */
+export function wheelScrollHandler(onScroll: (delta: number) => void, step = 3) {
+  return (event: MouseEvent): void => {
+    const dir = event.scroll?.direction
+    if (dir !== "up" && dir !== "down") return
+    event.stopPropagation()
+    onScroll(dir === "up" ? -step : step)
+  }
+}
+
 export function FocusTextarea(props: {
   readonly value: string
   readonly placeholder: string
@@ -80,6 +94,163 @@ export function FocusTextarea(props: {
       onContentChange={() => {
         props.onChange(nodeRef?.plainText ?? "")
       }}
+    />
+  )
+}
+
+/**
+ * 全插件统一搜索框（`▍ ⌕` + 高对比底条 + `FocusTextarea` + 可选右侧计数/附带控件）。
+ * 默认始终聚焦输入；传入 `focused` + `onRequestFocus` 时支持点击或按 `/` 激活，自带悬停高亮。
+ */
+export function SearchBar(props: {
+  readonly context: Context
+  readonly value: string
+  readonly placeholder: string
+  readonly onChange: (text: string) => void
+  readonly width?: number | "100%"
+  readonly focused?: boolean
+  readonly onRequestFocus?: () => void
+  readonly countText?: string
+  readonly countEmpty?: boolean
+  readonly rightExtra?: JSX.Element
+  readonly hoverBg?: Context["theme"]["background"]["base"] | string
+}) {
+  const [hovered, setHovered] = createSignal(false)
+  const theme = () => props.context.theme
+  const isEditing = () => props.focused !== false
+  const iconActive = () => props.value.length > 0 || (props.focused === true) || hovered()
+  const fallbackWidth = () => {
+    if (typeof props.width === "number") {
+      return Math.max(8, props.width - (props.countText !== undefined ? 12 : 6))
+    }
+    return 24
+  }
+
+  return (
+    <box
+      flexDirection="row"
+      alignItems="center"
+      width={props.width ?? "100%"}
+      height={1}
+      paddingRight={1}
+      gap={1}
+      flexShrink={0}
+      backgroundColor={
+        hovered() || props.focused === true
+          ? (props.hoverBg ?? theme().background.raised.high)
+          : theme().background.raised.high
+      }
+      {...hoverProps(setHovered)}
+      onMouseUp={(event: MouseEvent) => {
+        event.stopPropagation()
+        props.onRequestFocus?.()
+      }}
+    >
+      <text
+        flexShrink={0}
+        fg={iconActive() ? theme().text.feedback.info.base : theme().text.muted}
+        wrapMode="none"
+        selectable={false}
+      >
+        {"▍ ⌕"}
+      </text>
+      <box flexGrow={1} height={1}>
+        <Show
+          when={isEditing()}
+          fallback={
+            <text
+              fg={props.value.length > 0 || hovered() ? theme().text.base : theme().text.muted}
+              wrapMode="none"
+              selectable={false}
+            >
+              {fitSingleLine(props.value.length > 0 ? props.value : props.placeholder, fallbackWidth())}
+            </text>
+          }
+        >
+          <FocusTextarea
+            context={props.context}
+            value={props.value}
+            placeholder={props.placeholder}
+            onChange={props.onChange}
+          />
+        </Show>
+      </box>
+      <Show when={props.rightExtra !== undefined}>{props.rightExtra}</Show>
+      <Show when={props.countText !== undefined && props.countText.length > 0}>
+        <text
+          flexShrink={0}
+          fg={props.countEmpty === true ? theme().text.feedback.warning.base : theme().text.muted}
+          wrapMode="none"
+          selectable={false}
+        >
+          {props.countText}
+        </text>
+      </Show>
+    </box>
+  )
+}
+
+/** 自带鼠标悬停变色的统一可交互按钮（防呆：使用即保证悬停有明确视觉反馈）。 */
+export function HoverButton(props: {
+  readonly context: Context
+  readonly label: string
+  readonly active?: boolean
+  readonly bold?: boolean
+  readonly tone?: "default" | "info" | "danger"
+  readonly idleBg?: Context["theme"]["background"]["base"] | string
+  readonly hoverBg?: Context["theme"]["background"]["base"] | string
+  readonly activeBg?: Context["theme"]["background"]["base"] | string
+  readonly onPress: () => void
+}) {
+  const [hovered, setHovered] = createSignal(false)
+  const theme = () => props.context.theme
+  const fg = () => {
+    if (props.tone === "danger") {
+      return hovered() || props.active === true ? theme().text.feedback.error.base : theme().text.muted
+    }
+    if (hovered()) return theme().text.feedback.info.base
+    if (props.active === true) return theme().text.feedback.info.base
+    return props.tone === "info" ? theme().text.feedback.info.base : theme().text.muted
+  }
+  const bg = () => {
+    if (hovered()) return props.hoverBg ?? theme().background.raised.high
+    if (props.active === true) return props.activeBg ?? theme().background.raised.high
+    return props.idleBg ?? theme().background.base
+  }
+  return (
+    <text
+      fg={fg()}
+      bg={bg()}
+      flexShrink={0}
+      wrapMode="none"
+      selectable={false}
+      {...hoverProps(setHovered)}
+      onMouseUp={(event: MouseEvent) => {
+        event.stopPropagation()
+        props.onPress()
+      }}
+    >
+      {props.bold === true ? <b>{props.label}</b> : props.label}
+    </text>
+  )
+}
+
+/** 统一关闭/返回按钮（悬停自动变红高亮）。 */
+export function CloseButton(props: {
+  readonly context: Context
+  readonly label?: string
+  readonly idleBg?: Context["theme"]["background"]["base"] | string
+  readonly hoverBg?: Context["theme"]["background"]["base"] | string
+  readonly onPress: () => void
+}) {
+  return (
+    <HoverButton
+      context={props.context}
+      label={props.label ?? " esc "}
+      tone="danger"
+      {...(props.idleBg !== undefined ? { idleBg: props.idleBg } : {})}
+      {...(props.hoverBg !== undefined ? { hoverBg: props.hoverBg } : {})}
+      onPress={props.onPress}
     />
   )
 }

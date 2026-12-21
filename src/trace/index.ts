@@ -13,6 +13,7 @@ import type { Plugin } from "@opencode/plugin"
 
 import { setBounded } from "../shared/bounded.ts"
 import { asRecord } from "../shared/json.ts"
+import { isSyntheticUserMessage } from "../shared/messages.ts"
 import type {
   ContextTraceData,
   TraceEntry,
@@ -23,6 +24,14 @@ import type {
 
 const MAX_SNAPSHOTS = 64
 const PREVIEW_LIMIT = 240
+
+/** 不对应上下文内容的纯状态事件类型，渲染轨迹时跳过。 */
+const IGNORED_MESSAGE_TYPES = new Set([
+  "idle",
+  "agent-switched",
+  "model-switched",
+  "location-switched",
+])
 
 type ContextSnapshot = {
   readonly systemTexts: readonly string[]
@@ -233,6 +242,8 @@ export function createTraceRecorder(now: () => number = Date.now): TraceRecorder
         const msg = asRecord(rawMsg)
         if (msg === undefined) continue
         const type = typeof msg["type"] === "string" ? msg["type"] : ""
+        if (IGNORED_MESSAGE_TYPES.has(type)) continue
+
         const id = typeof msg["id"] === "string" ? msg["id"] : `msg:${String(entries.length)}`
         const timeRec = asRecord(msg["time"])
         const createdAt = toEpochMs(timeRec?.["created"])
@@ -256,7 +267,10 @@ export function createTraceRecorder(now: () => number = Date.now): TraceRecorder
         }
 
         if (type === "user" || type === "media-user") {
-          const isSynthetic = msg["synthetic"] === true
+          const metadata = asRecord(msg["metadata"])
+          const isSynthetic =
+            msg["synthetic"] === true ||
+            isSyntheticUserMessage({ type: "user", ...(metadata !== undefined ? { metadata } : {}) })
           const text = typeof msg["text"] === "string" ? msg["text"] : ""
           const files = Array.isArray(msg["files"]) ? msg["files"] : []
           const rawParts = [text]
@@ -299,7 +313,12 @@ export function createTraceRecorder(now: () => number = Date.now): TraceRecorder
 
         if (type === "synthetic" || type === "skill" || type === "shell") {
           const text = typeof msg["text"] === "string" ? msg["text"] : safeJson(msg)
-          const label = type === "skill" ? `Skill${typeof msg["name"] === "string" ? `: ${msg["name"]}` : ""}` : type === "shell" ? "Shell Context" : "Context"
+          const label =
+            type === "skill"
+              ? `Skill${typeof msg["name"] === "string" ? `: ${msg["name"]}` : ""}`
+              : type === "shell"
+                ? "Shell Context"
+                : "Context"
           pushEntry({
             id,
             turn: Math.max(1, currentTurn),
@@ -461,26 +480,68 @@ export function createTraceRecorder(now: () => number = Date.now): TraceRecorder
           continue
         }
 
-        if (type === "compaction-completed" || type === "compaction-running" || type === "compaction-failed") {
-          const summary = typeof msg["summary"] === "string" ? msg["summary"] : safeJson(msg)
-          const isError = type === "compaction-failed"
-          const status: TraceEntryStatus =
-            type === "compaction-running" ? "running" : isError ? "error" : "completed"
+        if (
+          type === "compaction" ||
+          type === "compaction-completed" ||
+          type === "compaction-running" ||
+          type === "compaction-failed"
+        ) {
+          const rawStatus = typeof msg["status"] === "string" ? msg["status"] : ""
+          const isError = type === "compaction-failed" || rawStatus === "failed" || rawStatus === "error"
+          const isRunning = type === "compaction-running" || rawStatus === "running"
+          const status: TraceEntryStatus = isRunning ? "running" : isError ? "error" : "completed"
+          const summary =
+            typeof msg["summary"] === "string" && msg["summary"].length > 0
+              ? msg["summary"]
+              : typeof msg["text"] === "string" && msg["text"].length > 0
+                ? msg["text"]
+                : safeJson(msg)
+          const model = formatModelRef(msg["model"])
+          if (model !== undefined) latestModel = model
+          const tokens = extractTokens(msg["tokens"])
+          const cost = typeof msg["cost"] === "number" && Number.isFinite(msg["cost"]) ? msg["cost"] : undefined
+          const reason = typeof msg["reason"] === "string" ? msg["reason"] : undefined
+          const title = reason !== undefined ? `Compaction (${reason})` : "Compaction"
+
           pushEntry({
             id,
-            turn: Math.max(1, currentTurn),
-            step: stepInTurn,
+            turn: currentTurn,
+            step: 0,
             kind: "compaction",
-            lane: 1,
-            title: "Compaction",
+            lane: 0,
+            title,
             preview: collapsePreview(summary),
             rawContent: summary,
+            ...(model !== undefined ? { model } : {}),
+            ...(tokens !== undefined ? { tokens } : {}),
+            ...(cost !== undefined ? { cost } : {}),
             status,
             ...(isError ? { isError: true } : {}),
             ...(createdAt !== undefined ? { startedAt: createdAt } : {}),
             ...(completedAt !== undefined ? { completedAt } : {}),
           })
+          continue
         }
+
+        // 兜底保留未知类型的上下文消息，避免静默丢失
+        const fallbackText =
+          typeof msg["text"] === "string" && msg["text"].length > 0
+            ? msg["text"]
+            : typeof msg["summary"] === "string" && msg["summary"].length > 0
+              ? msg["summary"]
+              : safeJson(msg)
+        pushEntry({
+          id,
+          turn: Math.max(0, currentTurn),
+          step: 0,
+          kind: "context",
+          lane: 0,
+          title: type.length > 0 ? type : "Context",
+          preview: collapsePreview(fallbackText),
+          rawContent: fallbackText,
+          ...(createdAt !== undefined ? { startedAt: createdAt } : {}),
+          status: "completed",
+        })
       }
 
       const sessionRec = asRecord(session)

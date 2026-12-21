@@ -19,6 +19,7 @@ import {
   runUnifiedDialog,
 } from "./dialog-shell.tsx"
 import { displayWidth, fitSingleLine, FocusTextarea } from "./ui-kit.tsx"
+import { SearchBar } from "./ui-primitives.tsx"
 
 export type UnifiedSelectOption<V extends string = string> = {
   readonly title: string
@@ -140,43 +141,17 @@ export function showUnifiedSelect<V extends string>(
             <DialogText context={context} text={options.description ?? ""} muted />
           </Show>
           <Show when={searchable}>
-            <box
-              flexDirection="row"
-              alignItems="center"
-              width="100%"
-              height={1}
-              paddingRight={1}
-              gap={1}
-              backgroundColor={theme().background.raised.high}
-            >
-              <text
-                flexShrink={0}
-                fg={query().length > 0 ? theme().text.feedback.info.base : theme().text.muted}
-                wrapMode="none"
-                selectable={false}
-              >
-                {"▍ ⌕"}
-              </text>
-              <box flexGrow={1} height={1}>
-                <FocusTextarea
-                  context={context}
-                  value={query()}
-                  placeholder={options.placeholder ?? ""}
-                  onChange={(text) => {
-                    setQuery(text)
-                    setCursor(0)
-                  }}
-                />
-              </box>
-              <text
-                flexShrink={0}
-                fg={filtered().length === 0 ? theme().text.feedback.warning.base : theme().text.muted}
-                wrapMode="none"
-                selectable={false}
-              >
-                {`${String(filtered().length)}/${String(options.options.length)}`}
-              </text>
-            </box>
+            <SearchBar
+              context={context}
+              value={query()}
+              placeholder={options.placeholder ?? ""}
+              onChange={(text) => {
+                setQuery(text)
+                setCursor(0)
+              }}
+              countText={`${String(filtered().length)}/${String(options.options.length)}`}
+              countEmpty={filtered().length === 0}
+            />
           </Show>
           <scrollbox height={listHeight()} width="100%" flexShrink={1}>
             <Show

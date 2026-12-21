@@ -59,20 +59,29 @@ export type TraceLayout = {
 }
 
 /**
- * 输入：终端宽高与是否打开了详情面板。
- * 输出：三档响应式布局尺寸（≥110 左右分栏，80..109 上下分栏，<80 单栏沉浸切换）。
+ * 输入：终端宽高、是否打开了详情面板与可选的内容所需主体行数。
+ * 输出：三档响应式大弹窗布局尺寸（宽 ~94%，高按内容自适应并封顶 ~92%；≥106 左右分栏，76..105 上下分栏，<76 单栏切换）。
  */
 export function resolveTraceLayout(
   termWidth: number,
   termHeight: number,
   detailOpen: boolean,
+  contentRows?: number,
 ): TraceLayout {
   const safeW = Math.max(48, Math.floor(termWidth))
   const safeH = Math.max(18, Math.floor(termHeight))
-  const dialogWidth = Math.max(46, Math.min(160, safeW - 4))
-  const dialogHeight = Math.max(16, Math.min(48, safeH - 2))
-  // 预留顶栏(1) + 工具栏(1) + 三泳道(3) + 分隔线(2) + 底栏(1) + 边框/留白(3) = 11 行
-  const bodyHeight = Math.max(6, dialogHeight - 11)
+  // 大弹窗宽度（占终端 ~94%），高度按实际内容自适应收缩并在内容多时展开至 ~92% 满高，避免底部大块空白
+  const dialogWidth = Math.max(46, Math.min(safeW - 2, Math.floor(safeW * 0.94)))
+  const maxDialogHeight = Math.max(16, Math.min(safeH - 2, Math.floor(safeH * 0.92)))
+  // 弹窗内部可用高度：总高 - 上下边框(2) - 顶栏(1) - 工具栏(1) - 三泳道(3) - 分隔线(1) - 底栏(1) = dialogHeight - 9
+  const maxBodyHeight = Math.max(6, maxDialogHeight - 9)
+  const minBodyHeight = Math.min(maxBodyHeight, 10)
+  const bodyHeight =
+    contentRows !== undefined
+      ? Math.max(minBodyHeight, Math.min(maxBodyHeight, Math.ceil(contentRows) + 1))
+      : maxBodyHeight
+  const dialogHeight = bodyHeight + 9
+  // 弹窗内部可用宽度：总宽 - 左右边框(2) - 左右内边距(2) = dialogWidth - 4
   const innerWidth = Math.max(40, dialogWidth - 4)
   const timelineWidth = Math.max(20, innerWidth - 7)
 
@@ -94,7 +103,7 @@ export function resolveTraceLayout(
         showTurnGutter: true,
       }
     }
-    const detailWidth = Math.max(38, Math.min(62, Math.floor(innerWidth * 0.42)))
+    const detailWidth = Math.max(40, Math.min(Math.floor(innerWidth * 0.48), Math.max(66, Math.floor(innerWidth * 0.44))))
     const listWidth = Math.max(36, innerWidth - detailWidth - 1)
     return {
       mode,
@@ -125,7 +134,7 @@ export function resolveTraceLayout(
         showTurnGutter: true,
       }
     }
-    const detailHeight = Math.max(7, Math.floor(bodyHeight * 0.52))
+    const detailHeight = Math.max(7, Math.floor(bodyHeight * 0.54))
     const listHeight = Math.max(4, bodyHeight - detailHeight - 1)
     return {
       mode,

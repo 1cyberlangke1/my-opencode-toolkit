@@ -78,7 +78,19 @@ const ENTRIES: readonly TraceEntry[] = [
 ]
 
 describe("trace-model", () => {
-  it("按终端宽度三档响应式切换 wide / medium / compact", () => {
+  it("按终端宽度三档响应式切换大弹窗 split / stacked / compact", () => {
+    const xl = resolveTraceLayout(180, 46, true)
+    expect(xl.mode).toBe("split")
+    expect(xl.dialogWidth).toBeGreaterThanOrEqual(165)
+    expect(xl.dialogHeight).toBeGreaterThanOrEqual(40)
+
+    const snug = resolveTraceLayout(180, 46, true, 16)
+    expect(snug.dialogWidth).toBe(xl.dialogWidth)
+    expect(snug.dialogHeight).toBe(26)
+
+    const full = resolveTraceLayout(180, 46, true, 80)
+    expect(full.dialogHeight).toBe(xl.dialogHeight)
+
     const wide = resolveTraceLayout(140, 38, true)
     expect(wide.mode).toBe("split")
     expect(wide.listWidth).toBeGreaterThan(40)
@@ -140,9 +152,7 @@ describe("trace-model", () => {
     })
     expect(seq.lanes).toHaveLength(3)
     expect(seq.lanes[0]).toHaveLength(50)
-    // 选中条目（index 2）在模型泳道（lane 1）应有 selected=true
     expect(seq.lanes[1].some((c) => c.entryIndex === 2 && c.selected)).toBe(true)
-    // 非匹配条目（index 0）应被搜索变暗
     expect(seq.lanes[0].some((c) => c.entryIndex === 0 && c.dimmed)).toBe(true)
 
     const dur = buildSwimlaneGrid({

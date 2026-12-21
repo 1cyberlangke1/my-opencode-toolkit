@@ -16,7 +16,8 @@ import { createMemo, createSignal, For, Show } from "solid-js"
 import type { Messages } from "../../i18n/index.ts"
 import type { AvailableModelInfo } from "../../shared/rpc.ts"
 import { DialogButton, DialogShell, DialogText, runUnifiedDialog } from "./dialog-shell.tsx"
-import { displayWidth, fitSingleLine, FocusTextarea } from "./ui-kit.tsx"
+import { displayWidth, fitSingleLine } from "./ui-kit.tsx"
+import { HoverButton, SearchBar } from "./ui-primitives.tsx"
 
 export type SubagentModelPickerItem = {
   readonly ref: string
@@ -248,53 +249,27 @@ export function showSubagentModelsDialog(
           hint={copy.menu.subagentModelGuardPickerHint}
         >
           <DialogText context={context} text={copy.menu.subagentModelGuardPickerDesc} muted />
-          <box
-            flexDirection="row"
-            alignItems="center"
-            width="100%"
-            height={1}
-            paddingRight={1}
-            gap={1}
-            backgroundColor={theme().background.raised.high}
-          >
-            <text
-              flexShrink={0}
-              fg={query().length > 0 ? theme().text.feedback.info.base : theme().text.muted}
-              wrapMode="none"
-              selectable={false}
-            >
-              {"▍ ⌕"}
-            </text>
-            <box flexGrow={1} height={1}>
-              <FocusTextarea
+          <SearchBar
+            context={context}
+            value={query()}
+            placeholder={copy.menu.searchPlaceholder}
+            onChange={(text) => {
+              setQuery(text)
+              setCursor(0)
+              setScrollOffset(0)
+            }}
+            rightExtra={
+              <HoverButton
                 context={context}
-                value={query()}
-                placeholder={copy.menu.searchPlaceholder}
-                onChange={(text) => {
-                  setQuery(text)
-                  setCursor(0)
-                  setScrollOffset(0)
-                }}
+                label={`[${onlySelected() ? copy.menu.subagentModelGuardFilterSelected : copy.menu.subagentModelGuardFilterAll}]`}
+                active={onlySelected()}
+                idleBg={theme().background.raised.high}
+                onPress={toggleFilterMode}
               />
-            </box>
-            <text
-              flexShrink={0}
-              fg={onlySelected() ? theme().text.feedback.info.base : theme().text.muted}
-              wrapMode="none"
-              selectable={false}
-              onMouseUp={toggleFilterMode}
-            >
-              {`[${onlySelected() ? copy.menu.subagentModelGuardFilterSelected : copy.menu.subagentModelGuardFilterAll}]`}
-            </text>
-            <text
-              flexShrink={0}
-              fg={filtered().length === 0 ? theme().text.feedback.warning.base : theme().text.muted}
-              wrapMode="none"
-              selectable={false}
-            >
-              {countSummary()}
-            </text>
-          </box>
+            }
+            countText={countSummary()}
+            countEmpty={filtered().length === 0}
+          />
           <box flexDirection="column" height={listHeight()} width="100%" flexShrink={1}>
             <Show
               when={filtered().length > 0}
