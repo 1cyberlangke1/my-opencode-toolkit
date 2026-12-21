@@ -328,6 +328,7 @@ describe("SettingsPanel 单窗设置中心 E2E", () => {
 
       // 下移到时间间隔（stepper），点击 ▶ 只步进一次
       expect(press(captured, "down")).toBe(true)
+      await app.flush()
       const frameWithStepper = await app.waitForFrame((text) => text.includes("▶"))
       const beforeInterval = settings().time.intervalSeconds
       const rightArrow = findPosition(frameWithStepper, "▶")
@@ -350,7 +351,8 @@ describe("SettingsPanel 单窗设置中心 E2E", () => {
       const attrFrame = await app.waitForFrame((text) => text.includes("1. baichuan"))
       const baichuanRow = attrFrame.split("\n").find((line) => line.includes("1. baichuan")) ?? ""
       expect(baichuanRow).not.toContain("@")
-      const rulePos = findPosition(attrFrame, "1. baichuan")
+      await app.flush()
+      const rulePos = findPosition(app.captureCharFrame(), "1. baichuan")
       await app.mockMouse.click(rulePos.col + 2, rulePos.row)
       await app.waitFor(() => captured.editRuleCalls === 1)
       await Bun.sleep(40)
@@ -358,8 +360,9 @@ describe("SettingsPanel 单窗设置中心 E2E", () => {
 
       // 4. 切到提供商页：点击新增提供商（+ 开头）按钮恰好触发 1 次
       expect(press(captured, "tab")).toBe(true)
-      const provFrame = await app.waitForFrame((text) => text.includes("+ "))
-      const addProvPos = findPosition(provFrame, "+ ")
+      await app.waitForFrame((text) => text.includes("+ "))
+      await app.flush()
+      const addProvPos = findPosition(app.captureCharFrame(), "+ ")
       await app.mockMouse.click(addProvPos.col + 1, addProvPos.row)
       await app.waitFor(() => captured.addProviderCalls === 1)
       await Bun.sleep(40)
