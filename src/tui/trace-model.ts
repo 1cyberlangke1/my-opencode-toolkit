@@ -164,24 +164,20 @@ export function resolveTraceLayout(
   }
 }
 
-/** 判断条目是否命中搜索关键词（大小写不敏感，覆盖标题/预览/原文/思考/入参/输出/模型）。 */
-function matchesTraceSearch(entry: TraceEntry, query: string): boolean {
-  const needle = query.trim().toLowerCase()
-  if (needle.length === 0) return true
-  const haystacks = [
-    entry.title,
-    entry.preview,
-    entry.rawContent,
-    entry.reasoning,
-    entry.inputRaw,
-    entry.outputRaw,
-    entry.model,
-    entry.agent,
-  ]
-  for (const part of haystacks) {
-    if (part?.toLowerCase().includes(needle)) return true
-  }
-  return false
+const EMPTY_MATCHED_INDICES: ReadonlySet<number> = new Set<number>()
+
+/** 判断条目是否命中已规范化的搜索关键词（大小写不敏感，零临时数组分配）。 */
+function matchesTraceNeedle(entry: TraceEntry, needle: string): boolean {
+  return (
+    entry.title.toLowerCase().includes(needle) ||
+    entry.preview.toLowerCase().includes(needle) ||
+    entry.rawContent.toLowerCase().includes(needle) ||
+    entry.reasoning?.toLowerCase().includes(needle) === true ||
+    entry.inputRaw?.toLowerCase().includes(needle) === true ||
+    entry.outputRaw?.toLowerCase().includes(needle) === true ||
+    entry.model?.toLowerCase().includes(needle) === true ||
+    entry.agent?.toLowerCase().includes(needle) === true
+  )
 }
 
 export type TraceFilterOptions = {
@@ -203,22 +199,20 @@ export function filterTraceEntries(
   readonly matchedIndices: ReadonlySet<number>
   readonly hasSearch: boolean
 } {
-  const hasSearch = options.searchQuery.trim().length > 0
-  const matchedIndices = new Set<number>()
-  for (const entry of entries) {
-    if (matchesTraceSearch(entry, options.searchQuery)) {
-      matchedIndices.add(entry.index)
-    }
-  }
-
-  const seenTurns = new Set<number>()
+  const needle = options.searchQuery.trim().toLowerCase()
+  const hasSearch = needle.length > 0
+  const matchedIndices = hasSearch ? new Set<number>() : EMPTY_MATCHED_INDICES
+  const seenTurns = options.collapseTurns ? new Set<number>() : undefined
   const visible: TraceEntry[] = []
 
   for (const entry of entries) {
-    if (hasSearch && !matchedIndices.has(entry.index)) continue
+    if (hasSearch) {
+      if (!matchesTraceNeedle(entry, needle)) continue
+      ;(matchedIndices as Set<number>).add(entry.index)
+    }
     if (options.collapseCalls && (entry.kind === "tool" || entry.kind === "subtool")) continue
     if (options.collapseSubCalls && entry.kind === "subtool") continue
-    if (options.collapseTurns && entry.turn > 0) {
+    if (seenTurns !== undefined && entry.turn > 0) {
       if (seenTurns.has(entry.turn)) continue
       seenTurns.add(entry.turn)
     }

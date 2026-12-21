@@ -5,7 +5,8 @@ import { createSignal, Show, type JSX } from "solid-js"
 
 import { resolveMessages } from "../src/i18n/index.ts"
 import type { ContextTraceData } from "../src/shared/rpc-trace.ts"
-import { openTraceDialog, TraceDialogView } from "../src/tui/trace-dialog.tsx"
+import { TraceDialogView } from "../src/tui/trace-dialog.tsx"
+import { openTraceDialog } from "../src/tui/trace-opener.tsx"
 
 type LayerSpec = {
   readonly commands?: readonly { readonly bind?: string; readonly run: () => void }[]

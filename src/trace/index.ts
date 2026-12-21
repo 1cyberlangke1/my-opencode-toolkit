@@ -18,12 +18,21 @@ import type {
   ContextTraceData,
   TraceEntry,
   TraceEntryStatus,
-  TraceTokens,
   TraceToolCatalogItem,
 } from "../shared/rpc-trace.ts"
+import {
+  collapsePreview,
+  extractSystemTexts,
+  extractTokens,
+  extractToolContent,
+  extractToolsCatalog,
+  formatModelRef,
+  isSubagentToolName,
+  safeJson,
+  toEpochMs,
+} from "./extract.ts"
 
 const MAX_SNAPSHOTS = 64
-const PREVIEW_LIMIT = 240
 
 /** 不对应上下文内容的纯状态事件类型，渲染轨迹时跳过。 */
 const IGNORED_MESSAGE_TYPES = new Set([
@@ -56,125 +65,6 @@ export type TraceRecorder = {
   readonly forget: (sessionID: string) => void
   /** 插件卸载时清空所有快照。 */
   readonly dispose: () => void
-}
-
-/** 将多行文本压成适合单行预览的摘要。 */
-function collapsePreview(raw: string): string {
-  const oneLine = raw.replace(/\s+/g, " ").trim()
-  if (oneLine.length <= PREVIEW_LIMIT) return oneLine
-  return `${oneLine.slice(0, PREVIEW_LIMIT - 1)}…`
-}
-
-/** 安全提取毫秒时间戳（兼容 number / Date / Effect DateTimeUtc / ISO string）。 */
-function toEpochMs(value: unknown): number | undefined {
-  if (typeof value === "number" && Number.isFinite(value)) return value
-  if (value instanceof Date) {
-    const ms = value.getTime()
-    return Number.isFinite(ms) ? ms : undefined
-  }
-  if (typeof value === "string") {
-    const ms = Date.parse(value)
-    return Number.isFinite(ms) ? ms : undefined
-  }
-  const rec = asRecord(value)
-  if (rec !== undefined && typeof rec["epochMillis"] === "number" && Number.isFinite(rec["epochMillis"])) {
-    return rec["epochMillis"]
-  }
-  return undefined
-}
-
-function safeJson(value: unknown): string {
-  if (typeof value === "string") return value
-  try {
-    return JSON.stringify(value, null, 2)
-  } catch {
-    return String(value)
-  }
-}
-
-function formatModelRef(model: unknown): string | undefined {
-  const rec = asRecord(model)
-  if (rec === undefined) return undefined
-  const providerID = typeof rec["providerID"] === "string" ? rec["providerID"].trim() : ""
-  const id = typeof rec["id"] === "string" ? rec["id"].trim() : ""
-  if (providerID.length === 0 || id.length === 0) return undefined
-  const variant = typeof rec["variant"] === "string" && rec["variant"].trim().length > 0 ? `#${rec["variant"].trim()}` : ""
-  return `${providerID}/${id}${variant}`
-}
-
-function extractSystemTexts(parts: readonly unknown[] | undefined): readonly string[] {
-  if (!Array.isArray(parts)) return []
-  const out: string[] = []
-  for (const part of parts) {
-    if (typeof part === "string") {
-      if (part.trim().length > 0) out.push(part)
-      continue
-    }
-    const rec = asRecord(part)
-    if (rec !== undefined && typeof rec["text"] === "string" && rec["text"].trim().length > 0) {
-      out.push(rec["text"])
-    }
-  }
-  return out
-}
-
-function extractToolsCatalog(tools: Record<string, unknown> | undefined): readonly TraceToolCatalogItem[] {
-  if (tools === undefined) return []
-  const out: TraceToolCatalogItem[] = []
-  for (const [name, value] of Object.entries(tools)) {
-    const rec = asRecord(value)
-    const description = typeof rec?.["description"] === "string" ? rec["description"] : ""
-    out.push({ name, description })
-  }
-  out.sort((a, b) => a.name.localeCompare(b.name))
-  return out
-}
-
-function extractTokens(value: unknown): TraceTokens | undefined {
-  const rec = asRecord(value)
-  if (rec === undefined) return undefined
-  const input = typeof rec["input"] === "number" && Number.isFinite(rec["input"]) ? rec["input"] : undefined
-  const output = typeof rec["output"] === "number" && Number.isFinite(rec["output"]) ? rec["output"] : undefined
-  const reasoning = typeof rec["reasoning"] === "number" && Number.isFinite(rec["reasoning"]) ? rec["reasoning"] : undefined
-  const cacheRec = asRecord(rec["cache"])
-  const cacheRead =
-    typeof cacheRec?.["read"] === "number" && Number.isFinite(cacheRec["read"]) ? cacheRec["read"] : undefined
-  const cacheWrite =
-    typeof cacheRec?.["write"] === "number" && Number.isFinite(cacheRec["write"]) ? cacheRec["write"] : undefined
-  const sum = (input ?? 0) + (output ?? 0) + (reasoning ?? 0) + (cacheRead ?? 0) + (cacheWrite ?? 0)
-  if (input === undefined && output === undefined && reasoning === undefined && cacheRead === undefined && cacheWrite === undefined) {
-    return undefined
-  }
-  return {
-    ...(input !== undefined ? { input } : {}),
-    ...(output !== undefined ? { output } : {}),
-    ...(reasoning !== undefined ? { reasoning } : {}),
-    ...(cacheRead !== undefined ? { cacheRead } : {}),
-    ...(cacheWrite !== undefined ? { cacheWrite } : {}),
-    total: sum,
-  }
-}
-
-function extractToolContent(content: unknown): string {
-  if (!Array.isArray(content)) return ""
-  const lines: string[] = []
-  for (const item of content) {
-    const rec = asRecord(item)
-    if (rec === undefined) continue
-    if (rec["type"] === "text" && typeof rec["text"] === "string") {
-      lines.push(rec["text"])
-    } else if (rec["type"] === "file") {
-      const name = typeof rec["name"] === "string" ? rec["name"] : typeof rec["uri"] === "string" ? rec["uri"] : "file"
-      const mime = typeof rec["mime"] === "string" ? rec["mime"] : ""
-      lines.push(`[file: ${name}${mime.length > 0 ? ` (${mime})` : ""}]`)
-    }
-  }
-  return lines.join("\n")
-}
-
-function isSubagentToolName(name: string): boolean {
-  const lower = name.trim().toLowerCase()
-  return lower === "subagent" || lower === "task"
 }
 
 export function createTraceRecorder(now: () => number = Date.now): TraceRecorder {

@@ -4,7 +4,8 @@ import { createRoot } from "solid-js"
 
 import { resolveMessages } from "../src/i18n/index.ts"
 import type { RuleEntry, RulesListData } from "../src/shared/rpc-rules.ts"
-import { openRulesDialog, RulesDialogView } from "../src/tui/rules-dialog.tsx"
+import { RulesDialogView } from "../src/tui/rules-dialog.tsx"
+import { openRulesDialog } from "../src/tui/rules-opener.tsx"
 import { createHostContext, mountTuiE2e } from "./e2e-harness.tsx"
 
 function sampleRulesData(): RulesListData {

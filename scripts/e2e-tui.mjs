@@ -55,7 +55,37 @@ try {
     "Esc cleanly closes settings menu",
   )
 
-  console.log("case passed: real TUI loads plugin, top menu, appearance tab and Esc close")
+  // 2. 纯键盘触发 `/sessions` 打开会话管理弹窗，验证标题与清理入口可见，再按 Esc 干净关闭
+  await session.runSlashCommand("/sessions", {
+    waitDescription: (text) => shows(text, (copy) => copy.sessions.commandDescription),
+    timeoutMs: 12_000,
+  })
+  await session.waitForScreen(
+    ({ text }) =>
+      shows(text, (copy) => copy.sessions.searchPlaceholder) ||
+      shows(text, (copy) => copy.menu.footerHintPicker),
+    12_000,
+    "/sessions modal open",
+  )
+  await session.sendKey("esc", 1, 200)
+  await session.waitForScreen(
+    ({ text }) => !shows(text, (copy) => copy.menu.footerHintPicker),
+    8_000,
+    "Esc cleanly closes /sessions modal",
+  )
+
+  // 3. 纯键盘触发 `/trace`，验证在首页无会话时弹出本地化提示（证明命令已注册）
+  await session.runSlashCommand("/trace", {
+    waitDescription: (text) => shows(text, (copy) => copy.trace.commandDescription),
+    timeoutMs: 12_000,
+  })
+  await session.waitForScreen(
+    ({ text }) => shows(text, (copy) => copy.trace.noSession),
+    8_000,
+    "/trace shows noSession toast outside a session",
+  )
+
+  console.log("case passed: real TUI loads plugin, settings menu, /sessions modal, /trace guard and Esc close")
 } finally {
   await session.cleanup()
 }
