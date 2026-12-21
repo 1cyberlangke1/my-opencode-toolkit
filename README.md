@@ -206,6 +206,21 @@ OpenCode v2 插件，提供系统桌面通知、定时与循环任务、时间�
 - 检查会话是否正被持久目标占用，或处于 Plan 模式。
 - 重复任务超过 7 天会自动过期，用 `/cron list` 确认。
 
+## 致谢与第三方依赖
+
+感谢以下开源项目与工具为本插件提供基础能力：
+
+### 运行时与宿主依赖
+- [OpenCode](https://github.com/anomalyco/opencode)（`@opencode/plugin`、`@opencode/theme`）
+- [OpenTUI](https://github.com/anomalyco/opentui)（`@opentui/core`、`@opentui/solid`）
+- [SolidJS](https://www.solidjs.com/)（`solid-js`）
+- [Effect](https://effect.website/)（`effect`）
+- [jsonc-parser](https://github.com/microsoft/node-jsonc-parser)
+
+### 开发与测试工具
+- [TypeScript](https://www.typescriptlang.org/) / `@types/node` / [ESLint](https://eslint.org/)（`@eslint/js`）/ [typescript-eslint](https://typescript-eslint.io/)
+- [Vitest](https://vitest.dev/) / [Bun](https://bun.sh/) / [@xterm/headless](https://xtermjs.org/)
+
 ## 许可证
 
 [MIT](LICENSE)
