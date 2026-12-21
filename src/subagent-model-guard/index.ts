@@ -47,12 +47,12 @@ type AvailableModelsCacheEntry = {
 }
 
 /** 去除模型引用首尾空白。 */
-export function normalizeModelRef(raw: string): string {
+function normalizeModelRef(raw: string): string {
   return raw.trim()
 }
 
 /** 去除模型引用尾部的 `#variant` 变体后缀。 */
-export function stripModelVariant(ref: string): string {
+function stripModelVariant(ref: string): string {
   const hash = ref.indexOf("#")
   return hash >= 0 ? ref.slice(0, hash) : ref
 }
@@ -216,7 +216,7 @@ export function formatAllowedModelsNotice(
  * 输入：上一次被限制的模型列表（可选）。
  * 输出：守卫在会话中途被关闭时的尾部解除声明。
  */
-export function formatPolicyDisabledNotice(previousAllowed: readonly string[]): string {
+function formatPolicyDisabledNotice(previousAllowed: readonly string[]): string {
   const suffix =
     previousAllowed.length > 0
       ? ` Previously restricted allowlist (${formatCodeList(previousAllowed)}) is no longer enforced.`

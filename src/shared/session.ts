@@ -33,7 +33,7 @@ export function sameLocation(a: SessionIdentity, b: SessionIdentity): boolean {
 }
 
 /** 输入：任意异常；输出：是否是结构化的会话不存在。预期：不靠错误文案匹配。 */
-export function isSessionMissingError(error: unknown): boolean {
+function isSessionMissingError(error: unknown): boolean {
   if (typeof error !== "object" || error === null) return false
   const record = error as Record<string, unknown>
   if (record["_tag"] === "Session.NotFoundError") return true

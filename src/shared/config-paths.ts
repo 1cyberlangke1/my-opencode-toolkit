@@ -14,12 +14,12 @@ export function globalConfigDirectory(): string {
 }
 
 /** 输入：配置目录；输出：插件配置文件路径。 */
-export function configFile(directory: string): string {
+function configFile(directory: string): string {
   return join(directory, CONFIG_FILE)
 }
 
 /** 输入：起始目录；输出：从根到起始目录的 `.opencode` 配置路径（远→近）。 */
-export function projectConfigFiles(directory: string): string[] {
+function projectConfigFiles(directory: string): string[] {
   const files: string[] = []
   let current = resolve(directory)
   for (;;) {

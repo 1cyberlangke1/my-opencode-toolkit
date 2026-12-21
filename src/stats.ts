@@ -116,7 +116,7 @@ export async function listSubagents(
 export const SUBAGENT_LIST_CACHE_TTL_MS = 1_500
 
 /** 子代理列表缓存条目上限；超出后按插入顺序淘汰最旧会话。 */
-export const MAX_SUBAGENT_LIST_CACHE_ENTRIES = 128
+const MAX_SUBAGENT_LIST_CACHE_ENTRIES = 128
 
 /** 子代理列表短缓存：按会话隔离，会话事件/面板刷新时显式失效。 */
 export type SubagentListCache = {

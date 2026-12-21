@@ -33,7 +33,7 @@ export type SessionMenuOptions = {
 }
 
 /** 格式化会话最近活跃的相对时间。 */
-export function formatRelativeAge(updatedAt: number, nowMs: number, copy: Messages): string {
+function formatRelativeAge(updatedAt: number, nowMs: number, copy: Messages): string {
   if (updatedAt <= 0) return copy.sessions.ageUnknown
   const diff = Math.max(0, nowMs - updatedAt)
   if (diff < MS_PER_MINUTE) return copy.sessions.ageJustNow

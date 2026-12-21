@@ -10,10 +10,10 @@ import { loadStats, removeStats, saveStats } from "./stats-store.ts"
 const MAX_BUFFERED_SESSIONS = 256
 
 /** 删除墓碑上限；墓碑只需覆盖「删除后迟到事件」的窗口，超出后按最旧淘汰。 */
-export const MAX_STATS_TOMBSTONES = 2_048
+const MAX_STATS_TOMBSTONES = 2_048
 
 /** 已完成首次历史重建的会话上限；被淘汰只会让下一次 panelGet 重建一次。 */
-export const MAX_STATS_REBUILT = 1_024
+const MAX_STATS_REBUILT = 1_024
 
 /** 工作副本合并刷盘延迟：把一串 tool.after / step.ended 合并成一次读改写。 */
 export const STATS_FLUSH_DELAY_MS = 250

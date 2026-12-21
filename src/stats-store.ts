@@ -8,7 +8,7 @@ import { count, type SessionStats } from "./stats.ts"
  * 输出：合法统计；形状不对时为 `null`（调用方回退到空统计）。
  * 预期：绝不抛错。
  */
-export function parseStoredStats(value: unknown): SessionStats | null {
+function parseStoredStats(value: unknown): SessionStats | null {
   const record = asRecord(value)
   if (record === undefined) return null
   if (record["steps"] === undefined || record["input"] === undefined) return null

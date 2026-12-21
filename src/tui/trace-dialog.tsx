@@ -14,15 +14,14 @@ import type { MouseEvent } from "@opentui/core"
 import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js"
 
 import type { Messages } from "../i18n/index.ts"
-import { displayWidth, fitSingleLine } from "../shared/display-width.ts"
-import type { ContextTraceData, TraceEntry, TraceEntryKind } from "../shared/rpc-trace.ts"
+import { fitSingleLine } from "../shared/display-width.ts"
+import type { ContextTraceData, TraceEntry } from "../shared/rpc-trace.ts"
 import {
   blurFocusedRenderable,
   CloseButton,
   HoverButton,
   pushModalKeymapMode,
   SearchBar,
-  wheelScrollHandler,
 } from "./settings/ui-primitives.tsx"
 import {
   buildSwimlaneGrid,
@@ -33,161 +32,18 @@ import {
   formatTraceTimestamp,
   resolveTraceLayout,
   wrapTextLines,
-  type SwimlaneCell,
   type TraceDetailTabId,
   type TraceTimelineMode,
 } from "./trace-model.ts"
-
-function padToWidth(text: string, width: number): string {
-  const fitted = fitSingleLine(text, width)
-  const pad = width - displayWidth(fitted)
-  return pad > 0 ? fitted + " ".repeat(pad) : fitted
-}
-
-/** DeepSeek Harness 暗色语义色板（面向终端 TrueColor 优化对比度与悬停反馈）。 */
-const PALETTE = {
-  backdropBg: "#090d12",
-  accent: "#4f8ef7",
-  accentHover: "#79b8ff",
-  accentBg: "#1d3557",
-  hoverBg: "#263244",
-  hoverRowBg: "#1c2536",
-  border: "#30363d",
-  panelBg: "#161b22",
-  selectedRowBg: "#1f2937",
-  dimText: "#6e7681",
-  mutedText: "#8b949e",
-  bodyText: "#e6edf3",
-  dimBlock: "#2d333b",
-  pills: {
-    system: { fg: "#c9d1d9", bg: "#373e47", bar: "#8b949e" },
-    user: { fg: "#93c5fd", bg: "#1e3a5f", bar: "#5882c8" },
-    context: { fg: "#6ee7b7", bg: "#174231", bar: "#3fa36c" },
-    assistant: { fg: "#d8b4fe", bg: "#3b2654", bar: "#9b72cf", barReasoning: "#6e5494" },
-    tool: { fg: "#fcd34d", bg: "#4a3614", bar: "#d29922" },
-    subtool: { fg: "#67e8f9", bg: "#163f4a", bar: "#39c5cf" },
-    compaction: { fg: "#d8b4fe", bg: "#3b2654", bar: "#9b72cf" },
-    error: { fg: "#fca5a5", bg: "#521d22", bar: "#f85149" },
-  },
-} as const
-
-type OverviewActionId = "preview" | "thinking"
-
-type OverviewRow =
-  | { readonly kind: "kv"; readonly label: string; readonly value: string; readonly valueFg?: string }
-  | {
-      readonly kind: "line"
-      readonly text: string
-      readonly fg: string
-      readonly actionId?: OverviewActionId
-      readonly onClick?: () => void
-    }
-
-type SwimlaneRun = {
-  readonly text: string
-  readonly fg: string
-  readonly bg?: string
-  readonly entryIndex?: number
-}
-
-function cellColor(cell: SwimlaneCell): { readonly fg: string; readonly bg?: string } {
-  if (cell.isDivider === true) return { fg: PALETTE.border }
-  if (cell.kind === undefined) return { fg: PALETTE.border }
-  if (cell.dimmed === true) return { fg: PALETTE.dimBlock }
-  if (cell.selected === true) {
-    return { fg: PALETTE.accent, bg: PALETTE.accentBg }
-  }
-  if (cell.isError === true) return { fg: PALETTE.pills.error.bar }
-  if (cell.kind === "assistant" && cell.isReasoning === true) {
-    return { fg: PALETTE.pills.assistant.barReasoning }
-  }
-  return { fg: PALETTE.pills[cell.kind].bar }
-}
-
-/** 把相邻同色单元格合并成段，大幅减少 OpenTUI 文本节点数。 */
-function compressLaneRuns(cells: readonly SwimlaneCell[]): readonly SwimlaneRun[] {
-  const runs: SwimlaneRun[] = []
-  for (const cell of cells) {
-    const color = cellColor(cell)
-    const prev = runs[runs.length - 1]
-    if (
-      prev?.fg === color.fg &&
-      prev.bg === color.bg &&
-      prev.entryIndex === cell.entryIndex
-    ) {
-      runs[runs.length - 1] = { ...prev, text: prev.text + cell.char }
-    } else {
-      runs.push({
-        text: cell.char,
-        fg: color.fg,
-        ...(color.bg !== undefined ? { bg: color.bg } : {}),
-        ...(cell.entryIndex !== undefined ? { entryIndex: cell.entryIndex } : {}),
-      })
-    }
-  }
-  return runs
-}
-
-function roleLabel(kind: TraceEntryKind, copy: Messages["trace"]): string {
-  switch (kind) {
-    case "system":
-      return copy.kindSystem
-    case "user":
-      return copy.kindUser
-    case "context":
-      return copy.kindContext
-    case "assistant":
-      return copy.kindAssistant
-    case "tool":
-      return copy.kindTool
-    case "subtool":
-      return copy.kindSubtool
-    case "compaction":
-      return copy.kindCompaction
-  }
-}
-
-function roleStyle(entry: TraceEntry): { readonly fg: string; readonly bg: string } {
-  if (entry.isError === true) return PALETTE.pills.error
-  return PALETTE.pills[entry.kind]
-}
-
-function tabLabel(tab: TraceDetailTabId, copy: Messages["trace"]): string {
-  switch (tab) {
-    case "overview":
-      return copy.tabOverview
-    case "preview":
-      return copy.tabPreview
-    case "raw":
-      return copy.tabRaw
-    case "input":
-      return copy.tabInput
-    case "output":
-      return copy.tabOutput
-    case "systemPrompt":
-      return copy.tabSystemPrompt
-    case "tools":
-      return copy.tabTools
-  }
-}
-
-function statusLabel(entry: TraceEntry, copy: Messages["trace"]): string {
-  if (entry.isError === true || entry.status === "error") return copy.statusError
-  if (entry.status === "running" || entry.status === "streaming") return copy.statusRunning
-  return copy.statusCompleted
-}
-
-function formatEntryMetric(entry: TraceEntry): string {
-  const parts: string[] = []
-  const tok = entry.tokens?.total
-  if (tok !== undefined && tok > 0) {
-    parts.push(tok >= 1000 ? `${(tok / 1000).toFixed(1)}k` : String(tok))
-  }
-  if (entry.durationMs !== undefined && entry.durationMs > 0) {
-    parts.push(formatTraceDuration(entry.durationMs))
-  }
-  return parts.join(" · ")
-}
+import { TraceDetailPane, TraceListPane } from "./trace-panes.tsx"
+import {
+  compressLaneRuns,
+  type OverviewActionId,
+  type OverviewRow,
+  padToWidth,
+  PALETTE,
+  statusLabel,
+} from "./trace-theme.ts"
 
 export type TraceDialogViewProps = {
   readonly context: Context
@@ -746,314 +602,56 @@ export function TraceDialogView(props: TraceDialogViewProps) {
 
   const laneLabels = () => [t().laneInput, t().laneModel, t().laneTool] as const
 
-  const renderDetailPane = () => {
-    const entry = selectedEntry()
-    if (entry === undefined) return null
-    const tabs = availableTabs()
-    const style = roleStyle(entry)
-    const stepText =
-      entry.turn === 0
-        ? t().initialSystem
-        : entry.step > 0
-          ? t().turnStep(entry.turn, entry.step)
-          : t().turnBadge(entry.turn)
+  const renderDetailPane = () => (
+    <TraceDetailPane
+      context={props.context}
+      copy={t()}
+      layout={layout}
+      entry={selectedEntry}
+      availableTabs={availableTabs}
+      activeTab={activeTab}
+      detailScroll={detailScroll}
+      detailViewportHeight={detailViewportHeight}
+      overviewRows={overviewRows}
+      detailLines={detailLines}
+      hoveredOverviewAction={hoveredOverviewAction}
+      onFocusDetail={() => {
+        setFocusPane("detail")
+      }}
+      onCloseDetail={() => {
+        setDetailOpen(false)
+        setFocusPane("list")
+      }}
+      onSelectTab={(tab) => {
+        setActiveTab(tab)
+        setDetailScroll(0)
+        setFocusPane("detail")
+      }}
+      onScrollDetailBy={scrollDetailBy}
+      onHoverOverviewAction={setHoveredOverviewAction}
+    />
+  )
 
-    return (
-      <box
-        flexDirection="column"
-        width={layout().detailWidth}
-        height={layout().detailHeight}
-        flexShrink={0}
-        paddingLeft={1}
-        paddingRight={1}
-        onMouseUp={() => {
-          setFocusPane("detail")
-        }}
-        onMouseScroll={wheelScrollHandler((delta) => {
-          setFocusPane("detail")
-          scrollDetailBy(delta)
-        })}
-      >
-        {/* 详情顶栏：角色胶囊 + 轮次步骤 + 统一关闭按钮 */}
-        <box flexDirection="row" justifyContent="space-between" height={1} width="100%" flexShrink={0}>
-          <box flexDirection="row" gap={1}>
-            <text fg={style.fg} bg={style.bg} wrapMode="none" selectable={false}>
-              {` ${roleLabel(entry.kind, t())} `}
-            </text>
-            <text fg={PALETTE.mutedText} wrapMode="none" selectable={false}>
-              {fitSingleLine(stepText, Math.max(10, layout().detailWidth - 18))}
-            </text>
-          </box>
-          <CloseButton
-            context={props.context}
-            label={layout().mode === "compact" ? ` ${t().backLabel} ` : " × "}
-            idleBg={PALETTE.panelBg}
-            hoverBg={PALETTE.pills.error.bg}
-            onPress={() => {
-              setDetailOpen(false)
-              setFocusPane("list")
-            }}
-          />
-        </box>
-
-        {/* 页签栏：全部复用 HoverButton，天生自带悬停高亮 */}
-        <box flexDirection="row" gap={1} height={1} width="100%" flexShrink={0}>
-          <For each={tabs}>
-            {(tab) => (
-              <HoverButton
-                context={props.context}
-                label={` ${tabLabel(tab, t())} `}
-                active={activeTab() === tab}
-                bold={activeTab() === tab}
-                idleBg={PALETTE.panelBg}
-                hoverBg={PALETTE.hoverBg}
-                activeBg={PALETTE.accentBg}
-                onPress={() => {
-                  setActiveTab(tab)
-                  setDetailScroll(0)
-                  setFocusPane("detail")
-                }}
-              />
-            )}
-          </For>
-        </box>
-
-        <text fg={PALETTE.border} wrapMode="none" selectable={false}>
-          {"─".repeat(Math.max(8, layout().detailWidth - 2))}
-        </text>
-
-        {/* 概述页签（支持鼠标滚轮与键盘滚动） */}
-        <Show when={activeTab() === "overview"}>
-          {(() => {
-            const viewH = detailViewportHeight()
-            const rows = overviewRows()
-            const maxStart = Math.max(0, rows.length - viewH)
-            const start = Math.min(detailScroll(), maxStart)
-            const visibleRows = rows.slice(start, start + viewH)
-            return (
-              <>
-                <box flexDirection="column" flexGrow={1} overflow="hidden">
-                  <For each={visibleRows}>
-                    {(row) =>
-                      row.kind === "kv" ? (
-                        <box flexDirection="row" justifyContent="space-between" height={1} flexShrink={0}>
-                          <text fg={PALETTE.mutedText} wrapMode="none" selectable={false}>
-                            {row.label}
-                          </text>
-                          <text fg={row.valueFg ?? PALETTE.bodyText} wrapMode="none" selectable={false}>
-                            {row.value}
-                          </text>
-                        </box>
-                      ) : (
-                        <text
-                          fg={
-                            row.actionId !== undefined && hoveredOverviewAction() === row.actionId
-                              ? PALETTE.accentHover
-                              : row.fg
-                          }
-                          bg={
-                            row.actionId !== undefined && hoveredOverviewAction() === row.actionId
-                              ? PALETTE.hoverBg
-                              : PALETTE.panelBg
-                          }
-                          height={1}
-                          flexShrink={0}
-                          wrapMode="none"
-                          selectable={false}
-                          {...(row.actionId !== undefined
-                            ? {
-                                onMouseOver: () => {
-                                  setHoveredOverviewAction(row.actionId)
-                                },
-                                onMouseOut: () => {
-                                  if (hoveredOverviewAction() === row.actionId) {
-                                    setHoveredOverviewAction(undefined)
-                                  }
-                                },
-                              }
-                            : {})}
-                          {...(row.onClick !== undefined
-                            ? {
-                                onMouseUp: (event: MouseEvent) => {
-                                  event.stopPropagation()
-                                  row.onClick?.()
-                                },
-                              }
-                            : {})}
-                        >
-                          {row.text}
-                        </text>
-                      )
-                    }
-                  </For>
-                </box>
-                <box flexDirection="row" justifyContent="space-between" height={1} flexShrink={0}>
-                  <text fg={PALETTE.dimText} wrapMode="none" selectable={false}>
-                    {rows.length > viewH
-                      ? t().lineRange(start + 1, Math.min(rows.length, start + viewH), rows.length)
-                      : ""}
-                  </text>
-                  <text fg={PALETTE.dimText} wrapMode="none" selectable={false}>
-                    {rows.length > viewH ? "滚轮 / ↑↓" : ""}
-                  </text>
-                </box>
-              </>
-            )
-          })()}
-        </Show>
-
-        {/* 原文 / 预览 / 入参 / 结果 / 系统提示词 / 工具目录 滚动阅读器 */}
-        <Show when={activeTab() !== "overview"}>
-          <box flexDirection="column" flexGrow={1} overflow="hidden">
-            <For each={detailLines().slice(detailScroll(), detailScroll() + detailViewportHeight())}>
-              {(line) => (
-                <text fg={PALETTE.bodyText} wrapMode="none" selectable={false}>
-                  {line}
-                </text>
-              )}
-            </For>
-          </box>
-          <box flexDirection="row" justifyContent="space-between" height={1} flexShrink={0}>
-            <text fg={PALETTE.dimText} wrapMode="none" selectable={false}>
-              {detailLines().length > 0
-                ? t().lineRange(
-                    detailScroll() + 1,
-                    Math.min(detailLines().length, detailScroll() + detailViewportHeight()),
-                    detailLines().length,
-                  )
-                : t().emptyContent}
-            </text>
-            <text fg={PALETTE.dimText} wrapMode="none" selectable={false}>
-              滚轮 / ↑↓ / PgUp·PgDn
-            </text>
-          </box>
-        </Show>
-      </box>
-    )
-  }
-
-  const renderListPane = () => {
-    const showGutter = layout().showTurnGutter
-    const showMetrics = layout().showListMetrics
-    const gutterW = showGutter ? 8 : 0
-    const metricW = showMetrics ? 14 : 0
-    const pillW = 8
-    const previewW = Math.max(12, layout().listWidth - gutterW - pillW - metricW - 4)
-    const activeTurn = selectedEntry()?.turn
-
-    return (
-      <box
-        flexDirection="column"
-        width={layout().listWidth}
-        height={layout().listHeight}
-        flexShrink={0}
-        overflow="hidden"
-        onMouseUp={() => {
-          setFocusPane("list")
-        }}
-        onMouseScroll={wheelScrollHandler(scrollListBy)}
-      >
-        <Show
-          when={filtered().visible.length > 0}
-          fallback={
-            <box paddingLeft={1} paddingTop={1}>
-              <text fg={PALETTE.mutedText} wrapMode="none" selectable={false}>
-                {filtered().hasSearch ? props.copy.dialog.emptySearch : t().emptyTrace}
-              </text>
-            </box>
-          }
-        >
-          <For each={visibleSlice().items}>
-            {(entry, localIdx) => {
-              const globalIdx = () => visibleSlice().start + localIdx()
-              const isSelected = () => globalIdx() === clampedCursor()
-              const isHovered = () => hoveredRowIdx() === globalIdx()
-              const prevEntry = () => filtered().visible[globalIdx() - 1]
-              const isTurnStart = () =>
-                entry.turn > 0 && (prevEntry() === undefined || prevEntry()?.turn !== entry.turn)
-              const style = roleStyle(entry)
-              const turnText = () =>
-                isTurnStart()
-                  ? padToWidth(t().turnBadge(entry.turn), gutterW)
-                  : entry.kind === "assistant"
-                    ? padToWidth("  •", gutterW)
-                    : " ".repeat(gutterW)
-              const metricText = () => (showMetrics ? formatEntryMetric(entry) : "")
-              const pillText = ` ${roleLabel(entry.kind, t())} `
-              const pillSlotW = 8
-              const pillLead = " ".repeat(Math.max(0, pillSlotW - displayWidth(pillText)))
-              const subPrefix = entry.kind === "subtool" ? "└ " : ""
-              const rowBg = () =>
-                isSelected()
-                  ? PALETTE.selectedRowBg
-                  : isHovered()
-                    ? PALETTE.hoverRowBg
-                    : PALETTE.panelBg
-
-              return (
-                <box
-                  flexDirection="row"
-                  width="100%"
-                  height={1}
-                  flexShrink={0}
-                  backgroundColor={rowBg()}
-                  onMouseOver={() => {
-                    setHoveredRowIdx(globalIdx())
-                  }}
-                  onMouseOut={() => {
-                    if (hoveredRowIdx() === globalIdx()) setHoveredRowIdx(undefined)
-                  }}
-                  onMouseUp={(event: MouseEvent) => {
-                    event.stopPropagation()
-                    selectRow(globalIdx(), true)
-                  }}
-                >
-                  <Show when={showGutter}>
-                    <text
-                      fg={
-                        isTurnStart() && activeTurn === entry.turn
-                          ? PALETTE.accent
-                          : entry.kind === "assistant"
-                            ? entry.isError === true
-                              ? PALETTE.pills.error.bar
-                              : PALETTE.dimText
-                            : PALETTE.dimText
-                      }
-                      bg={isTurnStart() && activeTurn === entry.turn ? PALETTE.accentBg : rowBg()}
-                      wrapMode="none"
-                      selectable={false}
-                    >
-                      {turnText()}
-                    </text>
-                  </Show>
-                  <text fg={PALETTE.bodyText} bg={rowBg()} wrapMode="none" selectable={false}>
-                    {pillLead}
-                  </text>
-                  <text fg={style.fg} bg={style.bg} wrapMode="none" selectable={false}>
-                    {pillText}
-                  </text>
-                  <text
-                    flexGrow={1}
-                    fg={isSelected() || isHovered() ? PALETTE.bodyText : PALETTE.mutedText}
-                    bg={rowBg()}
-                    wrapMode="none"
-                    selectable={false}
-                  >
-                    {` ${subPrefix}${fitSingleLine(entry.preview || entry.title, Math.max(8, previewW - subPrefix.length))}`}
-                  </text>
-                  <Show when={showMetrics && metricText().length > 0}>
-                    <text fg={isHovered() ? PALETTE.mutedText : PALETTE.dimText} bg={rowBg()} flexShrink={0} wrapMode="none" selectable={false}>
-                      {` ${fitSingleLine(metricText(), metricW)}`}
-                    </text>
-                  </Show>
-                </box>
-              )
-            }}
-          </For>
-        </Show>
-      </box>
-    )
-  }
+  const renderListPane = () => (
+    <TraceListPane
+      copy={props.copy}
+      layout={layout}
+      visibleEntries={() => filtered().visible}
+      hasSearch={() => filtered().hasSearch}
+      visibleSlice={visibleSlice}
+      clampedCursor={clampedCursor}
+      hoveredRowIdx={hoveredRowIdx}
+      activeTurn={() => selectedEntry()?.turn}
+      onFocusList={() => {
+        setFocusPane("list")
+      }}
+      onScrollListBy={scrollListBy}
+      onHoverRow={setHoveredRowIdx}
+      onSelectRow={(idx) => {
+        selectRow(idx, true)
+      }}
+    />
+  )
 
   const searchBoxWidth = () => Math.max(18, Math.min(34, Math.floor(innerWidth() * 0.28)))
 

@@ -7,7 +7,7 @@ import { capTimerDelay } from "./timer.ts"
 import { PLUGIN_PACKAGE, PLUGIN_VERSION } from "./version.ts"
 
 /** registry 查询超时；超时后按“无法检查更新”处理。 */
-export const UPDATE_CHECK_TIMEOUT_MS = 8_000
+const UPDATE_CHECK_TIMEOUT_MS = 8_000
 
 /** registry 默认地址；e2e 可用 MY_OPENCODE_TOOLKIT_REGISTRY_URL 指向本地假 registry。 */
 const DEFAULT_REGISTRY_URL = "https://registry.npmjs.org"
@@ -64,7 +64,7 @@ export type SpawnLike = (
  * 输出：可用的 registry 根地址。
  * 预期：显式值优先，其次环境覆盖；只接受 http/https，异常值回退官方地址。
  */
-export function registryBaseUrl(
+function registryBaseUrl(
   explicit?: string,
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): string {

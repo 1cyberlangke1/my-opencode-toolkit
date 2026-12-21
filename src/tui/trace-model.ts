@@ -165,7 +165,7 @@ export function resolveTraceLayout(
 }
 
 /** 判断条目是否命中搜索关键词（大小写不敏感，覆盖标题/预览/原文/思考/入参/输出/模型）。 */
-export function matchesTraceSearch(entry: TraceEntry, query: string): boolean {
+function matchesTraceSearch(entry: TraceEntry, query: string): boolean {
   const needle = query.trim().toLowerCase()
   if (needle.length === 0) return true
   const haystacks = [

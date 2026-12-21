@@ -24,9 +24,9 @@ const DEFAULT_PRUNE_CONCURRENCY = 8
 const PROGRESS_EMIT_MIN_INTERVAL_MS = 50
 
 /** 默认首次延迟清理时间：启动后 60 秒，避免阻塞插件初始化。 */
-export const DEFAULT_PRUNE_INITIAL_DELAY_MS = 60_000
+const DEFAULT_PRUNE_INITIAL_DELAY_MS = 60_000
 /** 默认定期巡检间隔：每 6 小时检查一次过期会话。 */
-export const DEFAULT_PRUNE_INTERVAL_MS = 6 * 60 * 60 * 1000
+const DEFAULT_PRUNE_INTERVAL_MS = 6 * 60 * 60 * 1000
 
 /** 本模块依赖的最小会话 API 视图（直接兼容 `Plugin.Context["session"]` 与测试桩）。 */
 export type SessionApiLike = Pick<Plugin.Context["session"], "list" | "get" | "remove">

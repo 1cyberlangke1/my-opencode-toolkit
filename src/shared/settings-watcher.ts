@@ -55,7 +55,7 @@ export async function statFingerprint(
  * 输入：两个指纹；输出：是否完全相同。
  * 预期：null 只与 null 相等喵。
  */
-export function fingerprintsEqual(
+function fingerprintsEqual(
   a: FileFingerprint | null,
   b: FileFingerprint | null,
 ): boolean {

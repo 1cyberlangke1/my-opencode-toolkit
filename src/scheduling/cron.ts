@@ -118,7 +118,7 @@ function firstFieldError(expr: string): CronFieldError | undefined {
 }
 
 /** 解析缓存上限；表达式来自用户配置，数量有限，超出按最旧淘汰防无界增长。 */
-export const MAX_PARSED_CRON_CACHE = 256
+const MAX_PARSED_CRON_CACHE = 256
 
 const parsedCronCache = new Map<string, CronFields | null>()
 

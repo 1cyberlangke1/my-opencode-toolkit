@@ -17,7 +17,7 @@ import { isRecord } from "./json.ts"
 import { matchesAnyCanonicalModel } from "./model-fuzzy.ts"
 
 /** 用户计费规则文件名；与插件主配置同目录（全局配置目录或其镜像）。 */
-export const BILLING_RULES_FILE = "billing-rules.json"
+const BILLING_RULES_FILE = "billing-rules.json"
 
 /** 时间窗内的费率标签：低谷价或高峰价。 */
 export type BillingWindowLabel = "off-peak" | "peak"
@@ -164,7 +164,7 @@ function parseTimeWindow(value: unknown): BillingTimeWindow | undefined {
  * 预期：`id` / `label` 必须是非空短字符串；可选字段非法时忽略该字段，
  *       必需字段非法时整条丢弃；`enabled` 只接受真布尔。
  */
-export function parseBillingRule(value: unknown): BillingRule | undefined {
+function parseBillingRule(value: unknown): BillingRule | undefined {
   if (!isRecord(value)) return undefined
   const id = readShortString(value["id"], 128)
   const label = readShortString(value["label"], 128)

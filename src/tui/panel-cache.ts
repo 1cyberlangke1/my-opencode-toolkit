@@ -75,7 +75,7 @@ export function isOwnSessionEvent(
 }
 
 /** 呼吸灯帧间隔（毫秒）。 */
-export const PULSE_MS = 80
+const PULSE_MS = 80
 
 /** 呼吸灯周期（毫秒）：一个周期完成一次亮暗来回。 */
 export const PULSE_PERIOD_MS = 1_600

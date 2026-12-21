@@ -56,7 +56,7 @@ export type TimeTriggerMode = "interval" | "steps"
 /** 时间间隔最短下限：30 秒，防止过度注入产生刷屏噪声。 */
 export const MIN_TIME_INTERVAL_SECONDS = 30
 /** 默认时间注入间隔：300 秒（5 分钟）。 */
-export const DEFAULT_TIME_INTERVAL_SECONDS = 300
+const DEFAULT_TIME_INTERVAL_SECONDS = 300
 
 /** 时间感知：向会话注入当前时间。 */
 export type TimeSettings = {
@@ -84,10 +84,10 @@ export type EditorSettings = {
 }
 
 /** 默认外部编辑器开关：仅 Windows 默认启用，非 Windows 平台默认禁用。 */
-export const DEFAULT_EDITOR_ENABLED = process.platform === "win32"
+const DEFAULT_EDITOR_ENABLED = process.platform === "win32"
 
 /** 默认编辑器命令：Windows 平台默认为绝对存在的记事本 notepad，其它平台保持为空。 */
-export const DEFAULT_EDITOR_COMMAND = process.platform === "win32" ? "notepad" : ""
+const DEFAULT_EDITOR_COMMAND = process.platform === "win32" ? "notepad" : ""
 
 /** 会话自动清理保留天数范围（1 ~ 365 天，默认 30 天）。 */
 export const MIN_SESSION_RETENTION_DAYS = 1

@@ -9,7 +9,7 @@
 import { charDisplayWidth } from "../shared/display-width.ts"
 import type { RuleEntry, RuleScope } from "../shared/rpc-rules.ts"
 
-export const RULES_WIDE_BREAKPOINT = 96
+const RULES_WIDE_BREAKPOINT = 96
 
 export type RulesLayout = {
   readonly width: number

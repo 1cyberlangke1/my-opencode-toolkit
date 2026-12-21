@@ -12,7 +12,7 @@ import type { SchedulingStore } from "./store.ts"
 import { formatCronHuman } from "./cron.ts"
 
 /** 内置维护提示词（没有 `loop.md` 时的默认）。 */
-export const DEFAULT_LOOP_MAINTENANCE_PROMPT =
+const DEFAULT_LOOP_MAINTENANCE_PROMPT =
   "Continue unfinished work in this session. Re-read AGENTS.md and progress files, pick the next concrete step, " +
   "and keep going. Run cleanup passes when appropriate."
 

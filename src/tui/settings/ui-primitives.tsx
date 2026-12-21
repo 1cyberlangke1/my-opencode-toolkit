@@ -307,7 +307,7 @@ export function isAddLabel(label: string): boolean {
   return label.startsWith("+") || label.startsWith("＋")
 }
 
-export function badgeColor(
+function badgeColor(
   theme: Context["theme"],
   tone: HeaderUpdateBadge["tone"],
   hovered: boolean,

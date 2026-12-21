@@ -27,7 +27,7 @@ function ensureLevCapacity(width: number): void {
  * 输出：非负整数编辑距离。
  * 预期：相同返回 0，空串返回另一字符串长度；超长串回落普通数组避免 Uint16 溢出。
  */
-export function levenshteinDistance(s1: string, s2: string, maxDist?: number): number {
+function levenshteinDistance(s1: string, s2: string, maxDist?: number): number {
   if (s1 === s2) return 0
   if (s1.length === 0) return s2.length
   if (s2.length === 0) return s1.length
@@ -142,7 +142,7 @@ const DATE_SUFFIX_RE = /^\d{4,8}$/
 const HAS_DIGIT_RE = /\d/
 
 /** 输入：原始模型名；输出：小写字母数字分词数组。 */
-export function tokenizeModelName(raw: string): readonly string[] {
+function tokenizeModelName(raw: string): readonly string[] {
   return raw
     .toLowerCase()
     .trim()

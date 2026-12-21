@@ -1,8 +1,8 @@
 /** 面板刷新合并窗口：连续 step/tool 事件只向 TUI 发一次 `panelUpdated`。 */
-export const PANEL_EMIT_DELAY_MS = 50
+const PANEL_EMIT_DELAY_MS = 50
 
 /** 同时合并的会话上限；超出时立即发出最旧会话，避免定时器无限增长。 */
-export const PANEL_EMIT_MAX_SESSIONS = 64
+const PANEL_EMIT_MAX_SESSIONS = 64
 
 /** 合并后的面板刷新发射器。 */
 export type CoalescedPanelEmitter = {
