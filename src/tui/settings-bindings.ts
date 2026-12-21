@@ -5,7 +5,7 @@ import type { Settings } from "../shared/settings.ts"
  * 输出：`T` 全部叶子字段的点分路径字面量联合。
  * 预期：嵌套对象继续下探，基本类型（含数组与联合）为叶子；新增字段自动进入联合。
  */
-export type LeafPaths<T> = {
+type LeafPaths<T> = {
   [K in keyof T & string]: T[K] extends readonly unknown[]
     ? K
     : T[K] extends Record<string, unknown>
@@ -14,10 +14,10 @@ export type LeafPaths<T> = {
 }[keyof T & string]
 
 /** `Settings` 全部叶子路径联合（编译期穷举）。 */
-export type SettingLeafPath = LeafPaths<Settings>
+type SettingLeafPath = LeafPaths<Settings>
 
 /** 设置叶子所属的 TUI 功能域分页。 */
-export type SettingMenu = "features" | "ui" | "commitAttribution"
+type SettingMenu = "features" | "ui" | "commitAttribution"
 
 /**
  * 单个设置叶子的 TUI 绑定。
@@ -25,7 +25,7 @@ export type SettingMenu = "features" | "ui" | "commitAttribution"
  * 输出：二选一——功能域分页入口，或无菜单入口时的 `ui-state` 理由。
  * 预期：未认领的叶子无法通过 `satisfies Record<SettingLeafPath, ...>` 编译。
  */
-export type SettingUiBinding =
+type SettingUiBinding =
   | { readonly kind: "menu"; readonly menu: SettingMenu }
   | { readonly kind: "ui-state"; readonly reason: string }
 

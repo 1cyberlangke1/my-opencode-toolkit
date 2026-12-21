@@ -1,7 +1,21 @@
 import type { Plugin } from "@opencode/plugin"
 
+import { sameLocation, type SessionIdentity, type SessionLocation } from "../shared/session.ts"
 import type { SessionRoles } from "../shared/session-role.ts"
 import { lastMessageIsUserInput } from "../shared/messages.ts"
+
+/** 输入：定位函数、当前实例 location、会话 ID；输出：归属状态（owner / unknown / foreign）。 */
+export async function sessionOwnershipOf(
+  locateSession: ((sessionID: string) => Promise<SessionLocation>) | undefined,
+  location: SessionIdentity,
+  sessionID: string,
+): Promise<"owner" | "unknown" | "foreign"> {
+  if (locateSession === undefined) return "owner"
+  const located = await locateSession(sessionID)
+  if (located.kind === "unknown") return "unknown"
+  if (located.kind === "missing" || !sameLocation(located, location)) return "foreign"
+  return "owner"
+}
 
 /**
  * 一次注入的结果。
@@ -15,7 +29,12 @@ export type InjectOutcome = "sent" | "skipped" | "claim-lost"
 
 /** synthetic 注入器：守卫只有一份，cron 额外用 claim/release 保证同一次触发只投一次。 */
 export type SyntheticInjector = {
-  readonly inject: (sessionID: string, text: string, id?: string) => Promise<InjectOutcome>
+  readonly inject: (
+    sessionID: string,
+    text: string,
+    id?: string,
+    onBeforeSynthetic?: () => Promise<void>,
+  ) => Promise<InjectOutcome>
   /** 已注入但模型还没跑完的会话。 */
   readonly pending: Set<string>
   /** 正在调用 `session.synthetic` 的会话。 */
@@ -32,7 +51,12 @@ export function createSyntheticInjector(input: {
   const inFlight = new Set<string>()
   const pending = new Set<string>()
 
-  const inject = async (sessionID: string, text: string, id?: string): Promise<InjectOutcome> => {
+  const inject = async (
+    sessionID: string,
+    text: string,
+    id?: string,
+    onBeforeSynthetic?: () => Promise<void>,
+  ): Promise<InjectOutcome> => {
     if (inFlight.has(sessionID) || pending.has(sessionID)) return "skipped"
     // 先占住会话再 await 守卫：否则两个并发调用会同时通过检查并各注入一次。
     inFlight.add(sessionID)
@@ -42,6 +66,7 @@ export function createSyntheticInjector(input: {
       if (input.claim !== undefined && id !== undefined && !input.claim(id, sessionID)) {
         return "claim-lost"
       }
+      if (onBeforeSynthetic !== undefined) await onBeforeSynthetic()
       await input.ctx.session.synthetic({
         sessionID,
         ...(id === undefined ? {} : { id }),

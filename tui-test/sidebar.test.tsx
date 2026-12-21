@@ -8,6 +8,7 @@ import { DEFAULT_SETTINGS, type Settings } from "../src/shared/settings.ts"
 import type { PanelData } from "../src/shared/rpc.ts"
 import { Sidebar, type SidebarSection } from "../src/tui/main.tsx"
 import { shouldFetchSubagentDetail } from "../src/tui/sidebar.tsx"
+import { fakeTheme } from "./helpers.ts"
 
 const SECTIONS: readonly SidebarSection[] = ["goal", "scheduling", "tools", "subagents"]
 
@@ -60,18 +61,7 @@ function fakeContext(panel: PanelData = PANEL): Context {
     data: {
       listen: () => () => {},
     },
-    theme: {
-      text: {
-        base: "#ffffff",
-        muted: "#888888",
-        feedback: {
-          success: { base: "#00ff00" },
-          warning: { base: "#ffff00" },
-          error: { base: "#ff0000" },
-          info: { base: "#00aaff" },
-        },
-      },
-    },
+    theme: fakeTheme(),
   } as unknown as Context
 }
 

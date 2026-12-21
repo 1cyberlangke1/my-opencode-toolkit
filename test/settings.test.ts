@@ -64,11 +64,6 @@ describe("normalizeSettings", () => {
     expect(valid.time.intervalSteps).toBe(5)
   })
 
-  it("旧 sidebar.showCache 迁移到 contextStats.enabled", () => {
-    expect(normalizeSettings({ sidebar: { showCache: false } }).contextStats.enabled).toBe(false)
-    expect(normalizeSettings({ contextStats: { enabled: true } }).contextStats.enabled).toBe(true)
-  })
-
   it("丢弃未知字段", () => {
     const got = normalizeSettings({ unknown: true, notification: { nope: 1 } })
     expect(Object.keys(got).sort()).toEqual(

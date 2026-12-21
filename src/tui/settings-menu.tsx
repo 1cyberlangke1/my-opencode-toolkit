@@ -30,9 +30,7 @@ import { buildSettingsTabs, parseRuleKeywords } from "./settings/tabs.ts"
 import { SettingsPanel } from "./settings/ui-kit.tsx"
 import { createUpdateMenu, type UpdateDeps } from "./update-menu.tsx"
 
-export { parseRuleKeywords } from "./settings/tabs.ts"
-
-export type SettingsMenuDeps = {
+type SettingsMenuDeps = {
   readonly context: Context
   readonly settings: () => Settings
   readonly update: (next: Settings) => Promise<void>
@@ -225,6 +223,10 @@ export function createSettingsMenu(deps: SettingsMenuDeps): {
         copy,
         rpcOptions,
         getRetentionDays: () => settings().sessionCleanup.retentionDays,
+        getCurrentSessionID: () => {
+          const route = context.ui.router.current()
+          return route.type === "session" ? route.sessionID : undefined
+        },
       })
       openPanel("features")
     }
@@ -262,40 +264,41 @@ export function createSettingsMenu(deps: SettingsMenuDeps): {
       if (!updated) openPanel()
     }
 
-    const updateBadge = createMemo<HeaderUpdateBadge>(() => {
-      const result = updateResult()
-      if (result?.kind === "update-available") {
-        return { label: `↑ v${result.latestVersion}`, tone: "warning", onTrigger: onTriggerUpdate }
-      }
-      if (result?.kind === "failed") {
-        return { label: `v${PLUGIN_VERSION} !`, tone: "error", onTrigger: onTriggerUpdate }
-      }
-      return { label: `v${PLUGIN_VERSION}`, tone: "muted", onTrigger: onTriggerUpdate }
-    })
+    context.ui.dialog.show(() => {
+      const updateBadge = createMemo<HeaderUpdateBadge>(() => {
+        const result = updateResult()
+        if (result?.kind === "update-available") {
+          return { label: `↑ v${result.latestVersion}`, tone: "warning", onTrigger: onTriggerUpdate }
+        }
+        if (result?.kind === "failed") {
+          return { label: `v${PLUGIN_VERSION} !`, tone: "error", onTrigger: onTriggerUpdate }
+        }
+        return { label: `v${PLUGIN_VERSION}`, tone: "muted", onTrigger: onTriggerUpdate }
+      })
 
-    const tabs = createMemo(() =>
-      buildSettingsTabs({
-        settings: settings(),
-        copy: copy(),
-        providers: providers(),
-        update,
-        onOpenEditorNow: () => {
-          context.ui.dialog.clear()
-          context.keymap.dispatch("prompt.editor")
-        },
-        onAddRule,
-        onEditRule,
-        onRestoreAttribution,
-        onAddProvider,
-        onEditProvider,
-        onManageSessions,
-        onManageSubagentModels,
-      }),
-    )
+      const tabs = createMemo(() =>
+        buildSettingsTabs({
+          settings: settings(),
+          copy: copy(),
+          providers: providers(),
+          update,
+          onOpenEditorNow: () => {
+            context.ui.dialog.clear()
+            context.keymap.dispatch("prompt.editor")
+          },
+          onAddRule,
+          onEditRule,
+          onRestoreAttribution,
+          onAddProvider,
+          onEditProvider,
+          onManageSessions,
+          onManageSubagentModels,
+        }),
+      )
 
-    context.ui.dialog.show(() => (
-      <SettingsPanel
-        context={context}
+      return (
+        <SettingsPanel
+          context={context}
         title={copy().menu.title}
         tabs={tabs}
         updateBadge={updateBadge}
@@ -307,8 +310,9 @@ export function createSettingsMenu(deps: SettingsMenuDeps): {
           invalidInput: copy().menu.invalidInput,
         })}
         {...(initialTabId !== undefined ? { initialTabId } : {})}
-      />
-    ))
+        />
+      )
+    })
     context.ui.dialog.set({ size: "large", centered: true })
   }
 

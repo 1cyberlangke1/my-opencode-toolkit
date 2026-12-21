@@ -8,7 +8,7 @@
 [![license](https://img.shields.io/npm/l/my-opencode-toolkit)](LICENSE)
 [![github stars](https://img.shields.io/github/stars/1cyberlangke1/my-opencode-toolkit)](https://github.com/1cyberlangke1/my-opencode-toolkit)
 
-OpenCode v2 插件，提供系统桌面通知、定时与循环任务、时间感知、提交共作者署名、子代理模型白名单、自定义提供商管理，以及侧栏与底栏的状态面板。
+OpenCode v2 插件，提供系统桌面通知、定时与循环任务、时间感知、提交共作者署名、子代理模型白名单、计费风险守卫、会话管理与自动清理、上下文轨迹查看、自定义提供商管理，以及侧栏与底栏的状态面板。
 
 ## 环境要求
 
@@ -50,7 +50,7 @@ OpenCode v2 插件，提供系统桌面通知、定时与循环任务、时间�
 - 标准 5 字段 Cron 表达式，按本地时区计算，支持重复与一次性任务。
 - 循环任务支持固定间隔，也支持由模型自行决定下次唤醒时机的动态模式。
 - 仅在会话空闲时触发；会话繁忙、有用户输入待处理时自动顺延。
-- Plan 模式或持久目标进行中时让路，不打断当前工作。
+- Plan 模式下自动让路，不打断当前工作。
 - 重复任务最长保留 7 天。
 
 ### 时间感知
@@ -94,13 +94,19 @@ OpenCode v2 插件，提供系统桌面通知、定时与循环任务、时间�
 - `/my-opencode-toolkit` 打开图形化设置菜单，所有开关与参数即时生效。
 - 菜单内可检查 npm 最新版本，确认后原地显示更新进度，完成后提示重启 OpenCode。
 
-### 持久目标（已弃用）
+### 计费风险守卫与规则（`/rules`）
 
-默认关闭。OpenCode v2.2.1 起官方内置 `/goal`，建议使用官方实现；以下仅为该功能开启时的行为。
+- 默认开启；在输入框底栏用紧凑图标实时预警大上下文计费悬崖（如 200K 档位）、缓存 TTL 倒计时与高峰时段窗口。
+- 支持 `/rules` 查看与管理生效中的内置与自定义计费规则，并在 `/my-opencode-toolkit` 中一键开关。
 
-- 为会话设定高层目标后，在每次空闲边界自动注入续作提示，直到标记完成或阻塞。
-- 累计每一步的 Token 消耗，超出预算时自动暂停并等待确认。
-- 对子代理会话完全隔离。
+### 会话管理与自动清理（`/sessions`）
+
+- 通过 `/sessions` 浏览、筛选与手动删除历史会话（自动保护正在运行及当前活跃会话，防止误删）。
+- 可选开启定期自动清理，按 `sessionCleanup.retentionDays` 自动清理过期空闲会话，并可在侧栏显示清理状态。
+
+### 上下文轨迹查看（`/trace`）
+
+- 通过 `/trace` 打开当前会话的上下文轨迹全屏弹窗，按轮次查看系统提示、消息与工具调用的结构化上下文构成。
 
 ## 命令与工具
 
@@ -110,9 +116,9 @@ OpenCode v2 插件，提供系统桌面通知、定时与循环任务、时间�
 |---|---|
 | `/my-opencode-toolkit` | 打开插件设置菜单 |
 | `/provider` | 管理自定义提供商与模型 |
-| `/goal <objective>` | 设置或覆盖当前会话的持久目标 |
-| `/goal` | 查看当前目标状态与进度 |
-| `/goal pause` / `resume` / `clear` / `edit` | 暂停 / 恢复 / 清除 / 编辑目标 |
+| `/sessions` | 浏览、删除与批量清理历史会话 |
+| `/trace` | 查看当前会话的上下文轨迹详情 |
+| `/rules` | 查看与管理计费风险守卫规则 |
 | `/cron <expr> <prompt>` | 创建重复定时任务 |
 | `/cron once <expr> <prompt>` | 创建一次性定时任务 |
 | `/cron` / `/cron list` | 查看定时任务列表 |
@@ -124,7 +130,6 @@ OpenCode v2 插件，提供系统桌面通知、定时与循环任务、时间�
 
 | 工具 | 说明 |
 |---|---|
-| `create_goal` / `get_goal` / `update_goal` | 创建、查询目标，更新状态：`complete` / `blocked` / `paused` / `active` / `cleared` |
 | `cron_create` / `cron_list` / `cron_delete` | 创建、查询、删除定时任务 |
 | `schedule_wakeup` | 动态循环模式下设置下一次唤醒时间 |
 
@@ -148,8 +153,10 @@ OpenCode v2 插件，提供系统桌面通知、定时与循环任务、时间�
 | `notification.onQuestion` | `true` | 模型提问时通知 |
 | `notification.onPermission` | `true` | 请求授权时通知 |
 | `notification.onlyMainSession` | `true` | 忽略子代理事件 |
-| `goal.enabled` | `false` | 是否启用持久目标（已弃用） |
-| `goal.showInSidebar` | `true` | 侧栏是否显示目标分区 |
+| `billingGuard.enabled` | `true` | 是否启用底栏计费风险守卫（上下文悬崖、缓存 TTL 与高峰窗口） |
+| `sessionCleanup.enabled` | `false` | 是否启用过期会话定时自动清理 |
+| `sessionCleanup.retentionDays` | `30` | 自动清理保留天数 |
+| `sessionCleanup.showInSidebar` | `false` | 侧栏是否显示会话清理状态 |
 | `scheduling.enabled` | `true` | 是否启用定时与循环 |
 | `scheduling.showInSidebar` | `true` | 侧栏是否显示定时分区 |
 | `sidebar.showTools` | `false` | 侧栏是否显示工具调用计数 |
@@ -179,9 +186,9 @@ OpenCode v2 插件，提供系统桌面通知、定时与循环任务、时间�
 
 ## 数据与隐私
 
-- 目标、定时任务、统计等运行数据存放在 OpenCode 插件专有存储中，不创建独立的本地数据库文件；配置本身保存在上文的 JSONC 文件里。
+- 定时任务、统计等运行数据存放在 OpenCode 插件专有存储中，不创建独立的本地数据库文件；配置本身保存在上文的 JSONC 文件里。
 - 不采集遥测。仅在主动检查更新时查询 npm registry。
-- 会话删除时自动清理该会话关联的目标、任务、循环、统计与角色缓存。
+- 会话删除时自动清理该会话关联的任务、循环、统计与角色缓存。
 
 ## 常见排查
 
@@ -203,7 +210,7 @@ OpenCode v2 插件，提供系统桌面通知、定时与循环任务、时间�
 
 ### 定时任务没按时触发
 
-- 检查会话是否正被持久目标占用，或处于 Plan 模式。
+- 检查会话是否处于 Plan 模式或仍有用户输入待处理。
 - 重复任务超过 7 天会自动过期，用 `/cron list` 确认。
 
 ## 致谢与第三方依赖

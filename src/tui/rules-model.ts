@@ -40,7 +40,7 @@ export function resolveRulesLayout(
   const maxBodyHeight = Math.max(8, maxHeight - chromeRows)
   const bodyHeight =
     contentRows !== undefined
-      ? Math.max(10, Math.min(maxBodyHeight, contentRows))
+      ? Math.min(maxBodyHeight, Math.max(10, contentRows))
       : maxBodyHeight
   const height = Math.min(maxHeight, bodyHeight + chromeRows)
   const wide = width >= RULES_WIDE_BREAKPOINT

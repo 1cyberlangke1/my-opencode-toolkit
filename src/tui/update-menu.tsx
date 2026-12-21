@@ -22,7 +22,7 @@ export type UpdateDeps = {
 }
 
 /** 更新菜单的可注入依赖与结果观察器。 */
-export type UpdateMenuOptions = {
+type UpdateMenuOptions = {
   readonly deps?: UpdateDeps
   readonly onResult?: (result: UpdateCheckResult) => void
 }

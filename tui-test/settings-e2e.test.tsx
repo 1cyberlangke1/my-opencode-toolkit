@@ -126,14 +126,16 @@ async function waitForFg(
   expected: readonly [number, number, number],
 ): Promise<readonly number[] | undefined> {
   const target = expected.join(",")
+  const deadline = Date.now() + 2_000
   let last: readonly number[] | undefined
-  for (let attempt = 0; attempt < 25; attempt += 1) {
-    await Bun.sleep(15)
+  while (Date.now() < deadline) {
+    await app.renderOnce()
     const got = spanFg(app, needle)
     if (got !== undefined) {
       last = got
       if (got.join(",") === target) return got
     }
+    await Bun.sleep(15)
   }
   return last
 }
@@ -326,9 +328,8 @@ describe("SettingsPanel 单窗设置中心 E2E", () => {
 
       // 下移到时间间隔（stepper），点击 ▶ 只步进一次
       expect(press(captured, "down")).toBe(true)
-      await Bun.sleep(40)
+      const frameWithStepper = await app.waitForFrame((text) => text.includes("▶"))
       const beforeInterval = settings().time.intervalSeconds
-      const frameWithStepper = app.captureCharFrame()
       const rightArrow = findPosition(frameWithStepper, "▶")
       await app.mockMouse.click(rightArrow.col, rightArrow.row)
       await app.waitFor(() => settings().time.intervalSeconds > beforeInterval)
@@ -349,7 +350,6 @@ describe("SettingsPanel 单窗设置中心 E2E", () => {
       const attrFrame = await app.waitForFrame((text) => text.includes("1. baichuan"))
       const baichuanRow = attrFrame.split("\n").find((line) => line.includes("1. baichuan")) ?? ""
       expect(baichuanRow).not.toContain("@")
-      await Bun.sleep(40)
       const rulePos = findPosition(attrFrame, "1. baichuan")
       await app.mockMouse.click(rulePos.col + 2, rulePos.row)
       await app.waitFor(() => captured.editRuleCalls === 1)
@@ -359,7 +359,6 @@ describe("SettingsPanel 单窗设置中心 E2E", () => {
       // 4. 切到提供商页：点击新增提供商（+ 开头）按钮恰好触发 1 次
       expect(press(captured, "tab")).toBe(true)
       const provFrame = await app.waitForFrame((text) => text.includes("+ "))
-      await Bun.sleep(40)
       const addProvPos = findPosition(provFrame, "+ ")
       await app.mockMouse.click(addProvPos.col + 1, addProvPos.row)
       await app.waitFor(() => captured.addProviderCalls === 1)

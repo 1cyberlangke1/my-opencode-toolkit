@@ -76,11 +76,10 @@ describe("scheduling continuation", () => {
       ctx: fakeCtx(log),
       store,
       roles,
-      shouldDefer: () => Promise.resolve(false),
       enabled: () => Promise.resolve(true),
       now: () => NOW,
     })
-    await continuation.handle({ type: "session.idle", data: { sessionID: SESSION } })
+    await continuation.handle({ type: "session.execution.succeeded", data: { sessionID: SESSION } })
 
     expect(log).toHaveLength(1)
     expect(log[0]).toContain("Running scheduled task")
@@ -103,19 +102,18 @@ describe("scheduling continuation", () => {
       ctx: fakeCtx(log),
       store,
       roles,
-      shouldDefer: () => Promise.resolve(false),
       enabled: () => Promise.resolve(true),
       now: () => NOW,
     })
 
-    await continuation.handle({ type: "session.idle", data: { sessionID: "ses_a" } })
+    await continuation.handle({ type: "session.execution.succeeded", data: { sessionID: "ses_a" } })
     expect(log).toHaveLength(1)
     expect(log[0]).toContain("job-a")
     // A 是 recurring，触发后重排；B 仍保持到点状态，等自己的会话 idle。
     expect(store.getJob(a.job.id)?.nextRunAt).toBeGreaterThan(NOW)
     expect(store.getJob(b.job.id)?.nextRunAt).toBeLessThanOrEqual(NOW)
 
-    await continuation.handle({ type: "session.idle", data: { sessionID: "ses_b" } })
+    await continuation.handle({ type: "session.execution.succeeded", data: { sessionID: "ses_b" } })
     expect(log).toHaveLength(2)
     expect(log[1]).toContain("job-b")
     expect(store.getJob(b.job.id)?.nextRunAt).toBeGreaterThan(NOW)
@@ -134,7 +132,6 @@ describe("scheduling continuation", () => {
       ctx: fakeCtx(log),
       store,
       roles,
-      shouldDefer: () => Promise.resolve(false),
       enabled: () => Promise.resolve(true),
       now: () => NOW,
     })
@@ -157,11 +154,10 @@ describe("scheduling continuation", () => {
       ctx: fakeCtx(log),
       store,
       roles,
-      shouldDefer: () => Promise.resolve(false),
       enabled: () => Promise.resolve(true),
       now: () => NOW,
     })
-    await continuation.handle({ type: "session.idle", data: { sessionID: SESSION } })
+    await continuation.handle({ type: "session.execution.succeeded", data: { sessionID: SESSION } })
 
     expect(store.getJob(added.job.id)).toBeUndefined()
     expect(log).toHaveLength(1)
@@ -193,7 +189,6 @@ describe("scheduling continuation", () => {
       ctx: fakeCtx([], false, "build", idsA),
       store: storeA,
       roles,
-      shouldDefer: () => Promise.resolve(false),
       enabled: () => Promise.resolve(true),
       now: () => NOW,
     })
@@ -201,13 +196,12 @@ describe("scheduling continuation", () => {
       ctx: fakeCtx([], false, "build", idsB),
       store: storeB,
       roles,
-      shouldDefer: () => Promise.resolve(false),
       enabled: () => Promise.resolve(true),
       now: () => NOW,
     })
 
-    await a.handle({ type: "session.idle", data: { sessionID: SESSION } })
-    await b.handle({ type: "session.idle", data: { sessionID: SESSION } })
+    await a.handle({ type: "session.execution.succeeded", data: { sessionID: SESSION } })
+    await b.handle({ type: "session.execution.succeeded", data: { sessionID: SESSION } })
 
     expect(idsA.length + idsB.length).toBe(1)
     const injected = idsA[0] ?? idsB[0]
@@ -228,11 +222,10 @@ describe("scheduling continuation", () => {
       ctx: fakeCtx(log),
       store,
       roles,
-      shouldDefer: () => Promise.resolve(false),
       enabled: () => Promise.resolve(true),
       now: () => NOW,
     })
-    await continuation.handle({ type: "session.idle", data: { sessionID: SESSION } })
+    await continuation.handle({ type: "session.execution.succeeded", data: { sessionID: SESSION } })
 
     expect(log).toHaveLength(1)
     expect(store.getJob(added.job.id)?.nextRunAt).toBeGreaterThan(NOW)
@@ -251,38 +244,12 @@ describe("scheduling continuation", () => {
       ctx: fakeCtx(log),
       store,
       roles: { isSubagent: () => Promise.resolve(true), forget: () => undefined },
-      shouldDefer: () => Promise.resolve(false),
       enabled: () => Promise.resolve(true),
       now: () => NOW,
     })
-    await continuation.handle({ type: "session.idle", data: { sessionID: SESSION } })
+    await continuation.handle({ type: "session.execution.succeeded", data: { sessionID: SESSION } })
 
     expect(log).toHaveLength(0)
-    continuation.dispose()
-  })
-
-  it("goal active 时让路且不消费任务", async () => {
-    const log: string[] = []
-    const store = makeStore()
-    const added = await store.addJob({ sessionID: SESSION, cron: "* * * * *", prompt: "ping", recurring: true })
-    expect(added.ok).toBe(true)
-    if (!added.ok) return
-    makeDue(store, added.job.id)
-
-    const continuation = createSchedulingContinuation({
-      ctx: fakeCtx(log),
-      store,
-      roles,
-      shouldDefer: () => Promise.resolve(true),
-      enabled: () => Promise.resolve(true),
-      now: () => NOW,
-    })
-    await continuation.handle({ type: "session.idle", data: { sessionID: SESSION } })
-
-    expect(log).toHaveLength(0)
-    const job = store.getJob(added.job.id)
-    expect(job).toBeDefined()
-    expect(job?.nextRunAt).toBeGreaterThan(NOW)
     continuation.dispose()
   })
 
@@ -299,12 +266,11 @@ describe("scheduling continuation", () => {
       ctx: fakeCtx(log, false, "plan"),
       store,
       roles,
-      shouldDefer: () => Promise.resolve(false),
       enabled: () => Promise.resolve(true),
       notifySkipped: (kind) => skipped.push(kind),
       now: () => NOW,
     })
-    await continuation.handle({ type: "session.idle", data: { sessionID: SESSION } })
+    await continuation.handle({ type: "session.execution.succeeded", data: { sessionID: SESSION } })
 
     expect(log).toHaveLength(0)
     expect(skipped).toEqual(["cron"])
@@ -327,12 +293,11 @@ describe("scheduling continuation", () => {
       ctx: fakeCtx(log, false, "plan"),
       store,
       roles,
-      shouldDefer: () => Promise.resolve(false),
       enabled: () => Promise.resolve(true),
       notifySkipped: (kind) => skipped.push(kind),
       now: () => NOW,
     })
-    await continuation.handle({ type: "session.idle", data: { sessionID: SESSION } })
+    await continuation.handle({ type: "session.execution.succeeded", data: { sessionID: SESSION } })
 
     expect(log).toHaveLength(0)
     expect(skipped).toEqual(["cron"])
@@ -355,11 +320,10 @@ describe("scheduling continuation", () => {
       ctx: fakeCtx(log),
       store,
       roles,
-      shouldDefer: () => Promise.resolve(false),
       enabled: () => Promise.resolve(false),
       now: () => NOW,
     })
-    await continuation.handle({ type: "session.idle", data: { sessionID: SESSION } })
+    await continuation.handle({ type: "session.execution.succeeded", data: { sessionID: SESSION } })
 
     expect(log).toHaveLength(0)
     expect(store.getJob(added.job.id)).toBeDefined()
@@ -378,11 +342,10 @@ describe("scheduling continuation", () => {
       ctx: fakeCtx(log, true),
       store,
       roles,
-      shouldDefer: () => Promise.resolve(false),
       enabled: () => Promise.resolve(true),
       now: () => NOW,
     })
-    await continuation.handle({ type: "session.idle", data: { sessionID: SESSION } })
+    await continuation.handle({ type: "session.execution.succeeded", data: { sessionID: SESSION } })
 
     expect(log).toHaveLength(0)
     const job = store.getJob(added.job.id)
@@ -403,16 +366,15 @@ describe("scheduling continuation", () => {
       ctx: fakeCtx(log),
       store,
       roles,
-      shouldDefer: () => Promise.resolve(false),
       enabled: () => Promise.resolve(true),
       now: () => NOW,
     })
-    await continuation.handle({ type: "session.idle", data: { sessionID: SESSION } })
+    await continuation.handle({ type: "session.execution.succeeded", data: { sessionID: SESSION } })
     expect(log).toHaveLength(1)
 
     await continuation.handle({ type: "session.execution.failed", data: { sessionID: SESSION } })
     makeDue(store, added.job.id)
-    await continuation.handle({ type: "session.idle", data: { sessionID: SESSION } })
+    await continuation.handle({ type: "session.execution.succeeded", data: { sessionID: SESSION } })
 
     expect(log).toHaveLength(2)
     continuation.dispose()
@@ -430,11 +392,10 @@ describe("scheduling continuation", () => {
       ctx: fakeCtx(log),
       store,
       roles,
-      shouldDefer: () => Promise.resolve(false),
       enabled: () => Promise.resolve(false),
       now: () => NOW,
     })
-    await continuation.handle({ type: "session.idle", data: { sessionID: SESSION } })
+    await continuation.handle({ type: "session.execution.succeeded", data: { sessionID: SESSION } })
 
     expect(log).toHaveLength(0)
     expect(store.getJob(added.job.id)?.lastFiredAt).toBeUndefined()
@@ -450,7 +411,6 @@ describe("scheduling continuation", () => {
       ctx: fakeCtx([]),
       store,
       roles,
-      shouldDefer: () => Promise.resolve(false),
       enabled: () => Promise.resolve(true),
       now: () => NOW,
     })
@@ -472,12 +432,11 @@ describe("scheduling continuation", () => {
       ctx: fakeCtx(log),
       store,
       roles,
-      shouldDefer: () => Promise.resolve(false),
       enabled: () => Promise.resolve(true),
       locateSession: () => Promise.resolve({ kind: "found", directory: "/other" }),
       now: () => NOW,
     })
-    await continuation.handle({ type: "session.idle", data: { sessionID: SESSION } })
+    await continuation.handle({ type: "session.execution.succeeded", data: { sessionID: SESSION } })
 
     expect(log).toHaveLength(0)
     expect(store.count()).toBe(0)
@@ -496,13 +455,12 @@ describe("scheduling continuation", () => {
       ctx: fakeCtx(log, false, "build", undefined, { directory: "/work", workspaceID: "ws_a" }),
       store,
       roles,
-      shouldDefer: () => Promise.resolve(false),
       enabled: () => Promise.resolve(true),
       locateSession: () =>
         Promise.resolve({ kind: "found", directory: "/work", workspaceID: "ws_b" } as const),
       now: () => NOW,
     })
-    await continuation.handle({ type: "session.idle", data: { sessionID: SESSION } })
+    await continuation.handle({ type: "session.execution.succeeded", data: { sessionID: SESSION } })
 
     expect(log).toHaveLength(0)
     expect(store.count()).toBe(0)
@@ -521,12 +479,11 @@ describe("scheduling continuation", () => {
       ctx: fakeCtx(log),
       store,
       roles,
-      shouldDefer: () => Promise.resolve(false),
       enabled: () => Promise.resolve(true),
       locateSession: () => Promise.resolve({ kind: "missing" }),
       now: () => NOW,
     })
-    await continuation.handle({ type: "session.idle", data: { sessionID: SESSION } })
+    await continuation.handle({ type: "session.execution.succeeded", data: { sessionID: SESSION } })
 
     expect(log).toHaveLength(0)
     expect(store.count()).toBe(0)
@@ -553,8 +510,7 @@ describe("scheduling continuation", () => {
         ctx: fakeCtx([], false, "build", undefined, { directory: "/work", workspaceID: "ws_a" }),
         store,
         roles,
-        shouldDefer: () => Promise.resolve(false),
-        // 旧实现先看 enabled 并 postpone；归属检查必须抢在它前面。
+          // 旧实现先看 enabled 并 postpone；归属检查必须抢在它前面。
         enabled: () => Promise.resolve(false),
         locateSession: () =>
           Promise.resolve({ kind: "found", directory: "/work", workspaceID: "ws_b" } as const),
@@ -593,8 +549,7 @@ describe("scheduling continuation", () => {
         ctx: fakeCtx([], false, "build", undefined, { directory: "/work", workspaceID: "ws_a" }),
         store,
         roles,
-        shouldDefer: () => Promise.resolve(false),
-        enabled: () => Promise.resolve(false),
+          enabled: () => Promise.resolve(false),
         locateSession: () => Promise.resolve({ kind: "unknown" } as const),
         now: () => NOW,
       })
@@ -633,7 +588,6 @@ describe("scheduling continuation", () => {
       ctx: fakeCtx([], false, "build", undefined, { directory: "/new", workspaceID: "ws_b" }),
       store,
       roles,
-      shouldDefer: () => Promise.resolve(false),
       enabled: () => Promise.resolve(true),
       now: () => NOW,
     })
@@ -676,7 +630,6 @@ describe("scheduling continuation", () => {
       ctx: fakeCtx([], false, "build", undefined, { directory: "/old", workspaceID: "ws_a" }),
       store,
       roles,
-      shouldDefer: () => Promise.resolve(false),
       enabled: () => Promise.resolve(true),
       now: () => NOW,
     })
@@ -719,7 +672,6 @@ describe("scheduling continuation", () => {
       ctx: fakeCtx([], false, "build", undefined, { directory: "/work", workspaceID: "ws_a" }),
       store: oldStore,
       roles,
-      shouldDefer: () => Promise.resolve(false),
       enabled: () => Promise.resolve(true),
       now: () => NOW,
     })
@@ -727,7 +679,6 @@ describe("scheduling continuation", () => {
       ctx: fakeCtx([], false, "build", undefined, { directory: "/work", workspaceID: "ws_b" }),
       store: newStore,
       roles,
-      shouldDefer: () => Promise.resolve(false),
       enabled: () => Promise.resolve(true),
       now: () => NOW,
     })
@@ -766,12 +717,11 @@ describe("scheduling continuation", () => {
       ctx: fakeCtx(log),
       store,
       roles,
-      shouldDefer: () => Promise.resolve(false),
       enabled: () => Promise.resolve(true),
       locateSession: () => Promise.resolve({ kind: "unknown" }),
       now: () => NOW,
     })
-    await continuation.handle({ type: "session.idle", data: { sessionID: SESSION } })
+    await continuation.handle({ type: "session.execution.succeeded", data: { sessionID: SESSION } })
 
     expect(log).toHaveLength(0)
     // 任务既没有被注入，也没有被删掉。
@@ -831,8 +781,7 @@ describe("location keepalive", () => {
         ctx: fakeKeepAliveCtx(record),
         store,
         roles,
-        shouldDefer: () => Promise.resolve(false),
-        enabled: () => Promise.resolve(true),
+          enabled: () => Promise.resolve(true),
         now: () => NOW,
       })
       continuation.armTimers()
@@ -865,8 +814,7 @@ describe("location keepalive", () => {
         ctx: fakeKeepAliveCtx(record),
         store,
         roles,
-        shouldDefer: () => Promise.resolve(false),
-        enabled: () => Promise.resolve(true),
+          enabled: () => Promise.resolve(true),
         now: () => NOW,
       })
 
@@ -916,8 +864,7 @@ describe("location keepalive", () => {
         ctx: fakeKeepAliveCtx(record, true),
         store,
         roles,
-        shouldDefer: () => Promise.resolve(false),
-        enabled: () => Promise.resolve(true),
+          enabled: () => Promise.resolve(true),
         now: () => NOW,
       })
       continuation.armTimers()

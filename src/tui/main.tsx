@@ -3,10 +3,10 @@ import type { Context } from "@opencode/plugin/tui/context"
 import { basename, join } from "node:path"
 import { createSignal } from "solid-js"
 
-import { localeOf, resolveMessages, type Messages } from "../i18n/index.ts"
+import { detectLocale, localeOf, resolveMessages, type Messages } from "../i18n/index.ts"
 import { CONFIG_FILE, fallbackConfigFiles, globalConfigDirectory } from "../shared/config-paths.ts"
 import { EditorHint } from "./editor-hint.tsx"
-import { PROVIDER_COMMAND_ID, PROVIDER_SLASH_NAME, RULES_COMMAND_ID, RULES_SLASH_NAME, SESSIONS_COMMAND_ID, SESSIONS_SLASH_NAME, SETTINGS_COMMAND_ID, SETTINGS_SLASH_NAME, TRACE_COMMAND_ID, TRACE_SLASH_NAME, TUI_PLUGIN_ID } from "../shared/identity.ts"
+import { PROVIDER_COMMAND_ID, PROVIDER_SLASH_NAME, RULES_COMMAND_ID, RULES_SLASH_NAME, SESSIONS_ALIAS_SLASH_NAME, SESSIONS_COMMAND_ID, SESSIONS_SLASH_NAME, SETTINGS_COMMAND_ID, SETTINGS_SLASH_NAME, TRACE_COMMAND_ID, TRACE_SLASH_NAME, TUI_PLUGIN_ID } from "../shared/identity.ts"
 import { openProviderMenu } from "./provider-menu.ts"
 import { openSessionMenu } from "./session-menu.ts"
 import { applyEditorEnvironment, DEFAULT_SETTINGS, type Settings } from "../shared/settings.ts"
@@ -97,23 +97,33 @@ export default Plugin.define({
       applyEditorEnvironment(next.editor)
     }
 
-    /** 输入：新设置；输出：无；预期：先乐观更新，失败回滚；启动未读到真实配置前绝不拿默认值覆盖磁盘。 */
+    let lastConfirmed = initial
+    let settingsSeq = 0
+    /** 输入：新设置；输出：无；预期：先乐观更新，失败回滚到 lastConfirmed；启动未读到真实配置前绝不拿默认值覆盖磁盘。 */
     const update = async (next: Settings): Promise<void> => {
+      const seq = ++settingsSeq
       if (!settingsReady) {
         try {
           const reloaded = await rpc.settingsGet({ layers }, callOptions())
           settingsReady = true
-          applySettings(reloaded)
+          if (seq === settingsSeq) {
+            lastConfirmed = reloaded
+            applySettings(reloaded)
+          }
         } catch {
           return
         }
       }
-      const previous = settings()
+      if (seq !== settingsSeq) return
       applySettings(next)
       try {
-        applySettings(await rpc.settingsSet({ ...next, layers }, callOptions()))
+        const saved = await rpc.settingsSet({ ...next, layers }, callOptions())
+        if (seq === settingsSeq) {
+          lastConfirmed = saved
+          applySettings(saved)
+        }
       } catch {
-        applySettings(previous)
+        if (seq === settingsSeq) applySettings(lastConfirmed)
       }
     }
 
@@ -130,7 +140,9 @@ export default Plugin.define({
     })
 
     const offSettingsUpdated = rpc.events.on("settingsUpdated", (event) => {
+      settingsSeq += 1
       settingsReady = true
+      lastConfirmed = event.data
       applySettings(event.data)
     })
 
@@ -144,6 +156,20 @@ export default Plugin.define({
       updateResult,
       setUpdateResult,
     })
+
+    const launchSessionMenu = (): void => {
+      void openSessionMenu({
+        context,
+        client: rpc,
+        copy,
+        rpcOptions: callOptions,
+        getRetentionDays: () => settings().sessionCleanup.retentionDays,
+        getCurrentSessionID: () => {
+          const route = context.ui.router.current()
+          return route.type === "session" ? route.sessionID : undefined
+        },
+      })
+    }
 
     context.keymap.layer(() => ({
       mode: "global",
@@ -182,15 +208,15 @@ export default Plugin.define({
           group: copy().command.group,
           slash: { name: SESSIONS_SLASH_NAME },
           palette: true,
-          run() {
-            void openSessionMenu({
-              context,
-              client: rpc,
-              copy,
-              rpcOptions: callOptions,
-              getRetentionDays: () => settings().sessionCleanup.retentionDays,
-            })
-          },
+          run: launchSessionMenu,
+        },
+        {
+          id: `${SESSIONS_COMMAND_ID}.alias`,
+          title: copy().sessions.commandTitle,
+          description: copy().sessions.commandDescription,
+          group: copy().command.group,
+          slash: { name: SESSIONS_ALIAS_SLASH_NAME },
+          run: launchSessionMenu,
         },
         {
           id: TRACE_COMMAND_ID,
@@ -222,7 +248,7 @@ export default Plugin.define({
             void openRulesDialog({
               context,
               copy,
-              locale: () => (localeOf(settings().lang) === "zh" ? "zh" : "en"),
+              locale: () => ((localeOf(settings().lang) ?? detectLocale()).toLowerCase().startsWith("zh") ? "zh" : "en"),
               loadRules: () => rpc.rulesList({}, callOptions()),
               saveRule: (path, content) => rpc.ruleSave({ path, content }, callOptions()),
               openExternal: (path) =>

@@ -7,9 +7,10 @@
 
 import type { Context } from "@opencode/plugin/tui/context"
 import type { ScrollBoxRenderable, TextareaRenderable } from "@opentui/core"
-import { createEffect, createMemo, createSignal, For, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, onCleanup, For, Show } from "solid-js"
 
 import { resolveMessages } from "../../i18n/index.ts"
+import { resolveDialogWidth } from "./dialog-shell.tsx"
 import { displayWidth, fitSingleLine } from "../../shared/display-width.ts"
 import {
   cycleValue,
@@ -28,22 +29,21 @@ import {
   defaultUiCopy,
   FocusTextarea,
   INLINE_CYCLE_LIMIT,
+  keyedHoverProps,
   NAV_WIDTH,
   SettingsHeaderBar,
-  StepperButton,
   WIDE_BREAKPOINT,
-  type KeyCommandSpec,
   type SettingsUiCopy,
 } from "./ui-primitives.tsx"
 import { SettingsRowItem } from "./ui-row.tsx"
 
-export { bindKeys, displayWidth, fitSingleLine, FocusTextarea, StepperButton, type KeyCommandSpec, type SettingsUiCopy }
+export { displayWidth, fitSingleLine, FocusTextarea }
 
 type InlineEditState =
   | { readonly kind: "stepper"; readonly row: StepperRow }
   | { readonly kind: "text"; readonly row: TextRow }
 
-export type SettingsPanelProps = {
+type SettingsPanelProps = {
   readonly context: Context
   readonly title: string
   readonly tabs: () => readonly SettingsTab[]
@@ -63,7 +63,6 @@ export function SettingsPanel(props: SettingsPanelProps) {
   const [pickerQuery, setPickerQuery] = createSignal<string>("")
   const [pickerIndex, setPickerIndex] = createSignal<number>(0)
 
-  const [escHovered, setEscHovered] = createSignal<boolean>(false)
   const [badgeHovered, setBadgeHovered] = createSignal<boolean>(false)
   const [hoveredTabId, setHoveredTabId] = createSignal<string | undefined>(undefined)
   const [hoveredRowId, setHoveredRowId] = createSignal<string | undefined>(undefined)
@@ -73,17 +72,19 @@ export function SettingsPanel(props: SettingsPanelProps) {
 
   let listBox: ScrollBoxRenderable | undefined
   let editArea: TextareaRenderable | undefined
-  let subDialogPending = false
+  let subDialogPending = false, disposed = false
+  let subDialogTimer: ReturnType<typeof setTimeout> | undefined
+  onCleanup(() => { disposed = true; if (subDialogTimer !== undefined) { clearTimeout(subDialogTimer); subDialogTimer = undefined; subDialogPending = false } })
 
   const uiCopy = createMemo<SettingsUiCopy>(() => props.uiCopy?.() ?? defaultUiCopy())
 
   const deferSubDialog = (task: () => void | Promise<void>): void => {
-    if (subDialogPending) return
+    if (subDialogPending || disposed) return
     subDialogPending = true
-    setTimeout(() => {
-      void Promise.resolve(task()).finally(() => {
-        subDialogPending = false
-      })
+    subDialogTimer = setTimeout(() => {
+      subDialogTimer = undefined
+      if (disposed) { subDialogPending = false; return }
+      void Promise.resolve().then(task).catch(() => undefined).finally(() => { subDialogPending = false })
     }, 0)
   }
 
@@ -179,6 +180,7 @@ export function SettingsPanel(props: SettingsPanelProps) {
         return
       }
       setEditing(undefined)
+      editArea = undefined
       setEditError(undefined)
       void current.row.onCommit(parsed)
       return
@@ -189,6 +191,7 @@ export function SettingsPanel(props: SettingsPanelProps) {
       return
     }
     setEditing(undefined)
+    editArea = undefined
     setEditError(undefined)
     void current.row.onCommit(raw)
   }
@@ -267,7 +270,7 @@ export function SettingsPanel(props: SettingsPanelProps) {
       priority: 20,
       commands: bindKeys(dk.groupSettings, [
         ["enter", dk.keyCommit, commitInlineEdit],
-        ["escape", dk.keyCancelEdit, () => { setEditing(undefined); setEditError(undefined) }],
+        ["escape", dk.keyCancelEdit, () => { setEditing(undefined); editArea = undefined; setEditError(undefined) }],
       ]),
     }
   })
@@ -307,8 +310,10 @@ export function SettingsPanel(props: SettingsPanelProps) {
   const isWide = createMemo(() => props.context.renderer.width >= WIDE_BREAKPOINT)
 
   const listWidth = createMemo(() => {
-    const dialogWidth = Math.max(44, Math.min(84, props.context.renderer.width - 4))
-    return isWide() ? Math.max(24, dialogWidth - NAV_WIDTH - 8) : Math.max(24, dialogWidth - 6)
+    const raw = props.context.renderer.width
+    const width = Number.isFinite(raw) && raw > 0 ? raw : 84
+    const dialogWidth = resolveDialogWidth(props.context)
+    return isWide() ? Math.max(20, dialogWidth - NAV_WIDTH - 8) : Math.max(18, dialogWidth - (width < 50 ? 2 : 6))
   })
 
   const bodyHeight = createMemo(() => Math.max(10, Math.min(24, props.context.renderer.height - 10)))
@@ -327,8 +332,6 @@ export function SettingsPanel(props: SettingsPanelProps) {
         updateBadge={props.updateBadge}
         badgeHovered={badgeHovered}
         setBadgeHovered={setBadgeHovered}
-        escHovered={escHovered}
-        setEscHovered={setEscHovered}
         onTriggerBadge={(badge) => { deferSubDialog(() => badge.onTrigger()) }}
         onClose={() => { props.context.ui.dialog.clear() }}
       />
@@ -374,8 +377,7 @@ export function SettingsPanel(props: SettingsPanelProps) {
                     paddingLeft={1}
                     paddingRight={1}
                     backgroundColor={selected() || hovered() ? theme.background.raised.high : theme.background.base}
-                    onMouseOver={() => { setHoveredTabId(tab.id) }}
-                    onMouseOut={() => { if (hoveredTabId() === tab.id) setHoveredTabId(undefined) }}
+                    {...keyedHoverProps(tab.id, hoveredTabId, setHoveredTabId)}
                     onMouseUp={() => { setTabId(tab.id) }}
                   >
                     <text

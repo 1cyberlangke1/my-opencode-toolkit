@@ -11,6 +11,11 @@ import type { TraceTokens, TraceToolCatalogItem } from "../shared/rpc-trace.ts"
 
 const PREVIEW_LIMIT = 240
 
+/** 安全提取有限数字（非 number 或 NaN/Infinity 返回 undefined）。 */
+export function finiteNumber(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined
+}
+
 function isWhitespaceCode(code: number): boolean {
   return (
     code === 32 ||
@@ -61,44 +66,33 @@ export function collapsePreview(raw: string): string {
   return out
 }
 
-/** 安全提取毫秒时间戳（兼容 number / Date / Effect DateTimeUtc / ISO string）。 */
-export function toEpochMs(value: unknown): number | undefined {
-  if (typeof value === "number" && Number.isFinite(value)) return value
-  if (value instanceof Date) {
-    const ms = value.getTime()
-    return Number.isFinite(ms) ? ms : undefined
-  }
-  if (typeof value === "string") {
-    const ms = Date.parse(value)
-    return Number.isFinite(ms) ? ms : undefined
-  }
-  const rec = asRecord(value)
-  if (rec !== undefined && typeof rec["epochMillis"] === "number" && Number.isFinite(rec["epochMillis"])) {
-    return rec["epochMillis"]
-  }
-  return undefined
-}
-
 export function safeJson(value: unknown): string {
   if (typeof value === "string") return value
   try {
-    return JSON.stringify(value, null, 2)
+    const ancestors: object[] = []
+    const serialized = JSON.stringify(
+      value,
+      function (this: unknown, _key: string, val: unknown): unknown {
+        if (typeof val !== "object" || val === null) return val
+        while (ancestors.length > 0 && ancestors.at(-1) !== this) ancestors.pop()
+        if (ancestors.includes(val)) return "[Circular]"
+        ancestors.push(val)
+        return val
+      },
+      2,
+    ) as string | undefined
+    if (serialized !== undefined) return serialized
+    if (value === undefined) return ""
+    return typeof value === "symbol" || typeof value === "function"
+      ? value.toString()
+      : Object.prototype.toString.call(value)
   } catch {
-    return String(value)
+    try {
+      return String(value)
+    } catch {
+      return Object.prototype.toString.call(value)
+    }
   }
-}
-
-export function formatModelRef(model: unknown): string | undefined {
-  const rec = asRecord(model)
-  if (rec === undefined) return undefined
-  const providerID = typeof rec["providerID"] === "string" ? rec["providerID"].trim() : ""
-  const id = typeof rec["id"] === "string" ? rec["id"].trim() : ""
-  if (providerID.length === 0 || id.length === 0) return undefined
-  const variant =
-    typeof rec["variant"] === "string" && rec["variant"].trim().length > 0
-      ? `#${rec["variant"].trim()}`
-      : ""
-  return `${providerID}/${id}${variant}`
 }
 
 export function extractSystemTexts(parts: readonly unknown[] | undefined): readonly string[] {
@@ -132,14 +126,12 @@ export function extractToolsCatalog(tools: Record<string, unknown> | undefined):
 export function extractTokens(value: unknown): TraceTokens | undefined {
   const rec = asRecord(value)
   if (rec === undefined) return undefined
-  const input = typeof rec["input"] === "number" && Number.isFinite(rec["input"]) ? rec["input"] : undefined
-  const output = typeof rec["output"] === "number" && Number.isFinite(rec["output"]) ? rec["output"] : undefined
-  const reasoning = typeof rec["reasoning"] === "number" && Number.isFinite(rec["reasoning"]) ? rec["reasoning"] : undefined
+  const input = finiteNumber(rec["input"])
+  const output = finiteNumber(rec["output"])
+  const reasoning = finiteNumber(rec["reasoning"])
   const cacheRec = asRecord(rec["cache"])
-  const cacheRead =
-    typeof cacheRec?.["read"] === "number" && Number.isFinite(cacheRec["read"]) ? cacheRec["read"] : undefined
-  const cacheWrite =
-    typeof cacheRec?.["write"] === "number" && Number.isFinite(cacheRec["write"]) ? cacheRec["write"] : undefined
+  const cacheRead = finiteNumber(cacheRec?.["read"])
+  const cacheWrite = finiteNumber(cacheRec?.["write"])
   const sum = (input ?? 0) + (output ?? 0) + (reasoning ?? 0) + (cacheRead ?? 0) + (cacheWrite ?? 0)
   if (
     input === undefined &&

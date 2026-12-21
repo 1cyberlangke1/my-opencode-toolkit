@@ -168,7 +168,7 @@ describe("createTimePulse", () => {
     const pulse = createTimePulse(ctx, roles, () => Promise.resolve(DEFAULT_TIME))
     try {
       await pulse.handle(failedEvent("s1"))
-      await pulse.handle({ type: "session.idle", data: { sessionID: "s1" } })
+      await pulse.handle({ type: "session.execution.succeeded", data: { sessionID: "s1" } })
       await pulse.handle(stepEvent("s1"))
       await pulse.handle(stepEvent("s1"))
       await pulse.trigger("s1")
@@ -246,6 +246,50 @@ describe("createTimePulse", () => {
       expect(synthetic).toHaveBeenCalledTimes(1)
     } finally {
       pulse.dispose()
+    }
+  })
+
+  it("synthetic 抛错时不残留 skipNextStep", async () => {
+    const { ctx, synthetic } = fakeCtx()
+    let shouldFail = true
+    synthetic.mockImplementation(() => {
+      if (shouldFail) return Promise.reject(new Error("boom"))
+      return Promise.resolve()
+    })
+    const pulse = createTimePulse(ctx, roles, () => Promise.resolve(DEFAULT_TIME))
+    try {
+      await pulse.handle(stepEvent("s_err"))
+      await pulse.handle(stepEvent("s_err"))
+      await pulse.handle(stepEvent("s_err"))
+      await expect(pulse.trigger("s_err")).rejects.toThrow("boom")
+
+      shouldFail = false
+      // 之后的 3 步不应被残留的 skipNextStep 吞掉第一步
+      await pulse.handle(stepEvent("s_err"))
+      await pulse.handle(stepEvent("s_err"))
+      await pulse.handle(stepEvent("s_err"))
+      await pulse.trigger("s_err")
+      expect(synthetic).toHaveBeenCalledTimes(2)
+    } finally {
+      pulse.dispose()
+    }
+  })
+
+  it("单实例 dispose 不清空共享注册表中其他实例的步数计数", async () => {
+    const a = fakeCtx({ directory: "/work" })
+    const b = fakeCtx({ directory: "/work" })
+    const pulseA = createTimePulse(a.ctx, roles, () => Promise.resolve(DEFAULT_TIME))
+    const pulseB = createTimePulse(b.ctx, roles, () => Promise.resolve(DEFAULT_TIME))
+    try {
+      await pulseB.handle(stepEvent("s_shared"))
+      await pulseB.handle(stepEvent("s_shared"))
+      await pulseB.handle(stepEvent("s_shared"))
+      pulseA.dispose()
+
+      await pulseB.trigger("s_shared")
+      expect(b.synthetic).toHaveBeenCalledTimes(1)
+    } finally {
+      pulseB.dispose()
     }
   })
 

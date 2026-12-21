@@ -42,7 +42,7 @@ export const SIDEBAR_PRIORITY = {
   SUBAGENTS: 70,
 } as const
 
-export type SidebarHubItem = {
+type SidebarHubItem = {
   readonly id: string
   readonly priority: number
   readonly render: (input: { readonly sessionID: string }) => JSX.Element
@@ -53,7 +53,7 @@ type RegisteredEntry = SidebarHubItem & {
   readonly context: Context
 }
 
-export type SidebarHubState = {
+type SidebarHubState = {
   readonly items: Map<string, RegisteredEntry>
   readonly listeners: Set<() => void>
   nextOrder: number
@@ -170,7 +170,8 @@ export function registerSidebarItem(context: Context, item: SidebarHubItem): () 
   const hub = getSidebarHub()
   const existing = hub.items.get(item.id)
   const order = existing === undefined ? hub.nextOrder++ : existing.order
-  hub.items.set(item.id, { ...item, order, context })
+  const entry = { ...item, order, context }
+  hub.items.set(item.id, entry)
   mountHost(hub, context)
   notifyHub(hub)
 
@@ -178,8 +179,7 @@ export function registerSidebarItem(context: Context, item: SidebarHubItem): () 
   return () => {
     if (disposed) return
     disposed = true
-    const current = hub.items.get(item.id)
-    if (current?.order === order) {
+    if (hub.items.get(item.id) === entry) {
       hub.items.delete(item.id)
     }
     if (hub.items.size === 0) {

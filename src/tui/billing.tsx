@@ -29,13 +29,13 @@ import { truncateDisplayWidth } from "../shared/display-width.ts"
 import { formatTokens } from "../shared/format.ts"
 import type { PanelData } from "../shared/rpc.ts"
 import type { Settings } from "../shared/settings.ts"
-import { createTuiRuntime, type TuiRuntime } from "./panel-cache.ts"
+import { useOrCreateTuiRuntime, type TuiRuntime } from "./panel-cache.ts"
 
 type Theme = Context["theme"]
 type BillingCopy = Messages["billing"]
 
 /** 一段状态符号 + 颜色（主题 token）。 */
-export type BillingSegment = {
+type BillingSegment = {
   readonly text: string
   readonly fg: Theme["text"]["base"]
 }
@@ -100,7 +100,7 @@ function worstSummary(state: BillingGuardState, copy: BillingCopy, theme: Theme)
 }
 
 /** 计费守护组件统一入参。 */
-export type BillingGuardProps = {
+type BillingGuardProps = {
   readonly context: Context
   readonly sessionID: string
   readonly settings: () => Settings
@@ -121,18 +121,7 @@ function useBillingGuard(props: BillingGuardProps): {
   readonly state: () => BillingGuardState | undefined
   readonly terminalWidth: () => number
 } {
-  const runtime =
-    props.runtime ??
-    createTuiRuntime({
-      context: props.context,
-      sessionID: props.sessionID,
-      ...(props.readPanel === undefined ? {} : { readPanel: props.readPanel }),
-    })
-  if (props.runtime === undefined) {
-    onCleanup(() => {
-      runtime.dispose()
-    })
-  }
+  const runtime = useOrCreateTuiRuntime(props)
 
   const theme = props.context.theme
   const [rules, setRules] = createSignal<readonly BillingRule[]>(BUILTIN_BILLING_RULES)
@@ -146,9 +135,11 @@ function useBillingGuard(props: BillingGuardProps): {
 
   createEffect(() => {
     let cancelled = false
-    void loadBillingRules().then((loaded) => {
-      if (!cancelled) setRules(loaded)
-    })
+    void loadBillingRules()
+      .then((loaded) => {
+        if (!cancelled) setRules(loaded)
+      })
+      .catch(() => undefined)
     onCleanup(() => {
       cancelled = true
     })

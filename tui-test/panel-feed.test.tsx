@@ -5,7 +5,7 @@ import type { Context } from "@opencode/plugin/tui/context"
 import { onCleanup } from "solid-js"
 
 import type { PanelData } from "../src/shared/rpc.ts"
-import { createPanelFeed, createTuiRuntime } from "../src/tui/panel-cache.ts"
+import { createTuiRuntime } from "../src/tui/panel-cache.ts"
 
 /** 输入：步数；输出：最小面板数据。 */
 function panel(steps: number): PanelData {
@@ -74,12 +74,15 @@ function Fixture(props: {
   readonly context: Context
   readonly readPanel: (context: Context, sessionID: string) => Promise<PanelData>
 }) {
-  const feed = createPanelFeed({
+  const runtime = createTuiRuntime({
     context: props.context,
     sessionID: "ses_a",
     readPanel: props.readPanel,
   })
-  return <text>{`steps:${String(feed.panel()?.stats.steps ?? -1)}`}</text>
+  onCleanup(() => {
+    runtime.dispose()
+  })
+  return <text>{`steps:${String(runtime.panel()?.stats.steps ?? -1)}`}</text>
 }
 
 /** 输入：上下文 + 读取函数；输出：两个消费者共用同一 Runtime 的探针组件。 */

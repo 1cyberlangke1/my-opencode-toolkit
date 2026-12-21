@@ -54,31 +54,38 @@ describe("cron claim-lost", () => {
       expect(claimCronMessage(messageID, SESSION)).toBe(true)
 
       let attempts = 0
+      let markAttemptedCalls = 0
       let markSecondAttempt: (() => void) | undefined
       const secondAttempt = new Promise<void>((resolve) => {
         markSecondAttempt = resolve
       })
+      const ctx = fakeCtx([])
+      const origContext = ctx.session.context.bind(ctx.session)
+      ctx.session.context = (input) => {
+        attempts += 1
+        if (attempts === 2) markSecondAttempt?.()
+        return origContext(input)
+      }
       const store = {
         ...base,
         markAttempted: (id: string, at: number) => {
-          attempts += 1
-          if (attempts === 2) markSecondAttempt?.()
+          markAttemptedCalls += 1
           return base.markAttempted(id, at)
         },
       }
 
       const continuation = createSchedulingContinuation({
-        ctx: fakeCtx([]),
+        ctx,
         store,
         roles,
-        shouldDefer: () => Promise.resolve(false),
         enabled: () => Promise.resolve(true),
         now: () => NOW,
       })
 
       try {
-        await continuation.handle({ type: "session.idle", data: { sessionID: SESSION } })
+        await continuation.handle({ type: "session.execution.succeeded", data: { sessionID: SESSION } })
         expect(attempts).toBe(1)
+        expect(markAttemptedCalls).toBe(0)
         // 只能有一个退避 timer，且不能是 0ms 立即重武装。
         expect(captured.timers).toHaveLength(1)
         expect(captured.timers[0]?.delay).toBe(60_000)
@@ -87,6 +94,7 @@ describe("cron claim-lost", () => {
         captured.timers[0]?.run()
         await secondAttempt
         expect(attempts).toBe(2)
+        expect(markAttemptedCalls).toBe(0)
         expect(captured.timers).toHaveLength(1)
         expect(captured.timers[0]?.delay).toBe(60_000)
       } finally {

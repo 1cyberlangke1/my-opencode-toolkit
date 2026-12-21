@@ -433,17 +433,26 @@ describe("panelGet 统计首次重建", () => {
       await panelPromise
       await toolPromise
 
-      // 工具增量先落在内存工作副本；panelGet 会合并刷盘。
-      await harness.panelGet({ sessionID })
-      expect(await loadStats(harness.storage, sessionID)).toEqual({
-        steps: 1,
-        input: 10,
-        output: 1,
-        cached: 0,
-        lastInput: 10,
-        lastTool: "read",
-        tools: { read: 1 },
+      // 工具增量先落在内存工作副本；panelGet 直接返回最新内存快照而不打断防抖。
+      expect((await harness.panelGet({ sessionID })).stats.tools).toEqual([{ name: "read", count: 1 }])
+      await harness.push({
+        type: "session.execution.failed",
+        data: { sessionID, error: { message: "flush" } },
       })
+      await vi.waitFor(
+        async () => {
+          expect(await loadStats(harness.storage, sessionID)).toEqual({
+            steps: 1,
+            input: 10,
+            output: 1,
+            cached: 0,
+            lastInput: 10,
+            lastTool: "read",
+            tools: { read: 1 },
+          })
+        },
+        { timeout: 2000, interval: 50 },
+      )
     } finally {
       await harness.close()
     }
@@ -637,7 +646,11 @@ describe("统计合并刷盘与面板刷新", () => {
 
       await harness.toolAfter({ tool: "read", sessionID })
       // execute.after 不再同步刷盘（避免每次工具调用都写盘）：hook 返回时计数只在内存副本里，
-      // 靠 250ms 合并定时器落盘；这里等定时器把工具计数刷进存档喵。
+      // 靠 3s 合并定时器或执行终态落盘；这里触发执行终态立即刷盘。
+      await harness.push({
+        type: "session.execution.failed",
+        data: { sessionID, error: { message: "boom" } },
+      })
       await vi.waitFor(
         async () => {
           expect(await loadStats(harness.storage, sessionID)).toMatchObject({
@@ -648,16 +661,6 @@ describe("统计合并刷盘与面板刷新", () => {
         },
         { timeout: 2000, interval: 50 },
       )
-
-      await harness.push({
-        type: "session.execution.failed",
-        data: { sessionID, error: { message: "boom" } },
-      })
-      expect(await loadStats(harness.storage, sessionID)).toMatchObject({
-        steps: 0,
-        tools: { read: 1 },
-        lastTool: "read",
-      })
     } finally {
       await harness.close()
     }
@@ -713,10 +716,9 @@ describe("统计合并刷盘与面板刷新", () => {
           },
         })
       }
-      await new Promise<void>((resolve) => {
-        setTimeout(resolve, 80)
-      })
-      expect(harness.panelEmits()).toEqual([sessionID])
+      await vi.waitFor(() => {
+        expect(harness.panelEmits()).toEqual([sessionID])
+      }, { timeout: 2_000, interval: 10 })
     } finally {
       await harness.close()
     }

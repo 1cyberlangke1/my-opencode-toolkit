@@ -1,4 +1,4 @@
-import { asRecord } from "./json.ts"
+import { asRecord, dedupeTrimmedStrings } from "./json.ts"
 import {
   DEFAULT_COMMIT_ATTRIBUTION_SETTINGS,
   normalizeCoauthorRules,
@@ -6,7 +6,7 @@ import {
 } from "./coauthor.ts"
 
 /** 计费守护设置：总开关（只显示在底栏）。 */
-export type BillingGuardSettings = {
+type BillingGuardSettings = {
   readonly enabled: boolean
 }
 
@@ -14,7 +14,7 @@ export type BillingGuardSettings = {
 export type Lang = "auto" | "zh" | "en"
 
 /** 系统通知开关。 */
-export type NotificationSettings = {
+type NotificationSettings = {
   /** 总开关，关掉后其余字段都不生效。 */
   readonly enabled: boolean
   /** 会话完成（空闲）时通知。 */
@@ -27,22 +27,21 @@ export type NotificationSettings = {
   readonly onlyMainSession: boolean
 }
 
-/** 持久目标开关。 */
 /** 定时任务开关。 */
-export type SchedulingSettings = {
+type SchedulingSettings = {
   readonly enabled: boolean
   /** 是否在侧栏显示定时分区；关闭不影响功能。 */
   readonly showInSidebar: boolean
 }
 
 /** TUI 侧栏显示项。 */
-export type SidebarSettings = {
+type SidebarSettings = {
   readonly showTools: boolean
   readonly showSubagents: boolean
 }
 
 /** 底部上下文统计行。 */
-export type ContextStatsSettings = {
+type ContextStatsSettings = {
   readonly enabled: boolean
   readonly showInput: boolean
   readonly showOutput: boolean
@@ -74,7 +73,7 @@ export type TimeSettings = {
 }
 
 /** 外部编辑器设置。 */
-export type EditorSettings = {
+type EditorSettings = {
   /** 是否启用外部编辑器支持（自动注入环境变量）。 */
   readonly enabled: boolean
   /** 编辑器命令（如 notepad、code --wait、nvim）；Windows 默认 notepad。 */
@@ -95,7 +94,7 @@ export const MAX_SESSION_RETENTION_DAYS = 365
 export const DEFAULT_SESSION_RETENTION_DAYS = 30
 
 /** 定时清理过期会话设置。 */
-export type SessionCleanupSettings = {
+type SessionCleanupSettings = {
   /** 是否启用后台定时自动清理（默认关闭，需手动开启）。 */
   readonly enabled: boolean
   /** 超过多少天未更新的会话将被清理（1 ~ 365，默认 30）。 */
@@ -209,7 +208,6 @@ export function normalizeSettings(raw: unknown): Settings {
   const commitAttribution = asRecord(record["commitAttribution"]) ?? {}
   const sessionCleanup = asRecord(record["sessionCleanup"]) ?? {}
   const subagentModelGuard = asRecord(record["subagentModelGuard"]) ?? {}
-  const legacyShowCache = typeof sidebar["showCache"] === "boolean" ? sidebar["showCache"] : undefined
 
   return {
     lang: readEnum(record["lang"], ["auto", "zh", "en"], d.lang),
@@ -230,7 +228,7 @@ export function normalizeSettings(raw: unknown): Settings {
       showSubagents: readBoolean(sidebar["showSubagents"], d.sidebar.showSubagents),
     },
     contextStats: {
-      enabled: readBoolean(contextStats["enabled"], legacyShowCache ?? d.contextStats.enabled),
+      enabled: readBoolean(contextStats["enabled"], d.contextStats.enabled),
       showInput: readBoolean(contextStats["showInput"], d.contextStats.showInput),
       showOutput: readBoolean(contextStats["showOutput"], d.contextStats.showOutput),
       showCache: readBoolean(contextStats["showCache"], d.contextStats.showCache),
@@ -371,18 +369,6 @@ function readNonEmptyString(value: unknown, fallback: string): string {
  * 输出：去空白、去空项、大小写不敏感去重后的模型列表。
  */
 function readModelList(value: unknown, fallback: readonly string[]): readonly string[] {
-  if (!Array.isArray(value)) return [...fallback]
-  const out: string[] = []
-  const seen = new Set<string>()
-  for (const item of value) {
-    if (typeof item !== "string") continue
-    const trimmed = item.trim()
-    if (trimmed.length === 0) continue
-    const lower = trimmed.toLowerCase()
-    if (seen.has(lower)) continue
-    seen.add(lower)
-    out.push(trimmed)
-  }
-  return out
+  return Array.isArray(value) ? dedupeTrimmedStrings(value) : [...fallback]
 }
 

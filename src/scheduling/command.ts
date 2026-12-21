@@ -126,18 +126,20 @@ export async function registerSchedulingCommands(
         const parsed = parseLoopCommand(input.prompt.text)
         // stop 即使功能关闭也要能执行，否则用户没法停掉正在跑的循环。
         const blocked = parsed.kind === "stop" ? null : await unavailable(input.sessionID)
-        const text = await (async (): Promise<string> => {
-          if (blocked !== null) return blocked
-          if (parsed.kind === "stop") {
-            const count = scheduler.stopAllLoops(input.sessionID)
-            return count === 0 ? "No active loop." : `Stopped ${String(count)} loop(s).`
-          }
+        let text: string
+        if (blocked !== null) {
+          text = blocked
+        } else if (parsed.kind === "stop") {
+          const count = scheduler.stopAllLoops(input.sessionID)
+          text = count === 0 ? "No active loop." : `Stopped ${String(count)} loop(s).`
+        } else {
           const prompt = parsed.prompt.length > 0 ? parsed.prompt : await loadMaintenancePrompt(ctx.location.directory)
           const loop = scheduler.startLoop(input.sessionID, prompt, parsed.intervalSeconds)
-          return loop.mode === "fixed"
-            ? `Loop ${loop.id} started: every ${String(loop.intervalSeconds ?? 0)}s — ${prompt}`
-            : `Loop ${loop.id} started (dynamic): ${prompt}`
-        })()
+          text =
+            loop.mode === "fixed"
+              ? `Loop ${loop.id} started: every ${String(loop.intervalSeconds ?? 0)}s — ${prompt}`
+              : `Loop ${loop.id} started (dynamic): ${prompt}`
+        }
         await ctx.session.prompt({ sessionID: input.sessionID, text, delivery: input.delivery })
       },
     })
@@ -150,51 +152,57 @@ export async function registerSchedulingCommands(
         // list / delete 属于清理操作，功能关闭时也允许；只有创建需要开关。
         const readOnly = raw === "" || raw.toLowerCase() === "list" || /^delete\s+\S+$/i.test(raw)
         const blocked = readOnly ? null : await unavailable(input.sessionID)
-        const text = await (async (): Promise<string> => {
-          if (blocked !== null) return blocked
+        const reply = async (text: string): Promise<void> => {
+          await ctx.session.prompt({ sessionID: input.sessionID, text, delivery: input.delivery })
+        }
+        if (blocked !== null) return reply(blocked)
 
-          if (raw === "" || raw.toLowerCase() === "list") {
-            const jobs = store.listJobs(input.sessionID)
-            if (jobs.length === 0) return "No scheduled jobs."
-            return jobs
+        if (raw === "" || raw.toLowerCase() === "list") {
+          const jobs = store.listJobs(input.sessionID)
+          if (jobs.length === 0) return reply("No scheduled jobs.")
+          return reply(
+            jobs
               .map((job) => {
                 const kind = job.recurring === true ? "recurring" : "one-shot"
                 return `${job.id} — ${formatCronHuman(job.cron, messages.cron, messages.cron.days)} (${kind}): ${job.prompt}`
               })
-              .join("\n")
-          }
+              .join("\n"),
+          )
+        }
 
-          const deleteMatch = /^delete\s+(\S+)$/i.exec(raw)
-          if (deleteMatch !== null) {
-            const id = deleteMatch[1] ?? ""
-            const job = store.getJob(id)
-            if (job === undefined) return `Error: No scheduled job with id '${id}'`
-            if (job.sessionID !== input.sessionID) return `Error: Cannot delete cron job '${id}': owned by another session`
-            await store.removeJobs([id])
-            return `Cancelled job ${id}.`
-          }
+        const deleteMatch = /^delete\s+(\S+)$/i.exec(raw)
+        if (deleteMatch !== null) {
+          const id = deleteMatch[1] ?? ""
+          const job = store.getJob(id)
+          if (job === undefined) return reply(`Error: No scheduled job with id '${id}'`)
+          if (job.sessionID !== input.sessionID) return reply(`Error: Cannot delete cron job '${id}': owned by another session`)
+          await store.removeJobs([id])
+          return reply(`Cancelled job ${id}.`)
+        }
 
-          const once = /^once\b\s*(.*)$/is.exec(raw)
-          const body = once === null ? raw : (once[1] ?? "")
-          const split = splitCron(body)
-          if (split === null) return "Usage: /cron <expr> <prompt> | /cron once <expr> <prompt> | /cron list | /cron delete <id>"
+        const once = /^once\b\s*(.*)$/is.exec(raw)
+        const body = once === null ? raw : (once[1] ?? "")
+        const split = splitCron(body)
+        if (split === null) {
+          return reply("Usage: /cron <expr> <prompt> | /cron once <expr> <prompt> | /cron list | /cron delete <id>")
+        }
 
-          const result = await store.addJob({
-            sessionID: input.sessionID,
-            cron: split.expr,
-            prompt: split.prompt,
-            recurring: once === null,
-            durable: true,
-          })
-          if (!result.ok) return `Error: ${result.error}`
-          onJobAdded?.()
-          const job = result.job
-          return job.recurring === true
+        const result = await store.addJob({
+          sessionID: input.sessionID,
+          cron: split.expr,
+          prompt: split.prompt,
+          recurring: once === null,
+          durable: true,
+        })
+        if (!result.ok) return reply(`Error: ${result.error}`)
+        onJobAdded?.()
+        const job = result.job
+        return reply(
+          job.recurring === true
             ? `Scheduled recurring job ${job.id} (${formatCronHuman(job.cron, messages.cron, messages.cron.days)}): ${job.prompt}`
             : // 一次性任务不能套「每天 09:00」这种描述：用 oneShot + 真实触发时刻，和侧栏口径一致。
-              `Scheduled one-shot task ${job.id} (${messages.cron.oneShot(formatOneShotAt(job.requestedAt ?? job.fireAt ?? job.nextRunAt ?? Date.now()))}): ${job.prompt}`
-        })()
-        await ctx.session.prompt({ sessionID: input.sessionID, text, delivery: input.delivery })
+              `Scheduled one-shot task ${job.id} (${messages.cron.oneShot(formatOneShotAt(job.requestedAt ?? job.fireAt ?? job.nextRunAt ?? Date.now()))}): ${job.prompt}`,
+        )
       },
     })
   })

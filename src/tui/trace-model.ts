@@ -13,7 +13,7 @@ import type { TraceEntry, TraceEntryKind } from "../shared/rpc-trace.ts"
 export type TraceTimelineMode = "sequence" | "duration"
 
 /** 响应式布局模式：宽屏左右分栏 / 中屏上下分栏 / 窄屏单栏切换。 */
-export type TraceLayoutMode = "split" | "stacked" | "compact"
+type TraceLayoutMode = "split" | "stacked" | "compact"
 
 /** 详情检查器页签 ID。 */
 export type TraceDetailTabId =
@@ -39,7 +39,7 @@ export type SwimlaneCell = {
 }
 
 /** 三泳道投影结果（固定 3 行：0=输入、1=模型、2=工具）。 */
-export type SwimlaneGrid = {
+type SwimlaneGrid = {
   readonly lanes: readonly [readonly SwimlaneCell[], readonly SwimlaneCell[], readonly SwimlaneCell[]]
   readonly width: number
 }
@@ -87,81 +87,35 @@ export function resolveTraceLayout(
 
   const mode: TraceLayoutMode =
     dialogWidth >= 106 ? "split" : dialogWidth >= 76 ? "stacked" : "compact"
-
-  if (mode === "split") {
-    if (!detailOpen) {
-      return {
-        mode,
-        dialogWidth,
-        dialogHeight,
-        timelineWidth,
-        listWidth: innerWidth,
-        listHeight: bodyHeight,
-        detailWidth: 0,
-        detailHeight: 0,
-        showListMetrics: innerWidth >= 68,
-        showTurnGutter: true,
-      }
-    }
-    const detailWidth = Math.max(40, Math.min(Math.floor(innerWidth * 0.48), Math.max(66, Math.floor(innerWidth * 0.44))))
-    const listWidth = Math.max(36, innerWidth - detailWidth - 1)
-    return {
-      mode,
-      dialogWidth,
-      dialogHeight,
-      timelineWidth,
-      listWidth,
-      listHeight: bodyHeight,
-      detailWidth,
-      detailHeight: bodyHeight,
-      showListMetrics: listWidth >= 66,
-      showTurnGutter: true,
-    }
-  }
-
-  if (mode === "stacked") {
-    if (!detailOpen) {
-      return {
-        mode,
-        dialogWidth,
-        dialogHeight,
-        timelineWidth,
-        listWidth: innerWidth,
-        listHeight: bodyHeight,
-        detailWidth: 0,
-        detailHeight: 0,
-        showListMetrics: innerWidth >= 68,
-        showTurnGutter: true,
-      }
-    }
-    const detailHeight = Math.max(7, Math.floor(bodyHeight * 0.54))
-    const listHeight = Math.max(4, bodyHeight - detailHeight - 1)
-    return {
-      mode,
-      dialogWidth,
-      dialogHeight,
-      timelineWidth,
-      listWidth: innerWidth,
-      listHeight,
-      detailWidth: innerWidth,
-      detailHeight,
-      showListMetrics: false,
-      showTurnGutter: true,
-    }
-  }
-
-  return {
-    mode: "compact",
+  const base = {
+    mode,
     dialogWidth,
     dialogHeight,
     timelineWidth,
     listWidth: innerWidth,
     listHeight: bodyHeight,
-    detailWidth: innerWidth,
-    detailHeight: bodyHeight,
+    detailWidth: 0,
+    detailHeight: 0,
     showListMetrics: false,
-    showTurnGutter: innerWidth >= 56,
+    showTurnGutter: true,
   }
+
+  if (mode === "split") {
+    if (!detailOpen) return { ...base, showListMetrics: innerWidth >= 68 }
+    const detailWidth = Math.max(40, Math.min(Math.floor(innerWidth * 0.48), Math.max(66, Math.floor(innerWidth * 0.44))))
+    const listWidth = Math.max(36, innerWidth - detailWidth - 1)
+    return { ...base, listWidth, detailWidth, detailHeight: bodyHeight, showListMetrics: listWidth >= 66 }
+  }
+
+  if (mode === "stacked") {
+    if (!detailOpen) return { ...base, showListMetrics: innerWidth >= 68 }
+    const usable = Math.max(2, bodyHeight - 1)
+    const detailHeight = Math.min(usable - 1, Math.max(Math.min(7, Math.ceil(usable * 0.54)), Math.floor(bodyHeight * 0.54)))
+    const listHeight = Math.max(1, usable - detailHeight)
+    return { ...base, listHeight, detailWidth: innerWidth, detailHeight }
+  }
+
+  return { ...base, detailWidth: innerWidth, detailHeight: bodyHeight, showTurnGutter: innerWidth >= 56 }
 }
 
 const EMPTY_MATCHED_INDICES: ReadonlySet<number> = new Set<number>()
@@ -180,7 +134,7 @@ function matchesTraceNeedle(entry: TraceEntry, needle: string): boolean {
   )
 }
 
-export type TraceFilterOptions = {
+type TraceFilterOptions = {
   readonly collapseTurns: boolean
   readonly collapseCalls: boolean
   readonly collapseSubCalls: boolean
@@ -291,7 +245,7 @@ export function buildSwimlaneGrid(args: {
       if (spanCols >= 3 && col === colEnd - 1 && !selected) continue
       const isReasoning = col - colStart < reasoningCols
       targetLane[col] = {
-        char: selected ? "█" : isReasoning ? "▓" : "█",
+        char: !selected && isReasoning ? "▓" : "█",
         kind: entry.kind,
         ...(entry.isError === true ? { isError: true } : {}),
         ...(isReasoning ? { isReasoning: true } : {}),

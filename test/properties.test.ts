@@ -42,7 +42,7 @@ import { formatTokens, truncate } from "../src/shared/format.ts"
 import { runSerial } from "../src/shared/serial.ts"
 import { hideTools } from "../src/shared/tool-filter.ts"
 import { checkLatestVersion } from "../src/shared/update.ts"
-import { buildWindowsToastScript, escapeAppleScriptText, escapePowerShellSingleQuotedText, escapeXmlText } from "../src/notification/format.ts"
+import { buildWindowsToastScript, escapeAppleScriptText, escapePowerShellSingleQuotedText } from "../src/notification/format.ts"
 import { createNotifier } from "../src/notification/index.ts"
 import { createLoopScheduler } from "../src/scheduling/loops.ts"
 import { countdownColor, dim, hitRateColor } from "../src/tui/color.ts"
@@ -646,7 +646,6 @@ describe("property-based invariants & counterexample regressions", () => {
       expect(script).not.toContain("\r")
       expect(escapePowerShellSingleQuotedText(title)).not.toMatch(/(?<!')'(?!')/)
       expect(escapeAppleScriptText(msg)).toBeTypeOf("string")
-      expect(escapeXmlText(msg)).not.toMatch(/[<>]/)
     }
   })
 
@@ -671,15 +670,15 @@ describe("property-based invariants & counterexample regressions", () => {
       now: () => now,
     })
 
-    await notifier.handle({ type: "session.idle", data: { sessionID: "s1" } })
+    await notifier.handle({ type: "session.execution.succeeded", data: { sessionID: "s1" } })
     expect(sent).toHaveLength(1)
     // Clock rolls backward: must not permanently suppress future notifications
     now = 5_000
-    await notifier.handle({ type: "session.idle", data: { sessionID: "s1" } })
+    await notifier.handle({ type: "session.execution.succeeded", data: { sessionID: "s1" } })
     expect(sent).toHaveLength(2)
     // NaN clock must not throw or poison cache
     now = Number.NaN
-    await notifier.handle({ type: "session.idle", data: { sessionID: "s1" } })
+    await notifier.handle({ type: "session.execution.succeeded", data: { sessionID: "s1" } })
     expect(sent).toHaveLength(3)
     // Non-string runtime tool name must not throw
     await expect(
@@ -700,7 +699,6 @@ describe("property-based invariants & counterexample regressions", () => {
     const scheduler = createLoopScheduler({
       ctx,
       roles: { isSubagent: () => Promise.resolve(false), forget: () => undefined },
-      shouldDefer: () => Promise.resolve(false),
     })
 
     for (const bad of [0, -1, 0.001, 0.5, 0.999, Number.NaN, Number.POSITIVE_INFINITY]) {
@@ -756,7 +754,7 @@ describe("property-based invariants & counterexample regressions", () => {
     expect(resInf).toEqual({ kind: "update-available", currentVersion: "0.1.0", latestVersion: "9.9.9" })
 
     // events invariants
-    expect(isHandledEventType("session.idle")).toBe(true)
+    expect(isHandledEventType("session.execution.succeeded")).toBe(true)
     expect(isHandledEventType("session.text.delta")).toBe(false)
     expect(readEventSessionID({ type: "x", data: { sessionID: "" } })).toBeUndefined()
     expect(isIdleEvent({ type: "session.status", data: { status: { type: "idle" } } })).toBe(true)
@@ -769,7 +767,7 @@ describe("property-based invariants & counterexample regressions", () => {
           return Promise.resolve()
         },
       ],
-      { type: "session.idle", data: { sessionID: "s1" } },
+      { type: "session.execution.succeeded", data: { sessionID: "s1" } },
     )
     expect(seen).toEqual(["ok"])
 

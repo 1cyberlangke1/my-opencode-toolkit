@@ -544,6 +544,29 @@ describe("postpone 防抖与落盘边界", () => {
       timers.restore()
     }
   })
+
+  it("markFired 清除内存与存档中的 retryAt", async () => {
+    const { memory, store } = makeStore()
+    const added = await store.addJob({
+      sessionID: SESSION,
+      cron: "*/5 * * * *",
+      prompt: "retry",
+      recurring: true,
+      durable: true,
+    })
+    expect(added.ok).toBe(true)
+    if (!added.ok) return
+
+    const at = Date.now() + 90_000
+    await store.postpone(added.job.id, at)
+    await store.flush()
+    expect(storedRetryAt(memory)).toBe(at)
+    expect(store.getJob(added.job.id)?.retryAt).toBe(at)
+
+    await store.markFired([added.job.id], at + 1_000)
+    expect(store.getJob(added.job.id)?.retryAt).toBeUndefined()
+    expect(storedRetryAt(memory)).toBeUndefined()
+  })
 })
 
 describe("删除与冷启动并发", () => {

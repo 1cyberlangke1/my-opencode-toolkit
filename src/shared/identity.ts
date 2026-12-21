@@ -31,6 +31,9 @@ export const SESSIONS_COMMAND_ID = `${PLUGIN_ID}.sessions`
 /** 会话管理斜杠命令名（用户输入 `/sessions`）。 */
 export const SESSIONS_SLASH_NAME = "sessions"
 
+/** 会话管理非冲突别名斜杠命令名（避免被 OpenCode 内置 `/sessions` 抢占，用户输入 `/tk-sessions`）。 */
+export const SESSIONS_ALIAS_SLASH_NAME = "tk-sessions"
+
 /** TUI 上下文轨迹命令 id。 */
 export const TRACE_COMMAND_ID = `${PLUGIN_ID}.trace`
 

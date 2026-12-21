@@ -162,7 +162,9 @@ describe("RulesDialogView E2E", () => {
       expect(e2e.frame()).toContain("规则条目 20")
       expect(await e2e.pressKey("pageup")).toBe(true)
 
-      // 6. 纯键盘进入/退出搜索（/ → return），退出后焦点干净且单键恢复
+      // 6. 纯键盘进入/退出搜索（/ → esc 清空 / / → return 退出），退出后焦点干净且单键恢复
+      expect(await e2e.pressKey("/")).toBe(true)
+      expect(await e2e.pressKey("escape")).toBe(true)
       expect(await e2e.pressKey("/")).toBe(true)
       expect(await e2e.pressKey("return")).toBe(true)
 

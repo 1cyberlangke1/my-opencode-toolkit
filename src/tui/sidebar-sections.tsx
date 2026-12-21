@@ -213,7 +213,7 @@ export function SubagentsSection(props: { readonly view: SidebarSectionView }) {
                           return (
                             <box flexDirection="column" gap={0}>
                               {labelRow(copy().panel.hitRate, `${detail.hitRate.toFixed(2)}%`, hitRateColor(detail.hitRate))}
-                              <Show when={detail.tools.length > 0} fallback={<text fg={muted()}>{copy().panel.noTools}</text>}>
+                              <Show when={detailTools.visible.length > 0} fallback={<text fg={muted()}>{copy().panel.noTools}</text>}>
                                 <For each={detailTools.visible}>{(tool) => labelRow(tool.name, String(tool.count))}</For>
                                 <MoreHint hidden={detailTools.hidden} label={copy().panel.more} fg={muted} />
                               </Show>

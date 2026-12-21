@@ -17,7 +17,7 @@ import { resolveMessages } from "../../src/i18n/index.ts"
 const { Terminal } = xterm
 
 /** 常用逻辑按键名到标准 xterm/VT ANSI 字节序列的映射。 */
-export const KEY_SEQUENCES = {
+const KEY_SEQUENCES = {
   up: "\x1b[A",
   down: "\x1b[B",
   right: "\x1b[C",
@@ -45,6 +45,11 @@ export const KEY_SEQUENCES = {
   "ctrl+w": "\x17",
 }
 
+/** 输入：终端文本 + 期望文案；输出：忽略换行/空格后是否包含。 */
+export function hasText(text, expected) {
+  return text.replace(/\s+/g, "").includes(expected.replace(/\s+/g, ""))
+}
+
 /**
  * 输入：无。
  * 输出：兼容中英文宿主 locale 的文案匹配工具 `{ copies, shows }`。
@@ -68,7 +73,7 @@ export function createLocaleMatcher() {
  * 输出：该子串在终端中的 0-based 视觉列号（已计入 CJK 双宽字符），找不到返回 -1。
  * 预期：与真实终端渲染列号严格一致，可用于精确断言垂直对齐与防碰撞。
  */
-export function visualColumnOf(line, substring) {
+function visualColumnOf(line, substring) {
   const index = line.indexOf(substring)
   if (index < 0) return -1
   return Bun.stringWidth(line.slice(0, index))
@@ -130,10 +135,15 @@ export async function startRealOpencodeTui(options = {}) {
     cols = 120,
     rows = 40,
     plugin = process.env.E2E_PLUGIN ?? process.cwd(),
+    bin: binOverride,
     cwd: initialCwd,
     setupWorkspace,
+    configContent,
     extraEnv = {},
+    readyPredicate = ({ text }) => text.includes("OpenCode") || text.includes("opencode"),
     readyTimeoutMs = 25_000,
+    readyDelayMs = 300,
+    beforeCleanup: optionBeforeCleanup,
     tempPrefix = "opencode-e2e-real-tui-",
   } = options
 
@@ -145,14 +155,26 @@ export async function startRealOpencodeTui(options = {}) {
   }
 
   let workspaceDir = initialCwd ?? process.cwd()
+  let workspaceEnv = {}
+  let workspaceBeforeCleanup
   if (typeof setupWorkspace === "function") {
     const seeded = await setupWorkspace({ root, homeDir: root, configDir, xdgConfigDir })
     if (typeof seeded === "string" && seeded.length > 0) {
       workspaceDir = seeded
+    } else if (seeded && typeof seeded === "object") {
+      if (typeof seeded.workspaceDir === "string" && seeded.workspaceDir.length > 0) {
+        workspaceDir = seeded.workspaceDir
+      }
+      if (seeded.extraEnv && typeof seeded.extraEnv === "object") {
+        workspaceEnv = seeded.extraEnv
+      }
+      if (typeof seeded.beforeCleanup === "function") {
+        workspaceBeforeCleanup = seeded.beforeCleanup
+      }
     }
   }
 
-  const config = {
+  const defaultConfig = {
     plugins: [plugin],
     provider: {
       fake: {
@@ -175,7 +197,14 @@ export async function startRealOpencodeTui(options = {}) {
     HOME: root,
     USERPROFILE: root,
     OPENCODE_CONFIG_DIR: configDir,
-    OPENCODE_CONFIG_CONTENT: JSON.stringify(config),
+    ...(configContent === null
+      ? {}
+      : {
+          OPENCODE_CONFIG_CONTENT:
+            typeof configContent === "string"
+              ? configContent
+              : JSON.stringify(configContent ?? defaultConfig),
+        }),
     OPENCODE_DB: join(root, "opencode.db"),
     OPENCODE_DISABLE_FILEWATCHER: "true",
     OPENCODE_DISABLE_MODELS_FETCH: "true",
@@ -184,6 +213,7 @@ export async function startRealOpencodeTui(options = {}) {
     XDG_DATA_HOME: join(root, "data"),
     XDG_STATE_HOME: join(root, "state"),
     TERM: "xterm-256color",
+    ...workspaceEnv,
     ...extraEnv,
   }
 
@@ -194,13 +224,12 @@ export async function startRealOpencodeTui(options = {}) {
     allowProposedApi: true,
   })
   const decoder = new TextDecoder()
-  let rawTail = ""
 
-  const bin = process.env.OPENCODE_BIN ?? "opencode"
+  const bin = binOverride ?? process.env.OPENCODE_BIN ?? "opencode"
   // Windows 的 opencode 是 .cmd，必须经过 cmd.exe 才能作为 PTY 子进程启动。
   const command =
     process.platform === "win32"
-      ? ["cmd.exe", "/d", "/s", "/c", `${bin} --standalone`]
+      ? ["cmd.exe", "/d", "/s", "/c", `"${bin}" --standalone`]
       : [bin, "--standalone"]
 
   const proc = Bun.spawn(command, {
@@ -211,7 +240,6 @@ export async function startRealOpencodeTui(options = {}) {
         const chunk = decoder.decode(data, { stream: true })
         if (chunk.length === 0) return
         term.write(chunk)
-        rawTail = (rawTail + chunk).slice(-8000)
       },
     },
     env,
@@ -251,7 +279,7 @@ export async function startRealOpencodeTui(options = {}) {
   }
 
   /**
-   * 输入：判定函数 `({ text, lines }) => boolean`、超时毫秒、失败提示标签。
+   * 输入：判定函数 `({ text, lines }) => boolean | Promise<boolean>`、超时毫秒、失败提示标签。
    * 输出：`{ text, lines }`（满足条件时的屏幕快照）。
    * 预期：轮询真实 2D 虚拟屏直到条件成立；超时则打印完整 2D 屏并抛错。
    */
@@ -260,7 +288,7 @@ export async function startRealOpencodeTui(options = {}) {
     while (Date.now() - start < timeoutMs) {
       const lines = await screenLines()
       const text = lines.join("\n")
-      if (predicate({ text, lines })) {
+      if (await predicate({ text, lines })) {
         return { text, lines }
       }
       await Bun.sleep(150)
@@ -313,8 +341,16 @@ export async function startRealOpencodeTui(options = {}) {
     await sendKey("enter", 1, 150)
   }
 
-  /** 输入：无；输出：Promise<void>。预期：先杀进程树、关 PTY 与虚拟屏，再清理临时目录。 */
+  /** 输入：无；输出：Promise<void>。预期：先执行清理钩子、杀进程树、关 PTY 与虚拟屏，再清理临时目录。 */
   async function cleanup() {
+    for (const hook of [workspaceBeforeCleanup, optionBeforeCleanup]) {
+      if (typeof hook !== "function") continue
+      try {
+        await hook({ root, configDir })
+      } catch {
+        // 清理钩子失败不阻塞进程与临时目录回收
+      }
+    }
     try {
       if (process.platform === "win32") {
         Bun.spawnSync(["taskkill", "/PID", String(proc.pid), "/T", "/F"], {
@@ -327,7 +363,7 @@ export async function startRealOpencodeTui(options = {}) {
     } catch {
       // 进程可能已经退出
     }
-    await Bun.sleep(600)
+    await Promise.race([proc.exited.catch(() => undefined), Bun.sleep(1500)])
     try {
       proc.terminal?.close()
     } catch {
@@ -350,13 +386,11 @@ export async function startRealOpencodeTui(options = {}) {
   }
 
   try {
-    await waitForScreen(
-      ({ text }) => text.includes("OpenCode") || text.includes("opencode"),
-      readyTimeoutMs,
-      "OpenCode TUI initial render",
-    )
-    // 稍微给插件异步注册斜杠命令留一点落地时间
-    await Bun.sleep(300)
+    await waitForScreen(readyPredicate, readyTimeoutMs, "OpenCode TUI initial render")
+    if (readyDelayMs > 0) {
+      // 稍微给插件异步注册斜杠命令留一点落地时间
+      await Bun.sleep(readyDelayMs)
+    }
   } catch (error) {
     await cleanup()
     throw error

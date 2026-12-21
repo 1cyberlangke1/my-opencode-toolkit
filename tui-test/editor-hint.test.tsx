@@ -6,6 +6,7 @@ import { createSignal } from "solid-js"
 import { resolveMessages } from "../src/i18n/index.ts"
 import { DEFAULT_SETTINGS, type Settings } from "../src/shared/settings.ts"
 import { EditorHint } from "../src/tui/editor-hint.tsx"
+import { fakeTheme } from "./helpers.ts"
 
 /** 输入：可选的快捷键配置与派发监听器；输出：EditorHint 测试假上下文。 */
 function fakeContext(options?: {
@@ -13,12 +14,7 @@ function fakeContext(options?: {
   readonly onDispatch?: (id: string) => void
 }): Context {
   return {
-    theme: {
-      text: {
-        base: "#ffffff",
-        muted: "#888888",
-      },
-    },
+    theme: fakeTheme(),
     keymap: {
       shortcuts: () => (options?.shortcut !== undefined ? [options.shortcut] : ["ctrl+x e"]),
       dispatch: (id: string) => {

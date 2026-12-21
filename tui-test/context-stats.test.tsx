@@ -7,6 +7,7 @@ import { resolveMessages } from "../src/i18n/index.ts"
 import { DEFAULT_SETTINGS, type Settings } from "../src/shared/settings.ts"
 import type { PanelData } from "../src/shared/rpc.ts"
 import { ContextStats } from "../src/tui/main.tsx"
+import { fakeTheme } from "./helpers.ts"
 
 /** 输入：无；输出：ContextStats 需要的最小假上下文。 */
 function fakeContext(): Context {
@@ -35,17 +36,7 @@ function fakeContext(): Context {
     data: {
       listen: () => () => {},
     },
-    theme: {
-      text: {
-        base: "#ffffff",
-        muted: "#888888",
-        feedback: {
-          success: { base: "#00ff00" },
-          warning: { base: "#ffff00" },
-          error: { base: "#ff0000" },
-        },
-      },
-    },
+    theme: fakeTheme(),
   } as unknown as Context
 }
 

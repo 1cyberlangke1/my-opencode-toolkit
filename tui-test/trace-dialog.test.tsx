@@ -268,10 +268,9 @@ describe("TraceDialogView", () => {
       copy: () => copy,
       loadTrace: async () => TRACE_FIXTURE,
     })
-    await Bun.sleep(10)
-    await view.renderOnce()
+    const frame = await view.waitForFrame((text) => text.includes("ping"))
     expect(h.getSlotStats().slotMounted).toBe(1)
-    expect(view.captureCharFrame()).toContain("ping")
+    expect(frame).toContain("ping")
 
     h.trigger("down")
     h.trigger("down")

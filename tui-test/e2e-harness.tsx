@@ -18,20 +18,20 @@ import type { JSX } from "solid-js"
 
 import { displayWidth } from "../src/shared/display-width.ts"
 
-export type KeyCommand = {
+type KeyCommand = {
   readonly bind?: string
   readonly title?: string
   readonly group?: string
   readonly run: () => void
 }
 
-export type KeyLayerConfig = {
+type KeyLayerConfig = {
   readonly mode: string
   readonly priority?: number
   readonly commands: readonly KeyCommand[]
 }
 
-export function createDarkE2eTheme() {
+function createDarkE2eTheme() {
   return {
     background: {
       base: "#111318",
@@ -52,7 +52,7 @@ export function createDarkE2eTheme() {
   }
 }
 
-export type HostContextOptions = {
+type HostContextOptions = {
   readonly width: number
   readonly height: number
   /** 默认 true：模拟打开弹窗前 OpenCode 底层会话输入框正处于聚焦状态。 */
@@ -181,13 +181,13 @@ export function createHostContext(options: HostContextOptions) {
   }
 }
 
-export type ModalFrameCheckOptions = {
+type ModalFrameCheckOptions = {
   /** 必须完整出现在弹窗边框内部（不能掉出底框外）的文案列表。 */
   readonly mustContainInside?: readonly string[]
 }
 
 /** 校验弹窗边框完整性（顶框/底框对齐、无外溢、指定文案均位于边框内部）。 */
-export function assertModalFrameIntegrity(frame: string, options: ModalFrameCheckOptions = {}): void {
+function assertModalFrameIntegrity(frame: string, options: ModalFrameCheckOptions = {}): void {
   const lines = frame.split("\n")
   const topIdx = lines.findIndex((line) => line.includes("┌") && line.includes("┐"))
   const bottomIdx = lines.findLastIndex((line) => line.includes("└") && line.includes("┘"))
@@ -214,7 +214,7 @@ export function assertModalFrameIntegrity(frame: string, options: ModalFrameChec
  * 校验多行列表在终端中的真实显示列对齐（支持中英文混排 CJK 双宽字符）：
  * 对每个 `rowTokens` 命中的行，计算 `columnToken` 的起始显示列，断言全部严格相等。
  */
-export function assertRowsColumnAligned(
+function assertRowsColumnAligned(
   frame: string,
   rowMatchTokens: readonly string[],
   columnTokenOfRow: (row: string) => string,
@@ -236,7 +236,7 @@ export function assertRowsColumnAligned(
 }
 
 /** 校验同一行中左右两段文本之间至少保留 `minGap` 列空白，防止路径与统计信息撞车。 */
-export function assertNoRowTextCollision(
+function assertNoRowTextCollision(
   frame: string,
   rowMatchToken: string,
   leftToken: string,

@@ -4,20 +4,21 @@ import {
   buildWindowsToastScript,
   escapeAppleScriptText,
   escapePowerShellSingleQuotedText,
-  escapeXmlText,
 } from "../src/notification/format.ts"
 
 describe("notification formatting", () => {
-  it("XML 转义五个保留字符", () => {
-    expect(escapeXmlText(`<a href="x">&'</a>`)).toBe("&lt;a href=&quot;x&quot;&gt;&amp;&apos;&lt;/a&gt;")
-  })
-
   it("PowerShell 单引号双写", () => {
     expect(escapePowerShellSingleQuotedText("it's")).toBe("it''s")
   })
 
   it("AppleScript 转义反斜杠与双引号", () => {
     expect(escapeAppleScriptText('a\\b"c')).toBe('a\\\\b\\"c')
+  })
+
+  it("PowerShell Unicode 弯引号双写转义", () => {
+    expect(escapePowerShellSingleQuotedText("\u2018a\u2019\u201Ab\u201B")).toBe(
+      "\u2018\u2018a\u2019\u2019\u201A\u201Ab\u201B\u201B",
+    )
   })
 
   it("toast 脚本是一行且包含转义后的内容", () => {

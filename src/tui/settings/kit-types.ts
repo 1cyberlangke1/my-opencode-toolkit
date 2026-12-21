@@ -12,13 +12,13 @@
 import { displayWidth } from "../../shared/display-width.ts"
 
 /** 固定 2~3 项分段选项。 */
-export type SegmentOption<V extends string = string> = {
+type SegmentOption<V extends string = string> = {
   readonly value: V
   readonly label: string
 }
 
 /** 固定 2~3 项分段元组（编译期防呆）。 */
-export type SegmentOptions<V extends string = string> =
+type SegmentOptions<V extends string = string> =
   | readonly [SegmentOption<V>, SegmentOption<V>]
   | readonly [SegmentOption<V>, SegmentOption<V>, SegmentOption<V>]
 
@@ -35,10 +35,9 @@ type RowBase = {
   readonly indent?: 0 | 1
   readonly isLastChild?: boolean
   readonly dimmed?: boolean
-  readonly onReset?: () => void | Promise<void>
 }
 
-export type HeaderRow = {
+type HeaderRow = {
   readonly kind: "header"
   readonly id: string
   readonly label: string
@@ -53,20 +52,20 @@ export type NoteRow = {
   readonly dimmed?: boolean
 }
 
-export type ToggleRow = RowBase & {
+type ToggleRow = RowBase & {
   readonly kind: "toggle"
   readonly value: boolean
   readonly onToggle: () => void | Promise<void>
 }
 
-export type SegmentRow = RowBase & {
+type SegmentRow = RowBase & {
   readonly kind: "segment"
   readonly value: string
   readonly options: SegmentOptions
   readonly onChange: (value: string) => void | Promise<void>
 }
 
-export type SelectRow = RowBase & {
+type SelectRow = RowBase & {
   readonly kind: "select"
   readonly value: string
   readonly display: string
@@ -94,7 +93,7 @@ export type TextRow = RowBase & {
   readonly onCommit: (value: string) => void | Promise<void>
 }
 
-export type ActionRow = RowBase & {
+type ActionRow = RowBase & {
   readonly kind: "action"
   readonly detail?: string
   readonly onRun: () => void | Promise<void>

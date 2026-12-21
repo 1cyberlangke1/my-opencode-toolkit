@@ -1,11 +1,20 @@
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it } from "vitest"
 
 import { CONFIG_FILE } from "../src/shared/config-paths.ts"
 import { clearSettingsCache, loadSettings, saveSettings } from "../src/shared/settings-store.ts"
 import { DEFAULT_SETTINGS, normalizeSettings, type Settings } from "../src/shared/settings.ts"
+
+const tempDirs: string[] = []
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop()
+    if (dir !== undefined) rmSync(dir, { recursive: true, force: true })
+  }
+})
 
 /** 输入：初始值；输出：临时项目目录 + `.opencode` 配置文件。 */
 function fixture(settings?: Settings): {
@@ -13,6 +22,7 @@ function fixture(settings?: Settings): {
   readonly path: string
 } {
   const directory = mkdtempSync(join(tmpdir(), "toolkit-settings-"))
+  tempDirs.push(directory)
   const opencode = join(directory, ".opencode")
   mkdirSync(opencode, { recursive: true })
   const path = join(opencode, CONFIG_FILE)
@@ -65,5 +75,14 @@ describe("saveSettings", () => {
     const text = readFileSync(path, "utf8")
     expect(text).toContain("// keep")
     expect(text).toContain('"lang": "en"')
+  })
+
+  it("未修改默认值时不把全量默认键写入精简配置文件", async () => {
+    const { ctx, path } = fixture()
+    writeFileSync(path, '{\n  "lang": "zh"\n}\n', "utf8")
+    const loaded = await loadSettings(ctx)
+    const written = await saveSettings(ctx, loaded)
+    expect(written).toBeUndefined()
+    expect(readFileSync(path, "utf8")).toBe('{\n  "lang": "zh"\n}\n')
   })
 })

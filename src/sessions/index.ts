@@ -8,7 +8,9 @@
 
 import type { Plugin } from "@opencode/plugin"
 
-import { asRecord, errorMessage } from "../shared/json.ts"
+import { capTimerDelay, MS_PER_DAY, unrefTimer } from "../shared/timer.ts"
+
+import { errorMessage, parseEpochMs } from "../shared/json.ts"
 import type { ManagedSessionSummary, SessionsPruneProgressEvent, SessionsPruneResult } from "../shared/rpc-types.ts"
 import {
   DEFAULT_SESSION_RETENTION_DAYS,
@@ -17,7 +19,6 @@ import {
   type Settings,
 } from "../shared/settings.ts"
 
-const MS_PER_DAY = 24 * 60 * 60 * 1000
 const PAGE_LIMIT = 100
 const MAX_PAGES = 20
 const DEFAULT_PRUNE_CONCURRENCY = 8
@@ -57,16 +58,9 @@ export type SessionPruneSchedulerHandle = {
  * 输入：OpenCode SDK 返回的时间字段（可能是 epoch ms、ISO 字符串、Date 或 Effect DateTimeUtc）。
  * 输出：毫秒时间戳；无法解析时返回 0。
  */
-function positiveMs(value: number): number {
-  return Number.isFinite(value) && value > 0 ? value : 0
-}
-
 export function toEpochMs(value: unknown): number {
-  if (typeof value === "number") return positiveMs(value)
-  if (value instanceof Date) return positiveMs(value.getTime())
-  if (typeof value === "string") return positiveMs(Date.parse(value))
-  const epochMillis = asRecord(value)?.["epochMillis"]
-  return typeof epochMillis === "number" ? positiveMs(epochMillis) : 0
+  const ms = parseEpochMs(value)
+  return ms !== undefined && ms > 0 ? ms : 0
 }
 
 /**
@@ -106,17 +100,13 @@ export function isSessionRunning(time: ListedSession["time"]): boolean {
   return busyAt > idleAt
 }
 
-function readTotalTokens(info: ListedSession): number {
-  const tokens = info.tokens
-  return tokens.input + tokens.output + tokens.reasoning + tokens.cache.read + tokens.cache.write
-}
-
 function toSummary(info: ListedSession): ManagedSessionSummary {
   const createdAt = toEpochMs(info.time.created)
   const updatedAt = toEpochMs(info.time.updated) || createdAt
   const archivedAt = toEpochMs(info.time.archived)
   const trimmedTitle = info.title !== undefined ? info.title.trim() : ""
   const title = trimmedTitle.length > 0 ? trimmedTitle : info.id
+  const tokens = info.tokens
   return {
     id: info.id,
     title,
@@ -125,7 +115,7 @@ function toSummary(info: ListedSession): ManagedSessionSummary {
     updatedAt,
     archived: archivedAt > 0,
     running: isSessionRunning(info.time),
-    totalTokens: readTotalTokens(info),
+    totalTokens: tokens.input + tokens.output + tokens.reasoning + tokens.cache.read + tokens.cache.write,
   }
 }
 
@@ -177,10 +167,7 @@ export async function listManagedSessions(
     ])
 
     const byID = new Map<string, ManagedSessionSummary>()
-    for (const info of activeSessions) {
-      if (!byID.has(info.id)) byID.set(info.id, toSummary(info))
-    }
-    for (const info of archivedSessions) {
+    for (const info of [...activeSessions, ...archivedSessions]) {
       if (!byID.has(info.id)) byID.set(info.id, toSummary(info))
     }
 
@@ -233,7 +220,6 @@ export async function pruneExpiredSessions(
   const retentionDays = clampRetentionDays(options.retentionDays)
   const dryRun = options.dryRun === true
   const nowMs = options.nowMs ?? Date.now()
-  const cutoff = nowMs - retentionDays * MS_PER_DAY
   const excluded = new Set(options.excludeSessionIDs ?? [])
 
   const listed = await listManagedSessions(sessionApi, { includeArchived: true })
@@ -253,8 +239,7 @@ export async function pruneExpiredSessions(
   let skippedRunning = 0
 
   for (const session of listed.sessions) {
-    const reference = session.updatedAt > 0 ? session.updatedAt : session.createdAt
-    if (reference <= 0 || reference >= cutoff) continue
+    if (!isSessionExpired(session.updatedAt, session.createdAt, nowMs, retentionDays)) continue
     if (session.running || excluded.has(session.id)) {
       skippedRunning += 1
       continue
@@ -310,6 +295,17 @@ export async function pruneExpiredSessions(
       const candidate = candidates[idx]
       if (candidate === undefined) return
       try {
+        // 二次复核运行态与过期时间，防止列表快照与删除之间的 TOCTOU 竞态误删刚恢复运行或刚更新的会话；
+        // get() 失败时走 catch fail-closed，绝不盲删。
+        const fresh = await sessionApi.get({ sessionID: candidate.id })
+        const freshUpdated = toEpochMs(fresh.time.updated)
+        const freshCreated = toEpochMs(fresh.time.created)
+        if (isSessionRunning(fresh.time) || !isSessionExpired(freshUpdated, freshCreated, nowMs, retentionDays)) {
+          skippedRunning += 1
+          doneCount += 1
+          emitProgress(doneCount >= total)
+          continue
+        }
         await sessionApi.remove({ sessionID: candidate.id })
         deletedIDs.push(candidate.id)
       } catch {
@@ -363,11 +359,22 @@ export function createSessionPruneScheduler(args: {
       return
     }
     const safeDelay = Math.max(0, delayMs)
-    nextAt = now() + safeDelay
-    timer = setTimeout(() => {
-      void runNow()
-    }, safeDelay)
-    timer.unref()
+    const targetAt = now() + safeDelay
+    nextAt = targetAt
+    const arm = (remainingMs: number): void => {
+      timer = setTimeout(() => {
+        timer = undefined
+        if (disposed) return
+        const left = targetAt - now()
+        if (left > 0) {
+          arm(left)
+          return
+        }
+        void runNow()
+      }, capTimerDelay(remainingMs))
+      unrefTimer(timer)
+    }
+    arm(safeDelay)
   }
 
   const runNow = async (): Promise<SessionsPruneResult | undefined> => {

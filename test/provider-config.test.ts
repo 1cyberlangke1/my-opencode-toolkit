@@ -234,4 +234,90 @@ describe("provider config safe editor", () => {
       expect(savedText).toContain('"reasoningEffort": "high"')
     }
   })
+
+  it("保存提供商时保留内部 JSONC 注释、enabled: false 模型，且允许清空 apiKey", async () => {
+    const { file } = await workspace()
+    await writeFile(
+      file,
+      `{
+  "provider": {
+    "myprov": {
+      // inner comment
+      "name": "My Prov",
+      "npm": "@ai-sdk/openai-compatible",
+      "options": {
+        "baseURL": "https://old.example.com/v1",
+        "apiKey": "secret-old"
+      },
+      "models": {
+        "m1": { "name": "M1" },
+        "m2": { "name": "M2", "enabled": false }
+      }
+    }
+  }
+}
+`,
+      "utf8",
+    )
+
+    const loaded = await loadCustomProviders(file)
+    expect(loaded.ok).toBe(true)
+    if (!loaded.ok) return
+    const p = loaded.providers[0]
+    expect(p).toBeDefined()
+    if (p === undefined) return
+
+    const updated = {
+      ...p,
+      options: {
+        baseURL: "https://new.example.com/v1",
+        apiKey: "",
+      },
+    }
+    const res = await saveCustomProvider(file, updated)
+    expect(res.ok).toBe(true)
+
+    const after = await readFile(file, "utf8")
+    expect(after).toContain("// inner comment")
+    expect(after).toContain('"m2"')
+    expect(after).toContain('"enabled": false')
+    expect(after).not.toContain("secret-old")
+  })
+
+  it("保存提供商时省略 apiKey (undefined) 保留磁盘上原有 apiKey", async () => {
+    const { file } = await workspace()
+    await writeFile(
+      file,
+      `{
+  "provider": {
+    "myprov": {
+      "name": "My Prov",
+      "npm": "@ai-sdk/openai-compatible",
+      "options": {
+        "baseURL": "https://old.example.com/v1",
+        "apiKey": "secret-keep"
+      },
+      "models": {}
+    }
+  }
+}
+`,
+      "utf8",
+    )
+
+    const res = await saveCustomProvider(file, {
+      id: "myprov",
+      name: "My Prov",
+      npm: "@ai-sdk/openai-compatible",
+      options: {
+        baseURL: "https://new.example.com/v1",
+      },
+      models: {},
+    })
+    expect(res.ok).toBe(true)
+
+    const after = await readFile(file, "utf8")
+    expect(after).toContain('"apiKey": "secret-keep"')
+    expect(after).toContain('"baseURL": "https://new.example.com/v1"')
+  })
 })

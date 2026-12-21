@@ -8,8 +8,11 @@ import { DEFAULT_SETTINGS, type Settings } from "../src/shared/settings.ts"
 import {
   buildSubagentModelPickerItems,
   clampViewportOffset,
+  getModelSelectionState,
+  invertFilteredModels,
   showSubagentModelsDialog,
   toggleFilteredModels,
+  toggleModelVariant,
   toggleSelectedModel,
 } from "../src/tui/settings/subagent-models-dialog.tsx"
 import { buildSettingsTabs } from "../src/tui/settings/tabs.ts"
@@ -135,6 +138,52 @@ describe("subagent-models-dialog helpers & settings tab wiring", () => {
     expect(batchAdded).toEqual(["anthropic/claude-haiku-4-5", "openai/gpt-5.4-mini", "google/gemini-2.5-flash"])
     const batchRemoved = toggleFilteredModels(batchAdded, ["OPENAI/GPT-5.4-MINI", "google/gemini-2.5-flash"])
     expect(batchRemoved).toEqual(["anthropic/claude-haiku-4-5"])
+  })
+
+
+  test("handles reasoning effort variants: default-all normalization, partial toggle, and invert", () => {
+    const variants = ["low", "medium", "high"] as const
+    const items = buildSubagentModelPickerItems(
+      [
+        { providerID: "openai", id: "gpt-5.4", name: "GPT-5.4", variants },
+        { providerID: "google", id: "gemini-2.5-flash", name: "Gemini Flash" },
+      ],
+      ["openai/gpt-5.4#high", "legacy/old#low"],
+      "当前不可用",
+    )
+    // openai/gpt-5.4#high 被认领到 openai/gpt-5.4，不产生重复 unavailable 条目；离线变体仍标记 unavailable
+    expect(items).toEqual([
+      { ref: "openai/gpt-5.4", detail: "GPT-5.4", variants: ["low", "medium", "high"] },
+      { ref: "legacy/old#low", detail: "当前不可用", unavailable: true },
+      { ref: "google/gemini-2.5-flash", detail: "Gemini Flash" },
+    ])
+
+    // 勾选带思考强度的模型默认全选（规范保存为无 #variant 的基础模型）
+    const allSelected = toggleSelectedModel([], "openai/gpt-5.4", variants)
+    expect(allSelected).toEqual(["openai/gpt-5.4"])
+    expect(getModelSelectionState(allSelected, "openai/gpt-5.4", variants)).toEqual({
+      status: "all",
+      selectedVariants: ["low", "medium", "high"],
+    })
+
+    // 取消其中一个思考强度时自动拆解为其余 #variant
+    const partial = toggleModelVariant(allSelected, "openai/gpt-5.4", "low", variants)
+    expect(partial).toEqual(["openai/gpt-5.4#medium", "openai/gpt-5.4#high"])
+    expect(getModelSelectionState(partial, "openai/gpt-5.4", variants)).toEqual({
+      status: "partial",
+      selectedVariants: ["medium", "high"],
+    })
+
+    // 反选：部分选中的模型反选其思考强度（medium/high -> low），未选中的普通模型变为选中
+    const inverted = invertFilteredModels(partial, [
+      { ref: "openai/gpt-5.4", detail: "GPT-5.4", variants },
+      { ref: "google/gemini-2.5-flash", detail: "" },
+    ])
+    expect(inverted).toEqual(["openai/gpt-5.4#low", "google/gemini-2.5-flash"])
+
+    // 把剩余思考强度全部勾回时，自动归一化回基础模型
+    const step1 = toggleModelVariant(partial, "openai/gpt-5.4", "low", variants)
+    expect(step1).toEqual(["openai/gpt-5.4"])
   })
 
   test("clamps viewport offset to keep cursor visible", () => {
@@ -292,6 +341,94 @@ describe("showSubagentModelsDialog OpenTUI E2E", () => {
       expect(h.press("escape")).toBe(true)
       expect(await promise).toBeUndefined()
       expect(h.getClears()).toBeGreaterThanOrEqual(1)
+    } finally {
+      h.app.renderer.destroy()
+    }
+  })
+
+  test("supports reasoning effort expansion, default-all toggle, partial variant narrowing, and invert/select-all buttons", async () => {
+    const h = await createDialogHarness(26)
+    try {
+      const copy = resolveMessages("zh")
+      const promise = showSubagentModelsDialog(h.context, {
+        copy,
+        availableModels: [
+          {
+            providerID: "openai",
+            id: "gpt-5.4",
+            name: "GPT-5.4",
+            variants: ["low", "medium", "high"],
+          },
+          {
+            providerID: "google",
+            id: "gemini-2.5-flash",
+            name: "Gemini Flash",
+          },
+        ],
+        selected: [],
+      })
+
+      await h.app.renderOnce()
+      const frame0 = h.app.captureCharFrame()
+      expect(frame0).toContain("openai/gpt-5.4")
+      expect(frame0).toContain("[▸ 思考:0/3]")
+      expect(frame0).toContain("[全选]")
+      expect(frame0).toContain("[反选]")
+
+      // 勾选第一个带思考强度的模型：默认全选所有思考强度
+      expect(h.press("enter")).toBe(true)
+      await h.app.renderOnce()
+      const frameChecked = h.app.captureCharFrame()
+      expect(frameChecked).toContain("[●] openai/gpt-5.4")
+      expect(frameChecked).toContain("[▸ 思考:全部(3)]")
+
+      // 按右方向键展开思考强度子行，默认全部为 [●]
+      expect(h.press("right")).toBe(true)
+      await h.app.renderOnce()
+      const frameExpanded = h.app.captureCharFrame()
+      expect(frameExpanded).toContain("[▾ 思考:全部(3)]")
+      expect(frameExpanded).toContain("├─ [●] #low")
+      expect(frameExpanded).toContain("├─ [●] #medium")
+      expect(frameExpanded).toContain("└─ [●] #high")
+
+      // 下移到 #low 并按 Enter 取消勾选 -> 父模型变为部分选 [◐] 思考:2/3
+      expect(h.press("down")).toBe(true)
+      expect(h.press("enter")).toBe(true)
+      await h.app.renderOnce()
+      const framePartial = h.app.captureCharFrame()
+      expect(framePartial).toContain("[◐] openai/gpt-5.4")
+      expect(framePartial).toContain("[▾ 思考:2/3]")
+      expect(framePartial).toContain("├─ [○] #low")
+
+      // 在子行按左方向键收起并回到父模型行
+      expect(h.press("left")).toBe(true)
+      await h.app.renderOnce()
+      const frameCollapsed = h.app.captureCharFrame()
+      expect(frameCollapsed).toContain("[▸ 思考:2/3]")
+      expect(frameCollapsed).not.toContain("#low")
+
+      // 鼠标悬浮并点击 [反选] 按钮：gpt-5.4 从 medium/high 反选为 low，gemini-2.5-flash 从未选变为选中
+      const invertPos = findPosition(frameCollapsed, "[反选]")
+      await h.app.mockMouse.moveTo(invertPos.col + 1, invertPos.row)
+      await h.app.renderOnce()
+      await h.app.mockMouse.click(invertPos.col + 1, invertPos.row)
+      await h.app.renderOnce()
+      const frameInverted = h.app.captureCharFrame()
+      expect(frameInverted).toContain("[▸ 思考:1/3]")
+      expect(frameInverted).toContain("[●] google/gemini-2.5-flash")
+
+      // 鼠标点击思考强度徽章仅展开，不误取消模型勾选
+      const badgePos = findPosition(frameInverted, "[▸ 思考:1/3]")
+      await h.app.mockMouse.click(badgePos.col + 2, badgePos.row)
+      await h.app.renderOnce()
+      const frameBadgeExpanded = h.app.captureCharFrame()
+      expect(frameBadgeExpanded).toContain("├─ [●] #low")
+      expect(frameBadgeExpanded).toContain("├─ [○] #medium")
+
+      // Ctrl+S 保存验证结果
+      expect(h.press("ctrl+s")).toBe(true)
+      const result = await promise
+      expect(result).toEqual(["openai/gpt-5.4#low", "google/gemini-2.5-flash"])
     } finally {
       h.app.renderer.destroy()
     }

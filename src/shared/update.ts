@@ -17,7 +17,7 @@ const OPENCODE_COMMAND = "opencode"
 const UPDATE_ARGS = ["plugin", "update", PLUGIN_PACKAGE] as const
 
 /** 输入：URL 与请求参数；输出：registry 响应。测试可注入避免真实网络。 */
-export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>
+type FetchLike = (input: string, init?: RequestInit) => Promise<Response>
 
 /** 检查结果。`failed` 的 reason 只用于测试与排查，不直接展示给用户。 */
 export type UpdateCheckResult =
@@ -189,7 +189,12 @@ async function runUpdateCheck(input: {
       return { kind: "failed", reason: "json" }
     }
 
-    const latestVersion = readVersion(payload)
+    const rawVersion =
+      typeof payload === "object" && payload !== null
+        ? (payload as Record<string, unknown>)["version"]
+        : undefined
+    const latestVersion =
+      typeof rawVersion === "string" && rawVersion.trim() !== "" ? rawVersion.trim() : undefined
     const latest = latestVersion === undefined ? undefined : parseVersion(latestVersion)
     if (latestVersion === undefined || latest === undefined) {
       return { kind: "failed", reason: "version" }
@@ -201,17 +206,6 @@ async function runUpdateCheck(input: {
   } finally {
     if (timer !== undefined) clearTimeout(timer)
   }
-}
-
-/**
- * 输入：任意 JSON。
- * 输出：非空的 version 字符串，否则 undefined。
- * 预期：不看其它字段，也不信任数字/对象形态的版本。
- */
-function readVersion(payload: unknown): string | undefined {
-  if (typeof payload !== "object" || payload === null) return undefined
-  const value = (payload as Record<string, unknown>)["version"]
-  return typeof value === "string" && value.trim() !== "" ? value.trim() : undefined
 }
 
 /**
@@ -279,7 +273,7 @@ export function startUpdate(
       resolve(result)
     }
     const emit = (line: string): void => {
-      const text = cleanProgressLine(line)
+      const text = truncate(stripVTControlCharacters(line).replace(/\s+/g, " ").trim(), 240, 3)
       if (text === "") return
       try {
         options.onProgress?.(text)
@@ -331,12 +325,4 @@ export function startUpdate(
       finish({ ok: false, command })
     }
   })
-}
-
-/** 输入：子进程输出行；输出：可安全展示的单行文本。预期：移除 ANSI 并限制长度。 */
-function cleanProgressLine(value: string): string {
-  const text = stripVTControlCharacters(value)
-    .replace(/\s+/g, " ")
-    .trim()
-  return truncate(text, 240, 3)
 }

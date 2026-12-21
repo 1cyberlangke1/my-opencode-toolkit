@@ -6,6 +6,10 @@
  * 预期：所有状态都以 sessionID 为 key，禁止任何全局「当前会话」变量，避免跨对话串线。
  */
 
+import { setBounded } from "../shared/bounded.ts"
+
+const MAX_TRACKED_SESSIONS = 1024
+
 /** 会话当前使用的模型与代理。 */
 export type SessionModel = {
   readonly providerID: string
@@ -51,11 +55,16 @@ export class AttributionTracker {
     const providerID = model.providerID.trim()
     const previous = this.models.get(sessionID)
     const agent = model.agent ?? previous?.agent
-    this.models.set(sessionID, {
-      providerID,
-      modelID,
-      ...(agent === undefined ? {} : { agent }),
-    })
+    setBounded(
+      this.models,
+      sessionID,
+      {
+        providerID,
+        modelID,
+        ...(agent === undefined ? {} : { agent }),
+      },
+      MAX_TRACKED_SESSIONS,
+    )
   }
 
   /** 输入：会话 ID；输出：该会话最近记录的模型（没有则 undefined）。 */
@@ -77,7 +86,7 @@ export class AttributionTracker {
       ...(input.modelOverride === undefined ? {} : { modelOverride: input.modelOverride }),
     }
     const list = this.subagents.get(parentSessionID)
-    if (list === undefined) this.subagents.set(parentSessionID, [dispatch])
+    if (list === undefined) setBounded(this.subagents, parentSessionID, [dispatch], MAX_TRACKED_SESSIONS)
     else list.push(dispatch)
     return id
   }
@@ -91,11 +100,6 @@ export class AttributionTracker {
     const entry = list[index]
     if (entry === undefined) return
     list[index] = { ...entry, childSessionID }
-  }
-
-  /** 输入：父会话 ID + 派发 id；输出：无。预期：移除指定派发项（派发失败时清理）。 */
-  removeSubagent(parentSessionID: string, dispatchID: number): void {
-    this.removeSubagents(parentSessionID, [dispatchID])
   }
 
   /** 输入：父会话 ID；输出：按派发顺序排列的子代理列表快照。 */

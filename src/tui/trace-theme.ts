@@ -7,14 +7,12 @@
  */
 
 import type { Messages } from "../i18n/index.ts"
-import { displayWidth, fitSingleLine } from "../shared/display-width.ts"
+import { fitSingleLine, padEndDisplayWidth } from "../shared/display-width.ts"
 import type { TraceEntry, TraceEntryKind } from "../shared/rpc-trace.ts"
 import { formatTraceDuration, type SwimlaneCell, type TraceDetailTabId } from "./trace-model.ts"
 
 export function padToWidth(text: string, width: number): string {
-  const fitted = fitSingleLine(text, width)
-  const pad = width - displayWidth(fitted)
-  return pad > 0 ? fitted + " ".repeat(pad) : fitted
+  return padEndDisplayWidth(fitSingleLine(text, width), width)
 }
 
 /** DeepSeek Harness 暗色语义色板（面向终端 TrueColor 优化对比度与悬停反馈）。 */

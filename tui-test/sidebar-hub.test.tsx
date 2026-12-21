@@ -203,4 +203,19 @@ describe("sidebar-hub 跨插件优先级调度中心", () => {
     expect(parseIntervalSeconds("999999999999999999h")).toBeUndefined()
     expect(parseIntervalSeconds("30s")).toBe(30)
   })
+
+  test("同一 id 重复注册后调用旧 dispose 不会误删新条目", () => {
+    resetSidebarHubForTest()
+    const ctx = {
+      ui: {
+        slot: () => () => undefined,
+      },
+    } as unknown as Context
+    const oldDispose = registerSidebarItem(ctx, { id: "dup", priority: 10, render: () => <text>OLD</text> })
+    const newDispose = registerSidebarItem(ctx, { id: "dup", priority: 10, render: () => <text>NEW</text> })
+    oldDispose()
+    expect(getSidebarHub().items.has("dup")).toBe(true)
+    newDispose()
+    expect(getSidebarHub().items.has("dup")).toBe(false)
+  })
 })

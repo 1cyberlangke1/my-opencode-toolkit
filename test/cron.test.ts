@@ -61,6 +61,13 @@ describe("computeNextCronRun", () => {
     expect(next).toBe(new Date(2026, 0, 5, 0, 0, 0).getTime())
   })
 
+  it("显式 1-31 或 */1 不是通配符 *，与 dow 同时指定时按 OR 语义匹配", () => {
+    // 2026-01-02 是周五；"0 0 1-31 * 1" 在 Vixie cron 中等价于每天（1-31 或 周一），下一个应是 1 月 3 日
+    const from = new Date(2026, 0, 2, 0, 0, 0)
+    expect(nextCronRunMs("0 0 1-31 * 1", from.getTime())).toBe(new Date(2026, 0, 3, 0, 0, 0).getTime())
+    expect(nextCronRunMs("0 0 */1 * 1", from.getTime())).toBe(new Date(2026, 0, 3, 0, 0, 0).getTime())
+  })
+
   it("闰日 2 月 29 日在四年窗口内可解析", () => {
     const from = new Date(2026, 0, 1, 0, 0, 0)
     expect(nextCronRunMs("0 0 29 2 *", from.getTime())).toBe(new Date(2028, 1, 29, 0, 0, 0).getTime())

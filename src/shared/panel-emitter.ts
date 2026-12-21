@@ -5,7 +5,7 @@ const PANEL_EMIT_DELAY_MS = 50
 const PANEL_EMIT_MAX_SESSIONS = 64
 
 /** 合并后的面板刷新发射器。 */
-export type CoalescedPanelEmitter = {
+type CoalescedPanelEmitter = {
   /** 输入：会话 ID；输出：无。预期：同一窗口内多次调用只发一次。 */
   emit(sessionID: string): void
   /** 输入：会话 ID；输出：无。预期：取消该会话尚未发出的刷新（会话已删除）。 */

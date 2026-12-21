@@ -18,8 +18,8 @@ import {
   resolveDialogWidth,
   runUnifiedDialog,
 } from "./dialog-shell.tsx"
-import { displayWidth, fitSingleLine, FocusTextarea } from "./ui-kit.tsx"
-import { SearchBar } from "./ui-primitives.tsx"
+import { displayWidth, FocusTextarea } from "./ui-kit.tsx"
+import { DialogEmptyRow, DialogOptionRow, SearchBar } from "./ui-primitives.tsx"
 
 export type UnifiedSelectOption<V extends string = string> = {
   readonly title: string
@@ -29,7 +29,7 @@ export type UnifiedSelectOption<V extends string = string> = {
   readonly tone?: "default" | "add" | "danger"
 }
 
-export type UnifiedSelectOptions<V extends string = string> = {
+type UnifiedSelectOptions<V extends string = string> = {
   readonly title: string
   readonly options: readonly UnifiedSelectOption<V>[]
   readonly current?: V
@@ -39,7 +39,7 @@ export type UnifiedSelectOptions<V extends string = string> = {
   readonly placeholder?: string
 }
 
-export type UnifiedPromptOptions = {
+type UnifiedPromptOptions = {
   readonly title: string
   readonly value?: string
   readonly placeholder?: string
@@ -47,7 +47,7 @@ export type UnifiedPromptOptions = {
   readonly hint?: string
 }
 
-export type UnifiedConfirmOptions = {
+type UnifiedConfirmOptions = {
   readonly title: string
   readonly message: string
   readonly confirmLabel?: string
@@ -56,14 +56,14 @@ export type UnifiedConfirmOptions = {
   readonly hint?: string
 }
 
-export type UnifiedAlertOptions = {
+type UnifiedAlertOptions = {
   readonly title: string
   readonly message: string
   readonly okLabel?: string
   readonly hint?: string
 }
 
-export type UnifiedProgressHandle = {
+type UnifiedProgressHandle = {
   readonly update: (line: string, ratio?: number) => void
   readonly close: () => void
 }
@@ -156,13 +156,7 @@ export function showUnifiedSelect<V extends string>(
           <scrollbox height={listHeight()} width="100%" flexShrink={1}>
             <Show
               when={filtered().length > 0}
-              fallback={
-                <box width="100%" height={1} paddingLeft={1} paddingRight={1} backgroundColor={theme().background.base}>
-                  <text fg={theme().text.muted} wrapMode="none" selectable={false}>
-                    {`  ${options.emptyText ?? dk().emptySearch}`}
-                  </text>
-                </box>
-              }
+              fallback={<DialogEmptyRow theme={theme} text={options.emptyText ?? dk().emptySearch} />}
             >
               <For each={filtered()}>
                 {(item, idx) => {
@@ -171,41 +165,29 @@ export function showUnifiedSelect<V extends string>(
                   const highlighted = () => active() || hovered()
                   const isAdd = item.tone === "add" || item.title.trimStart().startsWith("+")
                   const isDanger = item.tone === "danger"
-                  const maxDetailCols = Math.max(8, width() - 2 - displayWidth(item.title) - 8)
+                  const maxDetailCols = () => Math.max(8, width() - 2 - displayWidth(item.title) - 8)
                   const titleFg = () => {
                     if (isDanger) return highlighted() ? theme().text.feedback.error.base : theme().text.feedback.warning.base
                     if (isAdd) return highlighted() ? theme().text.feedback.success.base : theme().text.feedback.info.base
                     return theme().text.base
                   }
-                  const markerFg = () =>
-                    active() ? theme().text.feedback.success.base : hovered() ? theme().text.feedback.info.base : theme().text.muted
                   return (
-                    <box
-                      flexDirection="row"
-                      justifyContent="space-between"
-                      width="100%"
-                      height={1}
-                      gap={2}
-                      paddingLeft={1}
-                      paddingRight={1}
-                      backgroundColor={highlighted() ? theme().background.raised.high : theme().background.base}
-                      onMouseOver={() => setHoveredIdx(idx())}
-                      onMouseOut={() => { if (hoveredIdx() === idx()) setHoveredIdx(undefined) }}
-                      onMouseUp={() => {
+                    <DialogOptionRow
+                      theme={theme}
+                      active={active}
+                      hovered={hovered}
+                      hoverKey={idx}
+                      hoveredKey={hoveredIdx}
+                      setHoveredKey={setHoveredIdx}
+                      onPress={() => {
                         setCursor(idx())
                         finish(item.value)
                       }}
-                    >
-                      <box flexDirection="row" flexShrink={0}>
-                        <text fg={markerFg()} wrapMode="none" selectable={false}>{active() ? "▸ " : "  "}</text>
-                        <text fg={titleFg()} wrapMode="none" selectable={false}>{item.title}</text>
-                      </box>
-                      <Show when={item.detail !== undefined && item.detail.length > 0}>
-                        <text fg={theme().text.muted} wrapMode="none" selectable={false}>
-                          {fitSingleLine(item.detail ?? "", maxDetailCols)}
-                        </text>
-                      </Show>
-                    </box>
+                      title={item.title}
+                      titleFg={titleFg}
+                      detail={item.detail}
+                      maxDetailCols={maxDetailCols}
+                    />
                   )
                 }}
               </For>
@@ -315,6 +297,7 @@ export function showUnifiedConfirm(
         </DialogShell>
       )
     },
+    () => false,
   )
 }
 
@@ -377,6 +360,13 @@ export function showUnifiedProgress(
 ): UnifiedProgressHandle {
   const [message, setMessage] = createSignal(initial)
   const [ratio, setRatio] = createSignal<number | undefined>(initialRatio)
+  let closed = false
+  const markClosed = () => { closed = true }
+  const clearIfOpen = () => {
+    if (closed) return
+    closed = true
+    context.ui.dialog.clear()
+  }
   context.ui.dialog.show(() => {
     const width = () => resolveDialogWidth(context)
     const barCells = () => Math.max(12, Math.min(36, width() - 12))
@@ -385,7 +375,7 @@ export function showUnifiedProgress(
       return current === undefined ? undefined : formatProgressBar(current, barCells())
     }
     return (
-      <DialogShell context={context} title={title} width={width()} onClose={() => { context.ui.dialog.clear() }}>
+      <DialogShell context={context} title={title} width={width()} onClose={clearIfOpen}>
         <DialogText context={context} text={message()} muted />
         <Show when={bar()}>
           {(parts) => (
@@ -402,15 +392,14 @@ export function showUnifiedProgress(
         </Show>
       </DialogShell>
     )
-  })
+  }, markClosed)
   applyCompactCentered(context)
   return {
     update: (line: string, nextRatio?: number) => {
+      if (closed) return
       setMessage(line)
       if (nextRatio !== undefined) setRatio(nextRatio)
     },
-    close: () => {
-      context.ui.dialog.clear()
-    },
+    close: clearIfOpen,
   }
 }

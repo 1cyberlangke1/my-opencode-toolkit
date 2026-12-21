@@ -6,10 +6,10 @@
  * 预期：纯路径/只读文件元数据解析，供发现模块与保存/外部打开模块复用。
  */
 
-import { existsSync } from "node:fs"
+import { existsSync, lstatSync, readlinkSync, realpathSync } from "node:fs"
 import { readFile, stat } from "node:fs/promises"
 import { homedir } from "node:os"
-import { dirname, extname, isAbsolute, join, relative, resolve } from "node:path"
+import { basename, dirname, extname, isAbsolute, join, relative, resolve } from "node:path"
 
 import { globalConfigDirectory } from "../shared/config-paths.ts"
 import type { RuleEntry, RuleScope, RuleStatus } from "../shared/rpc-rules.ts"
@@ -95,14 +95,20 @@ export function findProjectRoot(workspaceDir: string): string {
   }
 }
 
-function missingEntry(absPath: string, displayPath: string, scope: RuleScope): RuleEntry {
+export function emptyRuleEntry(
+  absPath: string,
+  displayPath: string,
+  scope: RuleScope,
+  status: RuleStatus = "missing",
+  exists = false,
+): RuleEntry {
   return {
     id: absPath,
     path: absPath,
     displayPath,
     scope,
-    status: "missing",
-    exists: false,
+    status,
+    exists,
     lines: 0,
     bytes: 0,
     estimatedTokens: 0,
@@ -123,7 +129,7 @@ export async function readRuleFileEntry(args: {
   const displayPath = formatDisplayPath(absPath, args.projectRoot, args.home, args.scope)
   try {
     const info = await stat(absPath)
-    if (!info.isFile()) return missingEntry(absPath, displayPath, args.scope)
+    if (!info.isFile()) return emptyRuleEntry(absPath, displayPath, args.scope)
     const raw = await readFile(absPath)
     const truncated = raw.byteLength > MAX_CONTENT_BYTES
     const text = (truncated ? raw.subarray(0, MAX_CONTENT_BYTES) : raw).toString("utf8")
@@ -142,13 +148,43 @@ export async function readRuleFileEntry(args: {
       truncated,
     }
   } catch {
-    return missingEntry(absPath, displayPath, args.scope)
+    return emptyRuleEntry(absPath, displayPath, args.scope)
   }
 }
 
 export function isWithinDirectory(targetPath: string, rootDir: string): boolean {
   const rel = relative(resolve(rootDir), resolve(targetPath))
   return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel))
+}
+
+function resolveRealPath(targetPath: string): string {
+  const abs = resolve(targetPath)
+  const tail: string[] = []
+  let current = abs
+  let hops = 0
+  for (;;) {
+    try {
+      const real = realpathSync(current)
+      return tail.length === 0 ? real : join(real, ...tail.reverse())
+    } catch {
+      if (hops < 40) {
+        try {
+          if (lstatSync(current).isSymbolicLink()) {
+            const linkTarget = readlinkSync(current)
+            hops += 1
+            current = resolve(dirname(current), linkTarget)
+            continue
+          }
+        } catch {
+          // Not a readable symlink; walk up to parent.
+        }
+      }
+      const parent = dirname(current)
+      if (parent === current) return abs
+      tail.push(basename(current))
+      current = parent
+    }
+  }
 }
 
 export function isAllowedRulePath(
@@ -159,12 +195,14 @@ export function isAllowedRulePath(
   const abs = resolve(targetPath)
   const ext = extname(abs).toLowerCase()
   if (!ALLOWED_RULE_EXTENSIONS.has(ext)) return false
-  const projectRoot = findProjectRoot(workspaceDir)
-  const globalDir = globalConfigDirectory()
-  const claudeDir = join(resolvedHome(env), ".claude")
+  const realTarget = resolveRealPath(abs)
+  if (!ALLOWED_RULE_EXTENSIONS.has(extname(realTarget).toLowerCase())) return false
+  const projectRoot = resolveRealPath(findProjectRoot(workspaceDir))
+  const globalDir = resolveRealPath(globalConfigDirectory(env))
+  const claudeDir = resolveRealPath(join(resolvedHome(env), ".claude"))
   return (
-    isWithinDirectory(abs, projectRoot) ||
-    isWithinDirectory(abs, globalDir) ||
-    isWithinDirectory(abs, claudeDir)
+    isWithinDirectory(realTarget, projectRoot) ||
+    isWithinDirectory(realTarget, globalDir) ||
+    isWithinDirectory(realTarget, claudeDir)
   )
 }

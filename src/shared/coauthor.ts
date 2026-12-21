@@ -1,4 +1,4 @@
-import { asRecord } from "./json.ts"
+import { asRecord, dedupeTrimmedStrings } from "./json.ts"
 
 /** 一个邮箱对应的关键词组；任一关键词命中 modelID（大小写不敏感）即选中该邮箱。 */
 export type CoauthorRule = {
@@ -244,17 +244,7 @@ export function normalizeCoauthorRules(value: unknown, fallback: readonly Coauth
     if (!Array.isArray(rawKeywords) || typeof rawEmail !== "string") continue
     const email = rawEmail.trim()
     if (email.length === 0) continue
-    const keywords: string[] = []
-    const seen = new Set<string>()
-    for (const rawKeyword of rawKeywords) {
-      if (typeof rawKeyword !== "string") continue
-      const keyword = rawKeyword.trim()
-      if (keyword.length === 0) continue
-      const lower = keyword.toLowerCase()
-      if (seen.has(lower)) continue
-      seen.add(lower)
-      keywords.push(keyword)
-    }
+    const keywords = dedupeTrimmedStrings(rawKeywords)
     if (keywords.length === 0) continue
     rules.push({ keywords, email })
   }

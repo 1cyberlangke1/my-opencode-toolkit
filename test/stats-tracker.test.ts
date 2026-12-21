@@ -92,7 +92,7 @@ describe("createStatsTracker", () => {
     }
   })
 
-  it("panelGet 读取前合并刷盘", async () => {
+  it("panelGet 直接返回内存最新值，不打断合并刷盘防抖", async () => {
     const f = fixture()
     const tracker = createStatsTracker(f.ctx)
     await tracker.statsForPanel("ses_panel") // 首次重建（空历史）并落盘
@@ -102,8 +102,11 @@ describe("createStatsTracker", () => {
     expect(f.setCalls()).toBe(afterRebuild)
 
     const stats = await tracker.statsForPanel("ses_panel")
-    expect(f.setCalls()).toBe(afterRebuild + 1)
+    expect(f.setCalls()).toBe(afterRebuild)
     expect(stats.tools).toEqual({ grep: 1 })
+
+    await tracker.flushAll()
+    expect(f.setCalls()).toBe(afterRebuild + 1)
     expect((await loadStats(f.store, "ses_panel"))?.tools).toEqual({ grep: 1 })
     await tracker.dispose()
   })
@@ -185,5 +188,93 @@ describe("createStatsTracker", () => {
       tools: { bash: 1 },
       lastTool: "bash",
     })
+  })
+
+  it("并发容量淘汰跳过在途链不发生 AB-BA 死锁", { timeout: 500 }, async () => {
+    const f = fixture()
+    const tracker = createStatsTracker(f.ctx)
+    await tracker.recordTool("ses_a", "read")
+    for (let i = 0; i < 255; i += 1) {
+      await tracker.recordTool(`ses_fill_${String(i)}`, "read")
+    }
+    const origSet = f.store.set.bind(f.store)
+    let releaseA!: () => void
+    let markAStarted!: () => void
+    const aStarted = new Promise<void>((resolve) => {
+      markAStarted = resolve
+    })
+    const aGate = new Promise<void>((resolve) => {
+      releaseA = resolve
+    })
+    f.store.set = async (key, value) => {
+      if (key.includes("ses_a")) {
+        markAStarted()
+        await aGate
+      }
+      return origSet(key, value)
+    }
+    const flushA = tracker.flush("ses_a")
+    await aStarted
+    // ses_a 持锁期间写入新会话必须跳过 ses_a 的链，不阻塞在 AB-BA 等待上
+    await tracker.recordTool("ses_new", "read")
+    releaseA()
+    await flushA
+    await tracker.dispose()
+  })
+
+  it("flushAll 失败仍有脏数据时重新调度合并刷盘定时器", async () => {
+    const captured = captureTimers()
+    try {
+      const f = fixture()
+      const tracker = createStatsTracker(f.ctx)
+      let fail = true
+      const origSet = f.store.set.bind(f.store)
+      f.store.set = (key, value) => {
+        if (fail) return Promise.reject(new Error("disk full"))
+        return origSet(key, value)
+      }
+      await tracker.recordStep("ses_retry", { input: 5, output: 1, cached: 0 })
+      expect(captured.timers).toHaveLength(1)
+
+      // 触发第一次刷盘（失败）
+      captured.timers[0]?.run()
+      await flushMicrotasks()
+      // 应该重新安排了下一次刷盘定时器
+      expect(captured.timers).toHaveLength(2)
+
+      fail = false
+      captured.timers[1]?.run()
+      await flushMicrotasks()
+      expect(await loadStats(f.store, "ses_retry")).toMatchObject({ steps: 1, input: 5 })
+      await tracker.dispose()
+    } finally {
+      captured.restore()
+    }
+  })
+
+  it("首次重建保留内存工作副本已有的 lastCachedAt 且 dispose 后不再调度刷盘", async () => {
+    const captured = captureTimers()
+    try {
+      const f = fixture({
+        messages: [
+          {
+            type: "assistant",
+            tokens: { input: 10, output: 2, reasoning: 0, cache: { read: 5, write: 0 } },
+            content: [],
+          },
+        ],
+      })
+      const tracker = createStatsTracker(f.ctx)
+      await tracker.recordStep("ses_cached_ts", { input: 10, output: 2, cached: 5 })
+      const stats = await tracker.statsForPanel("ses_cached_ts")
+      expect(typeof stats.lastCachedAt).toBe("number")
+
+      await tracker.dispose()
+      const timersAfterDispose = captured.timers.length
+      await tracker.recordTool("ses_after_dispose", "read")
+      expect(captured.timers.length).toBe(timersAfterDispose)
+    } finally {
+      captured.restore()
+    }
   })
 })

@@ -21,12 +21,23 @@ export async function fetchRemoteModels(
 ): Promise<{ readonly ok: true; readonly modelIDs: string[] } | { readonly ok: false; readonly error: string }> {
   try {
     const raw = baseURL.trim()
-    const clean = /^https?:\/\//.test(raw) ? raw : `https://${raw}`
-    const url = clean.endsWith("/models")
-      ? clean
-      : clean.endsWith("/")
-        ? `${clean}models`
-        : `${clean}/models`
+    if (raw.length === 0) return { ok: false, error: "Empty baseURL" }
+    const clean = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(raw) ? raw : `https://${raw}`
+    let parsedUrl: URL
+    try {
+      parsedUrl = new URL(clean)
+    } catch {
+      return { ok: false, error: "Invalid baseURL" }
+    }
+    if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
+      return { ok: false, error: `Unsupported protocol: ${parsedUrl.protocol}` }
+    }
+    if (!parsedUrl.pathname.endsWith("/models")) {
+      parsedUrl.pathname = parsedUrl.pathname.endsWith("/")
+        ? `${parsedUrl.pathname}models`
+        : `${parsedUrl.pathname}/models`
+    }
+    const url = parsedUrl.toString()
 
     const headers: Record<string, string> = { Accept: "application/json" }
     const trimmedKey = apiKey?.trim()
@@ -38,14 +49,43 @@ export async function fetchRemoteModels(
     }, 10000)
 
     // 输入：目标 URL；输出：已解析的 JSON 体。预期：超时覆盖到响应头与 body 读取结束，
-    //       慢速滴灌 body 也会被同一个 AbortController 在 10 秒时掐断。
+    //       慢速滴灌 body 也会被同一个 AbortController 在 10 秒时掐断，且限制响应体上限防止 OOM。
+    const MAX_MODELS_BODY_BYTES = 10 * 1024 * 1024
     let data: unknown
     try {
       const response = await fetch(url, { method: "GET", headers, signal: controller.signal })
       if (!response.ok) {
         return { ok: false, error: `HTTP ${response.status.toString()} ${response.statusText}` }
       }
-      data = await response.json()
+      const contentLength = Number(response.headers.get("content-length") ?? "0")
+      if (Number.isFinite(contentLength) && contentLength > MAX_MODELS_BODY_BYTES) {
+        return { ok: false, error: "Response body too large" }
+      }
+      let rawText: string
+      if (response.body !== null && typeof response.body.getReader === "function") {
+        const reader = response.body.getReader()
+        const decoder = new TextDecoder()
+        const chunks: string[] = []
+        let totalBytes = 0
+        for (;;) {
+          const { done, value } = await reader.read()
+          if (done) break
+          totalBytes += value.byteLength
+          if (totalBytes > MAX_MODELS_BODY_BYTES) {
+            await reader.cancel().catch(() => undefined)
+            return { ok: false, error: "Response body too large" }
+          }
+          chunks.push(decoder.decode(value, { stream: true }))
+        }
+        chunks.push(decoder.decode())
+        rawText = chunks.join("")
+      } else {
+        rawText = await response.text()
+        if (Buffer.byteLength(rawText, "utf8") > MAX_MODELS_BODY_BYTES) {
+          return { ok: false, error: "Response body too large" }
+        }
+      }
+      data = JSON.parse(rawText) as unknown
     } finally {
       clearTimeout(timer)
     }

@@ -1,3 +1,5 @@
+import { setBounded } from "../shared/bounded.ts"
+import { MS_PER_DAY } from "../shared/timer.ts"
 /** 展开后的 5 个 cron 字段。 */
 export type CronFields = {
   minute: number[]
@@ -5,20 +7,19 @@ export type CronFields = {
   dayOfMonth: number[]
   month: number[]
   dayOfWeek: number[]
+  domWild?: boolean
+  dowWild?: boolean
 }
 
-type FieldRange = { min: number; max: number }
+type FieldRange = { readonly name: string; readonly min: number; readonly max: number }
 
-const FIELD_RANGES: readonly FieldRange[] = [
-  { min: 0, max: 59 }, // minute
-  { min: 0, max: 23 }, // hour
-  { min: 1, max: 31 }, // dayOfMonth
-  { min: 1, max: 12 }, // month
-  { min: 0, max: 6 }, // dayOfWeek（7 也接受为周日）
+const FIELD_SPECS: readonly FieldRange[] = [
+  { name: "minute", min: 0, max: 59 },
+  { name: "hour", min: 0, max: 23 },
+  { name: "dayOfMonth", min: 1, max: 31 },
+  { name: "month", min: 1, max: 12 },
+  { name: "dayOfWeek", min: 0, max: 6 }, // 7 也接受为周日
 ]
-
-/** cron 字段名（诊断用）；下标与 FIELD_RANGES 对齐。 */
-const CRON_FIELD_NAMES = ["minute", "hour", "dayOfMonth", "month", "dayOfWeek"] as const
 
 /** 一个字段解析失败的原因；带字段序号与出错的逗号分段，供编译器式诊断定位。 */
 export type CronFieldError = {
@@ -91,30 +92,8 @@ function expandField(field: string, range: FieldRange): FieldResult {
 }
 
 /** 输入：表达式；输出：字段数组（已 trim、按空白切分）。 */
-function cronParts(expr: string): string[] {
+export function cronParts(expr: string): string[] {
   return expr.trim().split(/\s+/).filter((part) => part.length > 0)
-}
-
-/** 输入：表达式；输出：除「字段数不对」以外的首个字段级错误；无错误返回 undefined。 */
-function firstFieldError(expr: string): CronFieldError | undefined {
-  const parts = cronParts(expr)
-  for (const [index, part] of parts.entries()) {
-    const range = FIELD_RANGES[index]
-    const name = CRON_FIELD_NAMES[index]
-    if (range === undefined || name === undefined) continue
-    const result = expandField(part, range)
-    if (result.ok) continue
-    return {
-      fieldIndex: index,
-      fieldName: name,
-      partIndex: result.index,
-      part: result.part,
-      reason: result.reason,
-      min: range.min,
-      max: range.max,
-    }
-  }
-  return undefined
 }
 
 /** 解析缓存上限；表达式来自用户配置，数量有限，超出按最旧淘汰防无界增长。 */
@@ -122,14 +101,30 @@ const MAX_PARSED_CRON_CACHE = 256
 
 const parsedCronCache = new Map<string, CronFields | null>()
 
-/** 输入：表达式 + 解析结果；输出：无。预期：同 key 刷新顺序，超上限淘汰最旧一条。 */
-function cacheParsedCron(expr: string, fields: CronFields | null): void {
-  parsedCronCache.delete(expr)
-  parsedCronCache.set(expr, fields)
-  while (parsedCronCache.size > MAX_PARSED_CRON_CACHE) {
-    const oldest = parsedCronCache.keys().next().value
-    if (oldest === undefined) break
-    parsedCronCache.delete(oldest)
+function parseCronFields(
+  expr: string,
+): { readonly ok: true; readonly fields: CronFields } | { readonly ok: false; readonly error?: CronFieldError } {
+  const parts = cronParts(expr)
+  if (parts.length !== 5) return { ok: false }
+  const expanded: number[][] = []
+  for (const [index, part] of parts.entries()) {
+    const spec = FIELD_SPECS[index]
+    if (spec === undefined) return { ok: false }
+    const result = expandField(part, spec)
+    if (!result.ok) {
+      return { ok: false, error: { fieldIndex: index, fieldName: spec.name, partIndex: result.index, part: result.part, reason: result.reason, min: spec.min, max: spec.max } }
+    }
+    expanded.push(result.values)
+  }
+  const [minute, hour, dayOfMonth, month, dayOfWeek] = expanded
+  if (
+    minute === undefined || hour === undefined || dayOfMonth === undefined || month === undefined || dayOfWeek === undefined
+  ) {
+    return { ok: false }
+  }
+  return {
+    ok: true,
+    fields: { minute, hour, dayOfMonth, month, dayOfWeek, domWild: parts[2] === "*", dowWild: parts[4] === "*" },
   }
 }
 
@@ -140,33 +135,11 @@ function cacheParsedCron(expr: string, fields: CronFields | null): void {
  *       返回的字段数组只读使用，调用方不得原地修改。
  */
 export function parseCronExpression(expr: string): CronFields | null {
-  const cached = parsedCronCache.get(expr)
-  if (cached !== undefined || parsedCronCache.has(expr)) return cached ?? null
-
-  const fields = parseCronExpressionUncached(expr)
-  cacheParsedCron(expr, fields)
+  if (parsedCronCache.has(expr)) return parsedCronCache.get(expr) ?? null
+  const parsed = parseCronFields(expr)
+  const fields = parsed.ok ? parsed.fields : null
+  setBounded(parsedCronCache, expr, fields, MAX_PARSED_CRON_CACHE)
   return fields
-}
-
-/** 输入：5 字段 cron；输出：展开字段或 null。预期：无缓存的原始解析，供缓存层调用。 */
-function parseCronExpressionUncached(expr: string): CronFields | null {
-  const parts = cronParts(expr)
-  if (parts.length !== 5) return null
-
-  const expanded: number[][] = []
-  for (const [index, part] of parts.entries()) {
-    const range = FIELD_RANGES[index]
-    if (range === undefined) return null
-    const result = expandField(part, range)
-    if (!result.ok) return null
-    expanded.push(result.values)
-  }
-
-  const [minute, hour, dayOfMonth, month, dayOfWeek] = expanded
-  if (
-    minute === undefined || hour === undefined || dayOfMonth === undefined || month === undefined || dayOfWeek === undefined
-  ) return null
-  return { minute, hour, dayOfMonth, month, dayOfWeek }
 }
 
 /**
@@ -175,8 +148,8 @@ function parseCronExpressionUncached(expr: string): CronFields | null {
  * 预期：字段数不对（不是 5 个）由调用方处理；这里只定位具体字段。
  */
 export function explainCronError(expr: string): CronFieldError | undefined {
-  if (cronParts(expr).length !== 5) return undefined
-  return firstFieldError(expr)
+  const parsed = parseCronFields(expr)
+  return parsed.ok ? undefined : parsed.error
 }
 
 type CompiledCron = {
@@ -231,8 +204,8 @@ function compileCronFields(fields: CronFields): CompiledCron {
     hourMask: toBitmask(fields.hour),
     minuteLo,
     minuteHi,
-    domWild: fields.dayOfMonth.length === 31,
-    dowWild: fields.dayOfWeek.length === 7,
+    domWild: fields.domWild ?? fields.dayOfMonth.length === 31,
+    dowWild: fields.dowWild ?? fields.dayOfWeek.length === 7,
     nextHour: buildNextTable(24, fields.hour),
     nextMinute: buildNextTable(60, fields.minute),
   }
@@ -250,9 +223,10 @@ export function computeNextCronRun(fields: CronFields, from: Date): Date | null 
   const { monthMask, domMask, dowMask, hourMask, minuteLo, minuteHi, domWild, dowWild, nextHour, nextMinute } =
     compileCronFields(fields)
 
-  const t = new Date(from.getTime())
-  t.setSeconds(0, 0)
-  t.setMinutes(t.getMinutes() + 1)
+  const t = new Date(Math.floor(from.getTime() / 60_000) * 60_000 + 60_000)
+  // DST 回拨跨过重复小时边界（如 01:59 EDT -> 01:00 EST）时跳过重复小时，与整点推进保持一致。
+  const dstBack = t.getTimezoneOffset() - from.getTimezoneOffset()
+  if (dstBack > 0) t.setTime(t.getTime() + dstBack * 60_000)
 
   // 用真实日期上界而不是「分钟迭代次数」：月份/日期跳过会跨过大量分钟，
   // 用分钟数当上限会让不可达表达式空转到五万多年。
@@ -269,13 +243,10 @@ export function computeNextCronRun(fields: CronFields, from: Date): Date | null 
     }
 
     const dayMatches =
-      domWild && dowWild
-        ? true
-        : domWild
-          ? (dowMask & (1 << t.getDay())) !== 0
-          : dowWild
-            ? (domMask & (1 << t.getDate())) !== 0
-            : (domMask & (1 << t.getDate())) !== 0 || (dowMask & (1 << t.getDay())) !== 0
+      (domWild && dowWild) ||
+      (domWild && (dowMask & (1 << t.getDay())) !== 0) ||
+      (dowWild && (domMask & (1 << t.getDate())) !== 0) ||
+      (!domWild && !dowWild && ((domMask & (1 << t.getDate())) !== 0 || (dowMask & (1 << t.getDay())) !== 0))
 
     if (!dayMatches) {
       t.setDate(t.getDate() + 1)
@@ -302,7 +273,7 @@ export function computeNextCronRun(fields: CronFields, from: Date): Date | null 
       // 输入：当前时刻；输出：跳到下一个允许分钟（同小时无则下一小时整点）。预期：稀疏分钟表不逐分钟空转。
       const nm = nextMinute[minute] ?? -1
       if (nm !== -1) {
-        t.setMinutes(nm, 0)
+        t.setTime(t.getTime() + (nm - minute) * 60_000)
       } else {
         t.setHours(hour + 1, 0, 0, 0)
       }
@@ -325,61 +296,7 @@ export function nextCronRunMs(cron: string, fromMs: number): number | null {
   return computeNextCronRun(fields, new Date(fromMs))?.getTime() ?? null
 }
 
-/** cron 的人类可读描述（英文）。 */
-export type CronHuman =
-  | { kind: "every_minute"; n: number }
-  | { kind: "every_hour"; minute: number }
-  | { kind: "every_n_hours"; n: number; minute: number }
-  | { kind: "daily"; hour: number; minute: number }
-  | { kind: "weekly"; day: number; hour: number; minute: number }
-  | { kind: "weekdays"; hour: number; minute: number }
-  | { kind: "raw"; text: string }
-
 const DAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
-
-/**
- * 输入：cron 字符串。
- * 输出：常见模式的结构化描述，无法识别时回退 `raw`。
- */
-function parseCronHuman(cron: string): CronHuman {
-  if (parseCronExpression(cron) === null) return { kind: "raw", text: cron }
-  const parts = cron.trim().split(/\s+/)
-  if (parts.length !== 5) return { kind: "raw", text: cron }
-  const [minute = "", hour = "", dayOfMonth = "", month = "", dayOfWeek = ""] = parts
-
-  const everyMin = /^\*\/(\d+)$/.exec(minute)
-  if (minute === "*" && hour === "*" && dayOfMonth === "*" && month === "*" && dayOfWeek === "*") {
-    return { kind: "every_minute", n: 1 }
-  }
-  if (everyMin !== null && hour === "*" && dayOfMonth === "*" && month === "*" && dayOfWeek === "*") {
-    return { kind: "every_minute", n: Number.parseInt(everyMin[1] ?? "1", 10) }
-  }
-
-  if (/^\d+$/.test(minute) && hour === "*" && dayOfMonth === "*" && month === "*" && dayOfWeek === "*") {
-    return { kind: "every_hour", minute: Number.parseInt(minute, 10) }
-  }
-
-  const everyHour = /^\*\/(\d+)$/.exec(hour)
-  if (/^\d+$/.test(minute) && everyHour !== null && dayOfMonth === "*" && month === "*" && dayOfWeek === "*") {
-    return {
-      kind: "every_n_hours",
-      n: Number.parseInt(everyHour[1] ?? "1", 10),
-      minute: Number.parseInt(minute, 10),
-    }
-  }
-
-  if (!/^\d+$/.test(minute) || !/^\d+$/.test(hour)) return { kind: "raw", text: cron }
-  const m = Number.parseInt(minute, 10)
-  const h = Number.parseInt(hour, 10)
-
-  if (dayOfMonth === "*" && month === "*" && dayOfWeek === "*") return { kind: "daily", hour: h, minute: m }
-  if (dayOfMonth === "*" && month === "*" && /^\d$/.test(dayOfWeek)) {
-    return { kind: "weekly", day: Number.parseInt(dayOfWeek, 10) % 7, hour: h, minute: m }
-  }
-  if (dayOfMonth === "*" && month === "*" && dayOfWeek === "1-5") return { kind: "weekdays", hour: h, minute: m }
-
-  return { kind: "raw", text: cron }
-}
 
 /** 输入：小时 + 分钟；输出：`HH:MM`。预期：固定两位，便于工具输出。 */
 function formatTime(hour: number, minute: number): string {
@@ -423,33 +340,45 @@ export type CronCopy = {
  * 预期：和 cronToHuman 同构，只是文案走 i18n。
  */
 export function formatCronHuman(cron: string, copy: CronCopy, days: readonly string[]): string {
-  const human = parseCronHuman(cron)
-  switch (human.kind) {
-    case "every_minute":
-      return human.n === 1 ? copy.everyMinute : copy.everyNMinutes(String(human.n))
-    case "every_hour":
-      return human.minute === 0
-        ? copy.everyHour
-        : copy.everyHourAt(String(human.minute).padStart(2, "0"))
-    case "every_n_hours":
-      return copy.everyNHoursAt(String(human.n), String(human.minute).padStart(2, "0"))
-    case "daily":
-      return copy.daily(formatTime(human.hour, human.minute))
-    case "weekly":
-      return copy.weekly(days[human.day] ?? String(human.day), formatTime(human.hour, human.minute))
-    case "weekdays":
-      return copy.weekdays(formatTime(human.hour, human.minute))
-    case "raw":
-      return human.text
+  if (parseCronExpression(cron) === null) return cron
+  const [minute = "", hour = "", dayOfMonth = "", month = "", dayOfWeek = ""] = cronParts(cron)
+  const isWildDate = dayOfMonth === "*" && month === "*" && dayOfWeek === "*"
+
+  if (minute === "*" && hour === "*" && isWildDate) return copy.everyMinute
+  const everyMin = /^\*\/(\d+)$/.exec(minute)
+  if (everyMin !== null && hour === "*" && isWildDate) {
+    const n = Number.parseInt(everyMin[1] ?? "1", 10)
+    return n === 1 ? copy.everyMinute : copy.everyNMinutes(String(n))
   }
+
+  if (/^\d+$/.test(minute) && hour === "*" && isWildDate) {
+    const m = Number.parseInt(minute, 10)
+    return m === 0 ? copy.everyHour : copy.everyHourAt(String(m).padStart(2, "0"))
+  }
+
+  const everyHour = /^\*\/(\d+)$/.exec(hour)
+  if (/^\d+$/.test(minute) && everyHour !== null && isWildDate) {
+    const n = Number.parseInt(everyHour[1] ?? "1", 10)
+    const m = Number.parseInt(minute, 10)
+    return copy.everyNHoursAt(String(n), String(m).padStart(2, "0"))
+  }
+
+  if (!/^\d+$/.test(minute) || !/^\d+$/.test(hour)) return cron
+  const time = formatTime(Number.parseInt(hour, 10), Number.parseInt(minute, 10))
+  if (isWildDate) return copy.daily(time)
+  if (dayOfMonth === "*" && month === "*" && /^\d$/.test(dayOfWeek)) {
+    const day = Number.parseInt(dayOfWeek, 10) % 7
+    return copy.weekly(days[day] ?? String(day), time)
+  }
+  if (dayOfMonth === "*" && month === "*" && dayOfWeek === "1-5") return copy.weekdays(time)
+  return cron
 }
 
 /** jitter 参数。 */
-export type CronJitterConfig = {
+type CronJitterConfig = {
   readonly recurringFrac: number
   readonly recurringCapMs: number
   readonly oneShotMaxMs: number
-  readonly oneShotFloorMs: number
   readonly oneShotMinuteMod: number
   readonly recurringMaxAgeMs: number
 }
@@ -458,9 +387,8 @@ export const DEFAULT_CRON_JITTER_CONFIG: CronJitterConfig = {
   recurringFrac: 0.1,
   recurringCapMs: 15 * 60 * 1000,
   oneShotMaxMs: 90 * 1000,
-  oneShotFloorMs: 0,
   oneShotMinuteMod: 30,
-  recurringMaxAgeMs: 7 * 24 * 60 * 60 * 1000,
+  recurringMaxAgeMs: 7 * MS_PER_DAY,
 }
 
 /**
@@ -508,7 +436,7 @@ export function oneShotJitteredNextCronRunMs(
   const first = nextCronRunMs(cron, fromMs)
   if (first === null) return null
   if (new Date(first).getMinutes() % cfg.oneShotMinuteMod !== 0) return first
-  const lead = cfg.oneShotFloorMs + jitterFrac(taskId) * (cfg.oneShotMaxMs - cfg.oneShotFloorMs)
+  const lead = jitterFrac(taskId) * cfg.oneShotMaxMs
   const jittered = first - lead
   // 剩余时间不够时宁可准点触发：把触发时刻压到「现在」会让任务一创建就该触发，
   // 重启载入时还会被当成已过期直接丢掉。

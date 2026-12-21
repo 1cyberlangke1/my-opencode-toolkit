@@ -2,13 +2,12 @@ import type { Rpc } from "@opencode/plugin/rpc"
 
 import { RPC_ID } from "./identity.ts"
 import {
-  PanelInputJson,
   PanelOutputJson,
   PanelSubagentDetailJson,
   PanelUpdatedEventJson,
   ToastEventJson,
 } from "./rpc-panel.ts"
-import { ContextTraceInputJson, ContextTraceOutputJson } from "./rpc-trace.ts"
+import { ContextTraceOutputJson } from "./rpc-trace.ts"
 import {
   RuleOpenExternalInputJson,
   RuleOpenExternalOutputJson,
@@ -29,7 +28,6 @@ import {
   ProvidersGetOutputJson,
 } from "./rpc-provider.ts"
 import {
-  SessionDeleteInputJson,
   SessionsListInputJson,
   SessionsListOutputJson,
   SessionsPruneInputJson,
@@ -45,10 +43,8 @@ export type {
   PanelJob,
   PanelSubagent,
   PanelSubagentDetail,
-  ManagedSessionSummary,
   RpcCallOptions,
   SessionsPruneProgressEvent,
-  SessionsPruneResult,
   ToolkitRpcClient,
 } from "./rpc-types.ts"
 
@@ -59,13 +55,20 @@ export type {
  * 并把入参原样返回，没有别的副作用。改成纯字面量后 TUI 产物不再需要运行时导入
  * `@opencode/plugin/rpc`（该模块不在宿主的运行时模块表里，npm 安装后无法解析）。
  */
+const SessionIdInputJson = {
+  type: "object",
+  properties: { sessionID: { type: "string" } },
+  required: ["sessionID"],
+  additionalProperties: false,
+} as const
+
 export const ToolkitRpc: Rpc.PortableDefinition = {
   id: RPC_ID,
   methods: {
     settingsGet: { input: SettingsGetInputJson, output: SettingsJson },
     settingsSet: { input: SettingsSetInputJson, output: SettingsJson },
-    panelGet: { input: PanelInputJson, output: PanelOutputJson },
-    subagentGet: { input: PanelInputJson, output: PanelSubagentDetailJson },
+    panelGet: { input: SessionIdInputJson, output: PanelOutputJson },
+    subagentGet: { input: SessionIdInputJson, output: PanelSubagentDetailJson },
     providersGet: { input: EmptyInputJson, output: ProvidersGetOutputJson },
     providerSave: { input: ProviderSaveInputJson, output: OkResultJson },
     providerDelete: { input: ProviderDeleteInputJson, output: OkResultJson },
@@ -73,9 +76,9 @@ export const ToolkitRpc: Rpc.PortableDefinition = {
     providerModelMatch: { input: ProviderModelMatchInputJson, output: ProviderModelMatchOutputJson },
     availableModelsGet: { input: EmptyInputJson, output: AvailableModelsGetOutputJson },
     sessionsList: { input: SessionsListInputJson, output: SessionsListOutputJson },
-    sessionDelete: { input: SessionDeleteInputJson, output: OkResultJson },
+    sessionDelete: { input: SessionIdInputJson, output: OkResultJson },
     sessionsPrune: { input: SessionsPruneInputJson, output: SessionsPruneOutputJson },
-    contextTraceGet: { input: ContextTraceInputJson, output: ContextTraceOutputJson },
+    contextTraceGet: { input: SessionIdInputJson, output: ContextTraceOutputJson },
     rulesList: { input: EmptyInputJson, output: RulesListOutputJson },
     ruleSave: { input: RuleSaveInputJson, output: RuleSaveOutputJson },
     ruleOpenExternal: { input: RuleOpenExternalInputJson, output: RuleOpenExternalOutputJson },

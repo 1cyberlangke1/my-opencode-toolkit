@@ -12,8 +12,7 @@
 import type { Plugin } from "@opencode/plugin"
 
 import { setBounded } from "../shared/bounded.ts"
-import { asRecord } from "../shared/json.ts"
-import { isSyntheticUserMessage } from "../shared/messages.ts"
+import { asRecord, formatModelRef, parseEpochMs } from "../shared/json.ts"
 import type {
   ContextTraceData,
   TraceEntry,
@@ -26,10 +25,9 @@ import {
   extractTokens,
   extractToolContent,
   extractToolsCatalog,
-  formatModelRef,
+  finiteNumber,
   isSubagentToolName,
   safeJson,
-  toEpochMs,
 } from "./extract.ts"
 
 const MAX_SNAPSHOTS = 64
@@ -103,6 +101,29 @@ export function createTraceRecorder(now: () => number = Date.now): TraceRecorder
         return index
       }
 
+      const pushSimpleEntry = (
+        id: string,
+        turn: number,
+        kind: "system" | "user" | "context",
+        title: string,
+        rawContent: string,
+        previewSource: string,
+        startedAt: number | undefined,
+      ): void => {
+        pushEntry({
+          id,
+          turn,
+          step: 0,
+          kind,
+          lane: 0,
+          title,
+          preview: collapsePreview(previewSource),
+          rawContent,
+          ...(startedAt !== undefined ? { startedAt } : {}),
+          status: "completed",
+        })
+      }
+
       // 1. 初始系统提示词（优先使用 context 钩子捕获的真实系统提示词）
       if (snapshot !== undefined && snapshot.systemTexts.length > 0) {
         const joined = snapshot.systemTexts.join("\n\n---\n\n")
@@ -136,31 +157,17 @@ export function createTraceRecorder(now: () => number = Date.now): TraceRecorder
 
         const id = typeof msg["id"] === "string" ? msg["id"] : `msg:${String(entries.length)}`
         const timeRec = asRecord(msg["time"])
-        const createdAt = toEpochMs(timeRec?.["created"])
-        const completedAt = toEpochMs(timeRec?.["completed"])
+        const createdAt = parseEpochMs(timeRec?.["created"])
+        const completedAt = parseEpochMs(timeRec?.["completed"])
 
         if (type === "system") {
           const text = typeof msg["text"] === "string" ? msg["text"] : safeJson(msg)
-          pushEntry({
-            id,
-            turn: currentTurn,
-            step: 0,
-            kind: "system",
-            lane: 0,
-            title: "System",
-            preview: collapsePreview(text),
-            rawContent: text,
-            ...(createdAt !== undefined ? { startedAt: createdAt } : {}),
-            status: "completed",
-          })
+          pushSimpleEntry(id, currentTurn, "system", "System", text, text, createdAt)
           continue
         }
 
         if (type === "user" || type === "media-user") {
-          const metadata = asRecord(msg["metadata"])
-          const isSynthetic =
-            msg["synthetic"] === true ||
-            isSyntheticUserMessage({ type: "user", ...(metadata !== undefined ? { metadata } : {}) })
+          const isSynthetic = msg["synthetic"] === true
           const text = typeof msg["text"] === "string" ? msg["text"] : ""
           const files = Array.isArray(msg["files"]) ? msg["files"] : []
           const rawParts = [text]
@@ -170,33 +177,11 @@ export function createTraceRecorder(now: () => number = Date.now): TraceRecorder
           const rawContent = rawParts.filter((s) => s.length > 0).join("\n")
 
           if (isSynthetic) {
-            pushEntry({
-              id,
-              turn: Math.max(1, currentTurn),
-              step: 0,
-              kind: "context",
-              lane: 0,
-              title: "Context",
-              preview: collapsePreview(text || rawContent),
-              rawContent,
-              ...(createdAt !== undefined ? { startedAt: createdAt } : {}),
-              status: "completed",
-            })
+            pushSimpleEntry(id, Math.max(1, currentTurn), "context", "Context", rawContent, text || rawContent, createdAt)
           } else {
             currentTurn += 1
             stepInTurn = 0
-            pushEntry({
-              id,
-              turn: currentTurn,
-              step: 0,
-              kind: "user",
-              lane: 0,
-              title: "User",
-              preview: collapsePreview(text || rawContent),
-              rawContent,
-              ...(createdAt !== undefined ? { startedAt: createdAt } : {}),
-              status: "completed",
-            })
+            pushSimpleEntry(id, currentTurn, "user", "User", rawContent, text || rawContent, createdAt)
           }
           continue
         }
@@ -209,18 +194,7 @@ export function createTraceRecorder(now: () => number = Date.now): TraceRecorder
               : type === "shell"
                 ? "Shell Context"
                 : "Context"
-          pushEntry({
-            id,
-            turn: Math.max(1, currentTurn),
-            step: 0,
-            kind: "context",
-            lane: 0,
-            title: label,
-            preview: collapsePreview(text),
-            rawContent: text,
-            ...(createdAt !== undefined ? { startedAt: createdAt } : {}),
-            status: "completed",
-          })
+          pushSimpleEntry(id, Math.max(1, currentTurn), "context", label, text, text, createdAt)
           continue
         }
 
@@ -248,8 +222,8 @@ export function createTraceRecorder(now: () => number = Date.now): TraceRecorder
             } else if (pRec["type"] === "reasoning" && typeof pRec["text"] === "string") {
               reasoningParts.push(pRec["text"])
               const rTime = asRecord(pRec["time"])
-              const rStart = toEpochMs(rTime?.["created"])
-              const rEnd = toEpochMs(rTime?.["completed"])
+              const rStart = parseEpochMs(rTime?.["created"])
+              const rEnd = parseEpochMs(rTime?.["completed"])
               if (rStart !== undefined && rEnd !== undefined && rEnd >= rStart) {
                 reasoningMs += rEnd - rStart
               }
@@ -266,7 +240,7 @@ export function createTraceRecorder(now: () => number = Date.now): TraceRecorder
           const isError = errRec !== undefined || finish === "error"
           const status: TraceEntryStatus = isError ? "error" : completedAt !== undefined || finish !== undefined ? "completed" : "running"
           const tokens = extractTokens(msg["tokens"])
-          const cost = typeof msg["cost"] === "number" && Number.isFinite(msg["cost"]) ? msg["cost"] : undefined
+          const cost = finiteNumber(msg["cost"])
           const durationMs =
             createdAt !== undefined && completedAt !== undefined && completedAt >= createdAt
               ? completedAt - createdAt
@@ -336,8 +310,8 @@ export function createTraceRecorder(now: () => number = Date.now): TraceRecorder
                   : ""
             const outputRaw = toolStatus === "error" ? (errText || outputFromContent) : outputFromContent
             const tTime = asRecord(tp["time"]) ?? asRecord(state?.["time"])
-            const tCreated = toEpochMs(tTime?.["created"]) ?? createdAt
-            const tCompleted = toEpochMs(tTime?.["completed"])
+            const tCreated = parseEpochMs(tTime?.["created"]) ?? createdAt
+            const tCompleted = parseEpochMs(tTime?.["completed"])
             const tDuration =
               tCreated !== undefined && tCompleted !== undefined && tCompleted >= tCreated
                 ? tCompleted - tCreated
@@ -389,7 +363,7 @@ export function createTraceRecorder(now: () => number = Date.now): TraceRecorder
           const model = formatModelRef(msg["model"])
           if (model !== undefined) latestModel = model
           const tokens = extractTokens(msg["tokens"])
-          const cost = typeof msg["cost"] === "number" && Number.isFinite(msg["cost"]) ? msg["cost"] : undefined
+          const cost = finiteNumber(msg["cost"])
           const reason = typeof msg["reason"] === "string" ? msg["reason"] : undefined
           const title = reason !== undefined ? `Compaction (${reason})` : "Compaction"
 
@@ -420,18 +394,7 @@ export function createTraceRecorder(now: () => number = Date.now): TraceRecorder
             : typeof msg["summary"] === "string" && msg["summary"].length > 0
               ? msg["summary"]
               : safeJson(msg)
-        pushEntry({
-          id,
-          turn: Math.max(0, currentTurn),
-          step: 0,
-          kind: "context",
-          lane: 0,
-          title: type.length > 0 ? type : "Context",
-          preview: collapsePreview(fallbackText),
-          rawContent: fallbackText,
-          ...(createdAt !== undefined ? { startedAt: createdAt } : {}),
-          status: "completed",
-        })
+        pushSimpleEntry(id, Math.max(0, currentTurn), "context", type.length > 0 ? type : "Context", fallbackText, fallbackText, createdAt)
       }
 
       const sessionRec = asRecord(session)

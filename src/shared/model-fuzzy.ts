@@ -8,6 +8,8 @@
  *       与轻微拼写差异，同时通过版本护栏阻止跨代误匹配（如 deepseek-v3 / r1 不误命 deepseek-v4）。
  */
 
+import { setBounded } from "./bounded.ts"
+
 /** Levenshtein 双行缓冲（模块级复用，热路径零逐次分配）。 */
 let levPrev: Uint16Array = new Uint16Array(0)
 let levCurr: Uint16Array = new Uint16Array(0)
@@ -33,28 +35,18 @@ function levenshteinDistance(s1: string, s2: string, maxDist?: number): number {
   if (s2.length === 0) return s1.length
   if (maxDist !== undefined && Math.abs(s1.length - s2.length) > maxDist) return maxDist + 1
 
-  if (s1.length > 65_000 || s2.length > 65_000) {
-    let prevRow: number[] = Array.from({ length: s1.length + 1 }, (_, i) => i)
-    for (let j = 1; j <= s2.length; j += 1) {
-      const nextRow: number[] = [j]
-      let rowMin = j
-      for (let i = 1; i <= s1.length; i += 1) {
-        const p = prevRow[i - 1] ?? 0
-        const cost =
-          s1[i - 1] === s2[j - 1] ? p : Math.min(p + 1, (nextRow[i - 1] ?? 0) + 1, (prevRow[i] ?? 0) + 1)
-        nextRow.push(cost)
-        if (cost < rowMin) rowMin = cost
-      }
-      if (maxDist !== undefined && rowMin > maxDist) return maxDist + 1
-      prevRow = nextRow
-    }
-    return prevRow[s1.length] ?? s1.length
-  }
-
   const width = s1.length + 1
-  ensureLevCapacity(width)
-  let prev = levPrev
-  let curr = levCurr
+  const useWide = s1.length > 65_535 || s2.length > 65_535
+  let prev: Uint16Array | Int32Array
+  let curr: Uint16Array | Int32Array
+  if (useWide) {
+    prev = new Int32Array(width)
+    curr = new Int32Array(width)
+  } else {
+    ensureLevCapacity(width)
+    prev = levPrev
+    curr = levCurr
+  }
   for (let i = 0; i < width; i += 1) prev[i] = i
   for (let j = 1; j <= s2.length; j += 1) {
     curr[0] = j
@@ -70,16 +62,20 @@ function levenshteinDistance(s1: string, s2: string, maxDist?: number): number {
       if (cell < rowMin) rowMin = cell
     }
     if (maxDist !== undefined && rowMin > maxDist) {
-      levPrev = prev
-      levCurr = curr
+      if (!useWide) {
+        levPrev = prev as Uint16Array
+        levCurr = curr as Uint16Array
+      }
       return maxDist + 1
     }
     const swap = prev
     prev = curr
     curr = swap
   }
-  levPrev = prev
-  levCurr = curr
+  if (!useWide) {
+    levPrev = prev as Uint16Array
+    levCurr = curr as Uint16Array
+  }
   return prev[s1.length] ?? s1.length
 }
 
@@ -105,14 +101,14 @@ export function similarityScoreLower(s1: string, s2: string, minScore?: number, 
   if (s1.includes(s2) || s2.includes(s1)) {
     const minLen = Math.min(s1.length, s2.length)
     const maxLen = Math.max(s1.length, s2.length)
-    return Math.max(0.7, minLen / maxLen + 0.25)
+    return Math.min(1, Math.max(0.7, minLen / maxLen + 0.25))
   }
 
   // 去除非字母数字比较：如 "deepseek-v3" 与 "deepseekv3"
   const strip1 = preStrip1 ?? s1.replace(/[^a-z0-9]/g, "")
   const strip2 = preStrip2 ?? s2.replace(/[^a-z0-9]/g, "")
   if (strip1 === strip2 && strip1.length > 0) return 0.95
-  if (strip1.includes(strip2) || strip2.includes(strip1)) {
+  if (strip1.length > 0 && strip2.length > 0 && (strip1.includes(strip2) || strip2.includes(strip1))) {
     return 0.8
   }
 
@@ -141,13 +137,17 @@ const DATE_SUFFIX_RE = /^\d{4,8}$/
 /** 含数字的标识 token（用于防止编辑距离把不同版本号混为一谈）。 */
 const HAS_DIGIT_RE = /\d/
 
-/** 输入：原始模型名；输出：小写字母数字分词数组。 */
-function tokenizeModelName(raw: string): readonly string[] {
-  return raw
-    .toLowerCase()
-    .trim()
-    .split(/[^a-z0-9]+/)
-    .filter((token) => token.length > 0)
+function tokenizeLowerTrimmed(value: string): readonly string[] {
+  const parts = value.split(/[^a-z0-9]+/)
+  let write = 0
+  for (const token of parts) {
+    if (token.length > 0) {
+      parts[write] = token
+      write += 1
+    }
+  }
+  parts.length = write
+  return parts
 }
 
 type CanonicalMeta = {
@@ -164,7 +164,7 @@ const canonicalMetaCache = new Map<string, CanonicalMeta>()
 function getCanonicalMeta(canonRaw: string): CanonicalMeta {
   const cached = canonicalMetaCache.get(canonRaw)
   if (cached !== undefined) return cached
-  const tokens = tokenizeModelName(canonRaw)
+  const tokens = tokenizeLowerTrimmed(canonRaw)
   const meta: CanonicalMeta = {
     tokens,
     compact: tokens.join(""),
@@ -172,11 +172,7 @@ function getCanonicalMeta(canonRaw: string): CanonicalMeta {
     versions: tokens.filter((token) => SERIES_VERSION_RE.test(token)),
     numeric: tokens.filter((token) => HAS_DIGIT_RE.test(token)),
   }
-  if (canonicalMetaCache.size >= CANONICAL_META_CACHE_MAX) {
-    const oldest = canonicalMetaCache.keys().next().value
-    if (oldest !== undefined) canonicalMetaCache.delete(oldest)
-  }
-  canonicalMetaCache.set(canonRaw, meta)
+  setBounded(canonicalMetaCache, canonRaw, meta, CANONICAL_META_CACHE_MAX)
   return meta
 }
 
@@ -200,19 +196,6 @@ type VariantMeta = {
   readonly compact: string
   versions: readonly string[] | undefined
   core: string | undefined
-}
-
-function tokenizeLowerTrimmed(variant: string): readonly string[] {
-  const parts = variant.split(/[^a-z0-9]+/)
-  let write = 0
-  for (const token of parts) {
-    if (token.length > 0) {
-      parts[write] = token
-      write += 1
-    }
-  }
-  parts.length = write
-  return parts
 }
 
 function buildVariantMeta(variant: string): VariantMeta | null {
@@ -254,24 +237,40 @@ function matchVariantWithCanonical(variant: VariantMeta, meta: CanonicalMeta): b
   const cNumeric = meta.numeric
   const vTokens = variant.tokens
 
-  // 1. 紧凑无符号精确匹配，或多段标准名的紧凑子串匹配（如 deepseek-v41-flash-free ↔ deepseek-v4.1-flash）
+  // 1. 紧凑无符号精确匹配（优先兼容 deepseek-v41-flash ↔ deepseek-v4.1-flash）
   if (variant.compact === cCompact) return true
-  if (cTokens.length >= 2 && variant.compact.includes(cCompact)) return true
 
-  // 版本护栏：双方都带显式代际版本（v3 / v4 / r1）时必须一致
+  // 2. 多段标准名的紧凑子串匹配（要求无冲突代际且数字结尾后继非数字，防止 gpt-4 误命中 gpt-40 或 v4-flash-v3）
+  if (cTokens.length >= 2) {
+    const idx = variant.compact.indexOf(cCompact)
+    if (idx !== -1) {
+      const nextChar = variant.compact[idx + cCompact.length]
+      const endsDigit = /[0-9]$/.test(cCompact)
+      const conflictingVersion =
+        cVersions.length > 0
+          ? getVariantVersions(variant).some((vv) => !cVersions.includes(vv) && !cCompact.includes(vv))
+          : getVariantVersions(variant).length > 0
+      if (!conflictingVersion && (!endsDigit || nextChar === undefined || !/[0-9]/.test(nextChar))) return true
+    }
+  }
+
+  // 版本护栏：双方都带显式代际版本（v3 / v4 / r1）时必须一致；无版本多段标准名不得匹配带显式代际版本的候选
   if (cVersions.length > 0) {
     const vVersions = getVariantVersions(variant)
     if (vVersions.length > 0) {
       for (const cv of cVersions) {
         if (!vVersions.includes(cv)) return false
       }
+      for (const vv of vVersions) {
+        if (!cVersions.includes(vv)) return false
+      }
     }
+  } else if (cTokens.length >= 2 && getVariantVersions(variant).length > 0) {
+    return false
   }
 
   // 2. 有序分词匹配：兼容分隔符、空格、Free/日期后缀与中间小版本号（如 deepseek-v4.2-flash 命中 deepseek-v4-flash）
   let cursor = 0
-  let firstMatched = -1
-  let lastMatched = -1
   let allMatched = true
   for (const token of cTokens) {
     const idx = vTokens.indexOf(token, cursor)
@@ -279,22 +278,12 @@ function matchVariantWithCanonical(variant: VariantMeta, meta: CanonicalMeta): b
       allMatched = false
       break
     }
-    if (firstMatched === -1) firstMatched = idx
-    lastMatched = idx
     cursor = idx + 1
   }
   if (allMatched) {
-    // 无版本标准名（如 deepseek-flash）不得跨越候选里的显式版本词（避免 deepseek-v3-flash 误命中）
-    if (cTokens.length >= 2 && cVersions.length === 0 && firstMatched >= 0 && lastMatched > firstMatched) {
-      let skippedHasVersion = false
-      for (let i = firstMatched + 1; i < lastMatched; i += 1) {
-        const token = vTokens[i]
-        if (token !== undefined && SERIES_VERSION_RE.test(token)) {
-          skippedHasVersion = true
-          break
-        }
-      }
-      if (!skippedHasVersion) return true
+    // 无版本多段标准名（如 deepseek-flash）不得匹配带显式代际版本词的候选（如 deepseek-v3-flash / deepseek-flash-v3）
+    if (cTokens.length >= 2 && cVersions.length === 0) {
+      if (getVariantVersions(variant).length === 0) return true
     } else {
       return true
     }
@@ -306,7 +295,14 @@ function matchVariantWithCanonical(variant: VariantMeta, meta: CanonicalMeta): b
       if (!vTokens.includes(num)) return false
     }
     const vCore = getVariantCore(variant)
-    if (similarityScoreLower(vCore, meta.core, 0.85) >= 0.85) return true
+    const maxLen = Math.max(vCore.length, meta.core.length)
+    if (maxLen > 0) {
+      const maxDist = Math.floor(maxLen * 0.15)
+      if (Math.abs(vCore.length - meta.core.length) <= maxDist) {
+        const dist = levenshteinDistance(vCore, meta.core, maxDist)
+        if (1 - dist / maxLen >= 0.85) return true
+      }
+    }
   }
 
   return false
@@ -324,34 +320,6 @@ function buildCandidateVariants(candRaw: string): readonly VariantMeta[] {
   }
   const single = buildVariantMeta(candRaw)
   return single !== null ? [single] : []
-}
-
-/**
- * 判断候选模型串是否模糊命中某个标准模型名。
- *
- * 输入：候选字符串（model.id 或展示名）与标准模型名（canonical）。
- * 输出：是否命中。
- * 预期：1) 无符号压缩一致或包含（多段标准名，如 deepseek-v41-flash ↔ deepseek-v4.1-flash）；
- *       2) 版本护栏通过后，标准名各分词按序命中候选分词（且无版本标准名不跨越版本词，如 deepseek-v3-flash 不命 deepseek-flash）；
- *       3) 编辑距离兜底（核心串 similarityScore >= 0.85 且所有含数字分词一致，容忍轻微拼写差异但绝不跨代误判）。
- */
-export function fuzzyMatchCanonicalModel(candidate: string, canonical: string): boolean {
-  const candRaw = candidate.toLowerCase().trim()
-  const canonRaw = canonical.toLowerCase().trim()
-  if (candRaw.length === 0 || canonRaw.length === 0) return false
-
-  const meta = getCanonicalMeta(canonRaw)
-  if (meta.tokens.length === 0) return false
-
-  const slashIdx = candRaw.lastIndexOf("/")
-  if (slashIdx >= 0 && slashIdx < candRaw.length - 1) {
-    const tail = buildVariantMeta(candRaw.slice(slashIdx + 1))
-    if (tail !== null && matchVariantWithCanonical(tail, meta)) return true
-    const full = buildVariantMeta(candRaw)
-    return full !== null && matchVariantWithCanonical(full, meta)
-  }
-  const single = buildVariantMeta(candRaw)
-  return single !== null && matchVariantWithCanonical(single, meta)
 }
 
 /**

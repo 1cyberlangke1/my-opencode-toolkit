@@ -1,13 +1,13 @@
 /**
- * 子代理模型白名单多选弹窗。
+ * 子代理模型白名单多选弹窗（支持思考强度 `#variant` 展开选择、全选、反选）。
  *
  * 输入：TUI 上下文、文案、当前可用模型列表与已选模型白名单。
  * 输出：Promise<readonly string[] | undefined>（确认保存返回新列表，取消返回 undefined）。
  * 预期：
- *   - 已选模型置顶展示，支持 Tab 在「全部 / 仅看已选」间切换；
- *   - 窗口化渲染（只挂载当前视口行），500+ 模型下搜索/翻页零卡顿，键盘光标自动滚动跟随；
- *   - 支持 ↑↓ / PageUp / PageDown 移动、Enter / 鼠标单击勾选、Ctrl+A 全选/反选当前筛选、
- *     一键清理已下架不可用模型、一键清空、Ctrl+S / 保存按钮落盘。
+ *   - 已选模型（含部分选思考强度的模型）置顶展示，支持 Tab 在「全部 / 仅看已选」间切换；
+ *   - 带思考强度的模型勾选时默认全选（规范保存为 `provider/model`），可按 →/← 或点击右侧悬浮徽章展开逐项调整；
+ *   - 窗口化渲染（只挂载当前视口行），500+ 模型下搜索/翻页零卡顿，键盘光标与滚轮自动滚动跟随；
+ *   - 支持全选（Ctrl+A / 按钮）、反选（Ctrl+I / 按钮）、清理不可用、清空、保存，全控件统一悬浮变色。
  */
 
 import type { Context } from "@opencode/plugin/tui/context"
@@ -15,115 +15,36 @@ import { createMemo, createSignal, For, Show } from "solid-js"
 
 import type { Messages } from "../../i18n/index.ts"
 import type { AvailableModelInfo } from "../../shared/rpc.ts"
+import { clampViewportOffset } from "../layout.ts"
 import { DialogButton, DialogShell, DialogText, runUnifiedDialog } from "./dialog-shell.tsx"
-import { displayWidth, fitSingleLine } from "./ui-kit.tsx"
-import { HoverButton, SearchBar } from "./ui-primitives.tsx"
+import {
+  buildSubagentModelPickerItems,
+  buildVisiblePickerRows,
+  filterSubagentModelItems,
+  getModelSelectionState,
+  invertFilteredModels,
+  toggleFilteredModels,
+  toggleModelVariant,
+  toggleSelectedModel,
+} from "./subagent-models-helpers.ts"
+import { ModelWithVariantsRow, VariantOptionRow } from "./subagent-models-rows.tsx"
+import { displayWidth } from "./ui-kit.tsx"
+import { DialogEmptyRow, DialogOptionRow, HoverButton, SearchBar, wheelScrollHandler } from "./ui-primitives.tsx"
 
-export type SubagentModelPickerItem = {
-  readonly ref: string
-  readonly detail: string
-  readonly unavailable?: boolean
+export {
+  buildSubagentModelPickerItems,
+  clampViewportOffset,
+  getModelSelectionState,
+  invertFilteredModels,
+  toggleFilteredModels,
+  toggleModelVariant,
+  toggleSelectedModel,
 }
 
-export type SubagentModelsDialogOptions = {
+type SubagentModelsDialogOptions = {
   readonly copy: Messages
   readonly availableModels: readonly AvailableModelInfo[]
   readonly selected: readonly string[]
-}
-
-/**
- * 输入：当前可用模型列表 + 已保存的白名单模型。
- * 输出：合并去重后的多选列表；初始已选模型置顶（包含已下架的不可用条目），方便一眼核对与清理。
- */
-export function buildSubagentModelPickerItems(
-  availableModels: readonly AvailableModelInfo[],
-  selected: readonly string[],
-  unavailableLabel: string,
-): readonly SubagentModelPickerItem[] {
-  const initialSelectedSet = new Set(
-    selected.map((raw) => raw.trim().toLowerCase()).filter((item) => item.length > 0),
-  )
-  const selectedItems: SubagentModelPickerItem[] = []
-  const unselectedItems: SubagentModelPickerItem[] = []
-  const seen = new Set<string>()
-
-  for (const model of availableModels) {
-    const ref = `${model.providerID}/${model.id}`
-    const lower = ref.toLowerCase()
-    if (seen.has(lower)) continue
-    seen.add(lower)
-    const detail = model.name.length > 0 && model.name !== model.id ? model.name : ""
-    const item: SubagentModelPickerItem = { ref, detail }
-    if (initialSelectedSet.has(lower)) selectedItems.push(item)
-    else unselectedItems.push(item)
-  }
-
-  for (const raw of selected) {
-    const trimmed = raw.trim()
-    if (trimmed.length === 0) continue
-    const lower = trimmed.toLowerCase()
-    if (seen.has(lower)) continue
-    seen.add(lower)
-    selectedItems.push({ ref: trimmed, detail: unavailableLabel, unavailable: true })
-  }
-
-  return [...selectedItems, ...unselectedItems]
-}
-
-/**
- * 输入：当前已选集合 + 目标模型引用。
- * 输出：切换后的新集合（大小写不敏感匹配，保留原大小写）。
- */
-export function toggleSelectedModel(current: readonly string[], ref: string): readonly string[] {
-  const targetLower = ref.toLowerCase()
-  const exists = current.some((item) => item.toLowerCase() === targetLower)
-  if (exists) {
-    return current.filter((item) => item.toLowerCase() !== targetLower)
-  }
-  return [...current, ref]
-}
-
-/**
- * 输入：当前已选集合 + 当前筛选命中的模型引用列表。
- * 输出：若筛选结果已全部选中则全部取消选中，否则全部加入选中（不影响筛选外的其它已选项）。
- */
-export function toggleFilteredModels(
-  current: readonly string[],
-  filteredRefs: readonly string[],
-): readonly string[] {
-  if (filteredRefs.length === 0) return current
-  const currentSet = new Set(current.map((item) => item.toLowerCase()))
-  const allChecked = filteredRefs.every((ref) => currentSet.has(ref.toLowerCase()))
-  if (allChecked) {
-    const removeSet = new Set(filteredRefs.map((ref) => ref.toLowerCase()))
-    return current.filter((item) => !removeSet.has(item.toLowerCase()))
-  }
-  const next = [...current]
-  for (const ref of filteredRefs) {
-    const lower = ref.toLowerCase()
-    if (!currentSet.has(lower)) {
-      currentSet.add(lower)
-      next.push(ref)
-    }
-  }
-  return next
-}
-
-/**
- * 输入：目标光标、当前窗口偏移、列表总数与视口行数。
- * 输出：保证光标落在可见窗口内的新偏移量。
- */
-export function clampViewportOffset(
-  cursor: number,
-  offset: number,
-  total: number,
-  viewportSize: number,
-): number {
-  const maxOffset = Math.max(0, total - viewportSize)
-  let next = Math.max(0, Math.min(offset, maxOffset))
-  if (cursor < next) next = cursor
-  else if (cursor >= next + viewportSize) next = cursor - viewportSize + 1
-  return Math.max(0, Math.min(next, maxOffset))
 }
 
 /** 打开子代理允许模型多选弹窗。 */
@@ -151,29 +72,24 @@ export function showSubagentModelsDialog(
       const [hoveredIdx, setHoveredIdx] = createSignal<number | undefined>(undefined)
       const [query, setQuery] = createSignal("")
       const [onlySelected, setOnlySelected] = createSignal(false)
+      const [expandedKeys, setExpandedKeys] = createSignal<ReadonlySet<string>>(new Set())
       const theme = () => context.theme
 
-      const selectedSet = createMemo(() => new Set(selected().map((item) => item.toLowerCase())))
       const unavailableSelectedCount = createMemo(
-        () => selected().filter((item) => unavailableSet.has(item.toLowerCase())).length,
+        () => selected().filter((item) => unavailableSet.has(item.trim().toLowerCase())).length,
       )
 
-      const filtered = createMemo(() => {
-        const needle = query().trim().toLowerCase()
-        const activeSelected = selectedSet()
-        const filterSelected = onlySelected()
-        return allItems.filter((item) => {
-          if (filterSelected && !activeSelected.has(item.ref.toLowerCase())) return false
-          if (needle.length === 0) return true
-          return item.ref.toLowerCase().includes(needle) || item.detail.toLowerCase().includes(needle)
-        })
-      })
+      const filteredItems = createMemo(() =>
+        filterSubagentModelItems(allItems, selected(), query(), onlySelected()),
+      )
+
+      const visibleRows = createMemo(() => buildVisiblePickerRows(filteredItems(), expandedKeys()))
 
       const listHeight = () =>
-        Math.max(1, Math.min(Math.max(1, filtered().length), Math.max(4, context.renderer.height - 14)))
+        Math.max(1, Math.min(Math.max(1, visibleRows().length), Math.max(4, context.renderer.height - 14)))
 
       const moveTo = (nextCursor: number) => {
-        const total = filtered().length
+        const total = visibleRows().length
         const clamped = Math.max(0, Math.min(Math.max(0, total - 1), nextCursor))
         setCursor(clamped)
         setScrollOffset((prev) => clampViewportOffset(clamped, prev, total, listHeight()))
@@ -184,10 +100,57 @@ export function showSubagentModelsDialog(
       const pageUp = () => { moveTo(cursor() - Math.max(1, listHeight() - 1)) }
       const pageDown = () => { moveTo(cursor() + Math.max(1, listHeight() - 1)) }
 
+      const clampCursor = () => {
+        const total = visibleRows().length
+        const next = Math.max(0, Math.min(Math.max(0, total - 1), cursor()))
+        if (next !== cursor()) setCursor(next)
+        setScrollOffset((prev) => clampViewportOffset(next, prev, total, listHeight()))
+      }
+
+      const setExpanded = (key: string, open: boolean) => {
+        setExpandedKeys((prev) => {
+          if (prev.has(key) === open) return prev
+          const next = new Set(prev)
+          if (open) next.add(key)
+          else next.delete(key)
+          return next
+        })
+        clampCursor()
+      }
+
+      const toggleExpandByKey = (key: string) => {
+        setExpanded(key, !expandedKeys().has(key))
+      }
+
+      const expandCurrent = () => {
+        const row = visibleRows()[cursor()]
+        if (row?.kind !== "model") return
+        if ((row.item.variants?.length ?? 0) === 0) return
+        setExpanded(row.key, true)
+      }
+
+      const collapseCurrent = () => {
+        const row = visibleRows()[cursor()]
+        if (row === undefined) return
+        if (row.kind === "variant") {
+          const parentKey = row.parentRef.toLowerCase()
+          const parentIdx = visibleRows().findIndex((r) => r.kind === "model" && r.key === parentKey)
+          setExpanded(parentKey, false)
+          if (parentIdx >= 0) moveTo(parentIdx)
+          return
+        }
+        if (expandedKeys().has(row.key)) setExpanded(row.key, false)
+      }
+
       const toggleAt = (index: number) => {
-        const item = filtered()[index]
-        if (item === undefined) return
-        setSelected((prev) => toggleSelectedModel(prev, item.ref))
+        const row = visibleRows()[index]
+        if (row === undefined) return
+        if (row.kind === "model") {
+          setSelected((prev) => toggleSelectedModel(prev, row.item.ref, row.item.variants))
+        } else {
+          setSelected((prev) => toggleModelVariant(prev, row.parentRef, row.variant, row.allVariants))
+        }
+        clampCursor()
       }
 
       const toggleFilterMode = () => {
@@ -197,24 +160,34 @@ export function showSubagentModelsDialog(
       }
 
       const toggleAllFiltered = () => {
-        const refs = filtered().map((item) => item.ref)
-        setSelected((prev) => toggleFilteredModels(prev, refs))
+        setSelected((prev) => toggleFilteredModels(prev, filteredItems()))
+        clampCursor()
+      }
+
+      const invertAllFiltered = () => {
+        setSelected((prev) => invertFilteredModels(prev, filteredItems()))
+        clampCursor()
       }
 
       const pruneUnavailable = () => {
-        setSelected((prev) => prev.filter((item) => !unavailableSet.has(item.toLowerCase())))
+        setSelected((prev) => prev.filter((item) => !unavailableSet.has(item.trim().toLowerCase())))
+        clampCursor()
       }
 
       const save = () => { finish([...selected()]) }
 
+      const allFilteredSelected = createMemo(() => {
+        const list = filteredItems()
+        if (list.length === 0) return false
+        const current = selected()
+        return list.every((item) => getModelSelectionState(current, item.ref, item.variants).status === "all")
+      })
+
       const visibleWindow = createMemo(() => {
-        const list = filtered()
+        const list = visibleRows()
         const height = listHeight()
         const offset = clampViewportOffset(cursor(), scrollOffset(), list.length, height)
-        return {
-          offset,
-          items: list.slice(offset, offset + height),
-        }
+        return { offset, items: list.slice(offset, offset + height) }
       })
 
       bindModal((dialogCopy) => [
@@ -222,22 +195,25 @@ export function showSubagentModelsDialog(
         ["down", dialogCopy.keyDown, moveDown],
         ["pageup", dialogCopy.keyUp, pageUp],
         ["pagedown", dialogCopy.keyDown, pageDown],
+        ["right", copy.menu.subagentModelGuardExpandKey, expandCurrent],
+        ["left", copy.menu.subagentModelGuardExpandKey, collapseCurrent],
         ["tab", copy.menu.subagentModelGuardFilterSelected, toggleFilterMode],
         ["ctrl+a", copy.menu.subagentModelGuardToggleAllKey, toggleAllFiltered],
+        ["ctrl+i", copy.menu.subagentModelGuardInvertKey, invertAllFiltered],
         ["enter", copy.menu.subagentModelGuardToggleKey, () => { toggleAt(cursor()); }],
         ["ctrl+s", copy.menu.subagentModelGuardSave, save],
         ["escape", dialogCopy.keyClose, () => { finish(undefined); }],
       ])
 
       const countSummary = () => {
-        const list = filtered()
+        const list = visibleRows()
         const height = listHeight()
         if (list.length > height) {
           const start = visibleWindow().offset + 1
           const end = Math.min(list.length, visibleWindow().offset + height)
           return `${String(start)}-${String(end)}/${String(list.length)}`
         }
-        return `${String(list.length)}/${String(allItems.length)}`
+        return `${String(filteredItems().length)}/${String(allItems.length)}`
       }
 
       return (
@@ -259,74 +235,122 @@ export function showSubagentModelsDialog(
               setScrollOffset(0)
             }}
             rightExtra={
-              <HoverButton
-                context={context}
-                label={`[${onlySelected() ? copy.menu.subagentModelGuardFilterSelected : copy.menu.subagentModelGuardFilterAll}]`}
-                active={onlySelected()}
-                idleBg={theme().background.raised.high}
-                onPress={toggleFilterMode}
-              />
+              <box flexDirection="row" gap={1} flexShrink={0}>
+                <HoverButton
+                  context={context}
+                  label={`[${onlySelected() ? copy.menu.subagentModelGuardFilterSelected : copy.menu.subagentModelGuardFilterAll}]`}
+                  active={onlySelected()}
+                  idleBg={theme().background.raised.high}
+                  onPress={toggleFilterMode}
+                />
+                <HoverButton
+                  context={context}
+                  label={`[${copy.menu.subagentModelGuardSelectAll}]`}
+                  active={allFilteredSelected()}
+                  idleBg={theme().background.raised.high}
+                  onPress={toggleAllFiltered}
+                />
+                <HoverButton
+                  context={context}
+                  label={`[${copy.menu.subagentModelGuardInvert}]`}
+                  idleBg={theme().background.raised.high}
+                  onPress={invertAllFiltered}
+                />
+              </box>
             }
             countText={countSummary()}
-            countEmpty={filtered().length === 0}
+            countEmpty={visibleRows().length === 0}
           />
-          <box flexDirection="column" height={listHeight()} width="100%" flexShrink={1}>
+          <box
+            flexDirection="column"
+            height={listHeight()}
+            width="100%"
+            flexShrink={1}
+            onMouseScroll={wheelScrollHandler((delta) => { moveTo(cursor() + delta) })}
+          >
             <Show
-              when={filtered().length > 0}
-              fallback={
-                <box width="100%" height={1} paddingLeft={1} paddingRight={1} backgroundColor={theme().background.base}>
-                  <text fg={theme().text.muted} wrapMode="none" selectable={false}>
-                    {`  ${allItems.length === 0 ? copy.menu.subagentModelGuardEmpty : dk().emptySearch}`}
-                  </text>
-                </box>
-              }
+              when={visibleRows().length > 0}
+              fallback={<DialogEmptyRow theme={theme} text={allItems.length === 0 ? copy.menu.subagentModelGuardEmpty : dk().emptySearch} />}
             >
               <For each={visibleWindow().items}>
-                {(item, localIdx) => {
+                {(row, localIdx) => {
                   const absoluteIdx = () => visibleWindow().offset + localIdx()
                   const active = () => absoluteIdx() === cursor()
                   const hovered = () => hoveredIdx() === absoluteIdx()
-                  const highlighted = () => active() || hovered()
-                  const checked = () => selectedSet().has(item.ref.toLowerCase())
-                  const maxDetailCols = Math.max(8, width() - 2 - displayWidth(item.ref) - 12)
-                  const markerFg = () =>
-                    active()
-                      ? theme().text.feedback.success.base
-                      : hovered()
-                        ? theme().text.feedback.info.base
-                        : theme().text.muted
-                  const checkFg = () =>
-                    checked() ? theme().text.feedback.success.base : theme().text.muted
-                  const titleFg = () =>
-                    item.unavailable === true ? theme().text.feedback.warning.base : theme().text.base
+                  if (row.kind === "variant") {
+                    const checked = () =>
+                      getModelSelectionState(selected(), row.parentRef, row.allVariants).selectedVariants.some(
+                        (v) => v.toLowerCase() === row.variant.toLowerCase(),
+                      )
+                    return (
+                      <VariantOptionRow
+                        theme={theme}
+                        variant={row.variant}
+                        isLast={row.isLast}
+                        checked={checked}
+                        active={active}
+                        hovered={hovered}
+                        hoverKey={absoluteIdx}
+                        hoveredKey={hoveredIdx}
+                        setHoveredKey={setHoveredIdx}
+                        onPress={() => {
+                          moveTo(absoluteIdx())
+                          toggleAt(absoluteIdx())
+                        }}
+                      />
+                    )
+                  }
+                  const item = row.item
+                  const state = () => getModelSelectionState(selected(), item.ref, item.variants)
+                  if (item.variants !== undefined && item.variants.length > 0) {
+                    const expanded = () => expandedKeys().has(row.key)
+                    return (
+                      <ModelWithVariantsRow
+                        context={context}
+                        copy={copy}
+                        item={item}
+                        state={state}
+                        expanded={expanded}
+                        active={active}
+                        hovered={hovered}
+                        hoverKey={absoluteIdx}
+                        hoveredKey={hoveredIdx}
+                        setHoveredKey={setHoveredIdx}
+                        width={width}
+                        onToggleModel={() => {
+                          moveTo(absoluteIdx())
+                          toggleAt(absoluteIdx())
+                        }}
+                        onToggleExpand={() => {
+                          moveTo(absoluteIdx())
+                          toggleExpandByKey(row.key)
+                        }}
+                      />
+                    )
+                  }
+                  const checked = () => state().status === "all"
+                  const maxDetailCols = () => Math.max(8, width() - 2 - displayWidth(item.ref) - 12)
+                  const checkFg = () => (checked() ? theme().text.feedback.success.base : theme().text.muted)
+                  const titleFg = () => (item.unavailable === true ? theme().text.feedback.warning.base : theme().text.base)
                   return (
-                    <box
-                      flexDirection="row"
-                      justifyContent="space-between"
-                      width="100%"
-                      height={1}
-                      gap={2}
-                      paddingLeft={1}
-                      paddingRight={1}
-                      backgroundColor={highlighted() ? theme().background.raised.high : theme().background.base}
-                      onMouseOver={() => setHoveredIdx(absoluteIdx())}
-                      onMouseOut={() => { if (hoveredIdx() === absoluteIdx()) setHoveredIdx(undefined) }}
-                      onMouseUp={() => {
+                    <DialogOptionRow
+                      theme={theme}
+                      active={active}
+                      hovered={hovered}
+                      hoverKey={absoluteIdx}
+                      hoveredKey={hoveredIdx}
+                      setHoveredKey={setHoveredIdx}
+                      onPress={() => {
                         moveTo(absoluteIdx())
                         toggleAt(absoluteIdx())
                       }}
-                    >
-                      <box flexDirection="row" flexShrink={0}>
-                        <text fg={markerFg()} wrapMode="none" selectable={false}>{active() ? "▸ " : "  "}</text>
-                        <text fg={checkFg()} wrapMode="none" selectable={false}>{checked() ? "[●] " : "[○] "}</text>
-                        <text fg={titleFg()} wrapMode="none" selectable={false}>{item.ref}</text>
-                      </box>
-                      <Show when={item.detail.length > 0}>
-                        <text fg={theme().text.muted} wrapMode="none" selectable={false}>
-                          {fitSingleLine(item.detail, maxDetailCols)}
-                        </text>
-                      </Show>
-                    </box>
+                      prefix={checked() ? "[●] " : "[○] "}
+                      prefixFg={checkFg}
+                      title={item.ref}
+                      titleFg={titleFg}
+                      detail={item.detail}
+                      maxDetailCols={maxDetailCols}
+                    />
                   )
                 }}
               </For>
@@ -346,7 +370,7 @@ export function showSubagentModelsDialog(
                 context={context}
                 label={copy.menu.subagentModelGuardClear}
                 accent="danger"
-                onPress={() => setSelected([])}
+                onPress={() => { setSelected([]); clampCursor() }}
               />
             </Show>
             <DialogButton

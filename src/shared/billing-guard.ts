@@ -9,6 +9,8 @@
  *       本文件零运行时依赖，可被服务端与 TUI 共同引用。
  */
 
+import { setBounded } from "./bounded.ts"
+import { MS_PER_DAY, MS_PER_MINUTE } from "./timer.ts"
 import {
   BUILTIN_BILLING_RULES,
   billingRuleMatches,
@@ -21,19 +23,17 @@ import {
   type BillingWindowLabel,
 } from "./billing-rules.ts"
 
-export type { BillingModelIdentity }
-
 /** 悬崖状态：未接近 / 临近阈值 / 已跨过阈值。 */
-export type BillingCliffStatus = "ok" | "approaching" | "crossed"
+type BillingCliffStatus = "ok" | "approaching" | "crossed"
 
 /** 缓存 TTL 状态：充裕 / 临期 / 已过期。 */
-export type BillingCacheStatus = "ok" | "expiring" | "expired"
+type BillingCacheStatus = "ok" | "expiring" | "expired"
 
 /** 缓存丢失的成因：切换了模型，或前缀被改写（二选一，模型切换优先）。 */
-export type BillingCacheLossCause = "model-switch" | "prefix-change"
+type BillingCacheLossCause = "model-switch" | "prefix-change"
 
 /** 统一警告种类；按严重度排序后供紧凑状态条只展示最糟的一条。 */
-export type BillingWarningKind =
+type BillingWarningKind =
   | "cache-expired"
   | "cliff-crossed"
   | "model-switch"
@@ -42,7 +42,7 @@ export type BillingWarningKind =
   | "cliff-approaching"
 
 /** 一条统一警告：种类 + 关联规则 + 关键数字（其余字段按种类取舍）。 */
-export type BillingWarning = {
+type BillingWarning = {
   readonly kind: BillingWarningKind
   readonly ruleId?: string
   readonly label?: string
@@ -57,13 +57,13 @@ export type BillingWarning = {
  *       缺省时由命中的 cache-ttl 规则给出。
  * 预期：评估器按 `at + ttlSeconds` 算到期时刻，不猜测写入时刻。
  */
-export type BillingCacheAnchor = {
+type BillingCacheAnchor = {
   readonly at: number
   readonly ttlSeconds?: number
 }
 
 /** 时间窗评估结果：当前是否在窗内、哪个标签、下一次切换的时刻与倒计时秒数。 */
-export type BillingTimeState = {
+type BillingTimeState = {
   readonly ruleId: string
   readonly label: string
   readonly inWindow: boolean
@@ -73,7 +73,7 @@ export type BillingTimeState = {
 }
 
 /** 长上下文悬崖评估结果：阈值、估算、剩余（可为负 = 已超）与比例。 */
-export type BillingCliffState = {
+type BillingCliffState = {
   readonly ruleId: string
   readonly label: string
   readonly thresholdTokens: number
@@ -84,7 +84,7 @@ export type BillingCliffState = {
 }
 
 /** 缓存 TTL 评估结果：锚点、到期时刻、剩余秒数（可为负 = 已过期）与状态。 */
-export type BillingCacheState = {
+type BillingCacheState = {
   readonly ruleId: string | undefined
   readonly anchorAt: number
   readonly expiresAt: number
@@ -105,7 +105,7 @@ export type BillingGuardState = {
 }
 
 /** 评估入参。 */
-export type BillingGuardInput = {
+type BillingGuardInput = {
   readonly now: number
   readonly model?: BillingModelIdentity | undefined
   readonly estimatedTokens?: number | undefined
@@ -124,9 +124,6 @@ const MINUTES_PER_DAY = 1440
 function nonNegative(value: number | undefined): number {
   return value === undefined || !Number.isFinite(value) || value < 0 ? 0 : value
 }
-
-const MS_PER_MINUTE = 60_000
-const MS_PER_DAY = MINUTES_PER_DAY * MS_PER_MINUTE
 
 /**
  * 输入：时刻 ms + 一个时间窗。
@@ -159,9 +156,13 @@ export function isInBillingWindow(now: number, window: BillingTimeWindow): boole
  * 输出：下一次窗界切换的 epoch ms（严格大于 `now`）；列表为空时 undefined。
  * 预期：枚举前 1 天到未来 8 天的生效日窗界，覆盖跨午夜与周五晚跨周末至周一的倒计时。
  */
-function nextTransitionAt(now: number, windows: readonly BillingTimeWindow[]): number | undefined {
+function nextTransitionAt(
+  now: number,
+  windows: readonly BillingTimeWindow[],
+  outsideLabel?: BillingWindowLabel,
+): number | undefined {
   if (windows.length === 0) return undefined
-  let best: number | undefined
+  const candidates = new Set<number>()
   const epochDay = Math.floor(now / MS_PER_DAY)
   const todayUtc0 = epochDay * MS_PER_DAY
   const baseUtcDay = ((epochDay + 4) % 7 + 7) % 7
@@ -178,11 +179,18 @@ function nextTransitionAt(now: number, windows: readonly BillingTimeWindow[]): n
         window.startMinuteUtc < window.endMinuteUtc
           ? baseDay + window.endMinuteUtc * MS_PER_MINUTE
           : baseDay + (MINUTES_PER_DAY + window.endMinuteUtc) * MS_PER_MINUTE
-      if (startEpoch > now && (best === undefined || startEpoch < best)) best = startEpoch
-      if (endEpoch > now && (best === undefined || endEpoch < best)) best = endEpoch
+      if (startEpoch > now) candidates.add(startEpoch)
+      if (endEpoch > now) candidates.add(endEpoch)
     }
   }
-  return best
+  const cur = windows.find((w) => isInBillingWindow(now, w))
+  const curIn = cur !== undefined
+  const curLabel = cur?.label ?? outsideLabel
+  for (const t of [...candidates].sort((a, b) => a - b)) {
+    const next = windows.find((w) => isInBillingWindow(t, w))
+    if ((next !== undefined) !== curIn || (next?.label ?? outsideLabel) !== curLabel) return t
+  }
+  return undefined
 }
 
 /** 输入：秒数；输出：`45s` / `12m` / `2h05m` 紧凑时长文本。预期：负数与非法按 0 秒显示 `0s`。 */
@@ -241,11 +249,7 @@ function getMatchedRules(rules: readonly BillingRule[], model: BillingModelIdent
   const cached = builtinMatchCache.get(key)
   if (cached !== undefined) return cached
   const matched = partitionMatchedRules(rules, model)
-  if (builtinMatchCache.size >= BUILTIN_MATCH_CACHE_LIMIT) {
-    const oldestKey = builtinMatchCache.keys().next().value
-    if (oldestKey !== undefined) builtinMatchCache.delete(oldestKey)
-  }
-  builtinMatchCache.set(key, matched)
+  setBounded(builtinMatchCache, key, matched, BUILTIN_MATCH_CACHE_LIMIT)
   return matched
 }
 
@@ -270,7 +274,7 @@ export function evaluateBillingGuard(input: BillingGuardInput): BillingGuardStat
 
   for (const rule of timeWindowRules) {
     const activeWindow = rule.windows.find((window) => isInBillingWindow(now, window))
-    const transition = nextTransitionAt(now, rule.windows)
+    const transition = nextTransitionAt(now, rule.windows, rule.outsideLabel)
     timeWindows.push({
       ruleId: rule.id,
       label: rule.label,
@@ -299,7 +303,7 @@ export function evaluateBillingGuard(input: BillingGuardInput): BillingGuardStat
   const caches: BillingCacheState[] = []
   const anchors = input.cacheAnchors
   if (anchors !== undefined && anchors.length > 0) {
-    const rule = ttlRules[0]
+    const rule = ttlRules.at(-1)
     const soonSeconds = rule?.expiringSoonSeconds ?? DEFAULT_EXPIRING_SOON_SECONDS
     for (const anchor of anchors) {
       if (!Number.isFinite(anchor.at)) continue
@@ -382,7 +386,7 @@ export function evaluateBillingGuard(input: BillingGuardInput): BillingGuardStat
 }
 
 /** 响应式档位：宽屏全卡、常规紧凑、窄屏极简、极窄单 token。 */
-export type BillingLayoutTier = "full" | "compact" | "minimal" | "micro"
+type BillingLayoutTier = "full" | "compact" | "minimal" | "micro"
 
 /**
  * 输入：终端列宽。

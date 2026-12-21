@@ -200,7 +200,7 @@ try {
   )
   await session.sendKey("enter", 1, 80)
   await session.type("- REAL_OPENCODE_E2E_SAVED", 15)
-  await Bun.sleep(150)
+  await session.waitForScreen(({ text }) => text.includes("REAL_OPENCODE_E2E_SAVED"), 6_000, "typed text visible in editor")
   await session.sendKey("ctrl+s", 1, 200)
   await session.waitForScreen(
     ({ text }) => shows(text, (copy) => copy.rules.footerHint),
@@ -215,12 +215,12 @@ try {
 
   // 9. 纯键盘 `/` 搜索过滤 -> Esc 退出搜索 -> `r` 刷新
   await session.sendRaw("/")
-  await Bun.sleep(100)
+  await session.waitForScreen(({ text }) => shows(text, (copy) => copy.rules.searchPlaceholder), 4_000, "search input focused")
   await session.type("packages/web", 15)
   await session.waitForScreen(({ text }) => text.includes("1/"), 6_000, "search filters to 1 match")
   await session.sendKey("esc", 1, 150)
   await session.sendRaw("r")
-  await Bun.sleep(200)
+  await session.waitForScreen(({ text }) => !text.includes("1/"), 6_000, "rules list refreshed after clearing search")
 
   // 10. 纯键盘 Esc 干净关闭弹窗，验证 2D 虚拟屏上弹窗已彻底消失
   await session.sendKey("esc", 1, 200)

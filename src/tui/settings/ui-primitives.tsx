@@ -11,7 +11,7 @@
 
 import type { Context } from "@opencode/plugin/tui/context"
 import type { MouseEvent, TextareaRenderable } from "@opentui/core"
-import { createSignal, Show, type JSX } from "solid-js"
+import { createSignal, onCleanup, onMount, Show, type JSX } from "solid-js"
 
 import { resolveMessages } from "../../i18n/index.ts"
 import { fitSingleLine } from "../../shared/display-width.ts"
@@ -53,6 +53,18 @@ export function hoverProps(setActive: (active: boolean) => void) {
   }
 }
 
+export function keyedHoverProps<K>(
+  key: K | (() => K),
+  get: () => K | undefined,
+  set: (value: K | undefined) => void,
+) {
+  const resolve = (): K => (typeof key === "function" ? (key as () => K)() : key)
+  return {
+    onMouseOver: () => { set(resolve()) },
+    onMouseOut: () => { if (get() === resolve()) set(undefined) },
+  }
+}
+
 /** 主动清掉底层会话输入框等残余焦点，防止光标穿透弹窗并截走 ↑/↓ 按键。 */
 export function blurFocusedRenderable(context: Context): void {
   const renderer = context.renderer as unknown as {
@@ -62,13 +74,41 @@ export function blurFocusedRenderable(context: Context): void {
 }
 
 /** 挂载至 `app` 槽位的全屏弹窗需显式推入 `modal` 输入模式，否则宿主的 `mode: "modal"` 快捷键层不会激活。 */
-export function pushModalKeymapMode(context: Context): (() => void) | undefined {
+function pushModalKeymapMode(context: Context): (() => void) | undefined {
   const mode = (
     context.keymap as unknown as {
       readonly mode?: { readonly push?: (name: string) => () => void }
     }
   ).mode
   return typeof mode?.push === "function" ? mode.push("modal") : undefined
+}
+
+/** 推入 modal 键位层并在挂载后两次清掉底层残余焦点（卸载时清理定时器、弹出模式并恢复原焦点）。 */
+export function installModalFocusTrap(context: Context, isInputFocused: () => boolean): void {
+  const popModalMode = pushModalKeymapMode(context)
+  const renderer = context.renderer as unknown as {
+    readonly currentFocusedRenderable?: {
+      readonly blur?: () => void
+      readonly focus?: () => void
+      readonly isDestroyed?: boolean
+    } | null
+  }
+  const previousFocused = renderer.currentFocusedRenderable ?? undefined
+  let blurTimer: ReturnType<typeof setTimeout> | undefined
+  onCleanup(() => {
+    if (blurTimer !== undefined) clearTimeout(blurTimer)
+    popModalMode?.()
+    if (previousFocused !== undefined && !previousFocused.isDestroyed) {
+      previousFocused.focus?.()
+    }
+  })
+  onMount(() => {
+    blurFocusedRenderable(context)
+    blurTimer = setTimeout(() => {
+      blurTimer = undefined
+      if (!isInputFocused()) blurFocusedRenderable(context)
+    }, 10)
+  })
 }
 
 /** 统一鼠标滚轮处理器：屏蔽非上下滚动并阻止冒泡，默认每次滚动 3 行。 */
@@ -90,14 +130,25 @@ export function FocusTextarea(props: {
   readonly refCb?: (node: TextareaRenderable) => void
 }) {
   let nodeRef: TextareaRenderable | undefined
+  let focusTimer: ReturnType<typeof setTimeout> | undefined
+  let disposed = false
+  onCleanup(() => {
+    disposed = true
+    if (focusTimer !== undefined) {
+      clearTimeout(focusTimer)
+      focusTimer = undefined
+    }
+  })
   const theme = () => props.context.theme
   return (
     <textarea
       ref={(node: TextareaRenderable) => {
         nodeRef = node
         props.refCb?.(node)
-        setTimeout(() => {
-          if (!node.isDestroyed) node.focus()
+        if (focusTimer !== undefined) clearTimeout(focusTimer)
+        focusTimer = setTimeout(() => {
+          focusTimer = undefined
+          if (!disposed && !node.isDestroyed) node.focus()
         }, 1)
       }}
       height={1}
@@ -326,8 +377,6 @@ export function SettingsHeaderBar(props: {
   readonly updateBadge?: (() => HeaderUpdateBadge | undefined) | undefined
   readonly badgeHovered: () => boolean
   readonly setBadgeHovered: (hovered: boolean) => void
-  readonly escHovered: () => boolean
-  readonly setEscHovered: (hovered: boolean) => void
   readonly onTriggerBadge: (badge: HeaderUpdateBadge) => void
   readonly onClose: () => void
 }) {
@@ -349,16 +398,47 @@ export function SettingsHeaderBar(props: {
             </box>
           )}
         </Show>
-        <text
-          fg={props.escHovered() ? theme().text.feedback.error.base : theme().text.muted}
-          wrapMode="none"
-          selectable={false}
-          {...hoverProps(props.setEscHovered)}
-          onMouseUp={props.onClose}
-        >
-          esc
-        </text>
+        <CloseButton context={props.context} label="esc" onPress={props.onClose} />
       </box>
+    </box>
+  )
+}
+
+export function DialogEmptyRow(props: { readonly theme: () => Context["theme"]; readonly text: string }) {
+  return (
+    <box width="100%" height={1} paddingLeft={1} paddingRight={1} backgroundColor={props.theme().background.base}>
+      <text fg={props.theme().text.muted} wrapMode="none" selectable={false}>{`  ${props.text}`}</text>
+    </box>
+  )
+}
+
+type ThemeColor = Context["theme"]["text"]["base"]
+type DialogOptionRowProps<K> = {
+  readonly theme: () => Context["theme"]; readonly active: () => boolean; readonly hovered: () => boolean
+  readonly hoverKey: K | (() => K); readonly hoveredKey: () => K | undefined; readonly setHoveredKey: (v: K | undefined) => void
+  readonly onPress: () => void; readonly title: string; readonly titleFg: () => ThemeColor
+  readonly detail?: string | undefined; readonly maxDetailCols?: (() => number) | undefined
+  readonly prefix?: string | undefined; readonly prefixFg?: (() => ThemeColor) | undefined
+}
+export function DialogOptionRow<K>(props: DialogOptionRowProps<K>) {
+  const highlighted = () => props.active() || props.hovered()
+  const markerFg = () =>
+    props.active() ? props.theme().text.feedback.success.base : props.hovered() ? props.theme().text.feedback.info.base : props.theme().text.muted
+  return (
+    <box
+      flexDirection="row" justifyContent="space-between" width="100%" height={1} gap={2} paddingLeft={1} paddingRight={1}
+      backgroundColor={highlighted() ? props.theme().background.raised.high : props.theme().background.base}
+      {...keyedHoverProps(props.hoverKey, props.hoveredKey, props.setHoveredKey)}
+      onMouseUp={props.onPress}
+    >
+      <box flexDirection="row" flexShrink={0}>
+        <text fg={markerFg()} wrapMode="none" selectable={false}>{props.active() ? "▸ " : "  "}</text>
+        <Show when={props.prefix !== undefined}><text fg={props.prefixFg?.() ?? props.theme().text.muted} wrapMode="none" selectable={false}>{props.prefix}</text></Show>
+        <text fg={props.titleFg()} wrapMode="none" selectable={false}>{props.title}</text>
+      </box>
+      <Show when={props.detail !== undefined && props.detail.length > 0}>
+        <text fg={props.theme().text.muted} wrapMode="none" selectable={false}>{fitSingleLine(props.detail ?? "", props.maxDetailCols?.() ?? 24)}</text>
+      </Show>
     </box>
   )
 }

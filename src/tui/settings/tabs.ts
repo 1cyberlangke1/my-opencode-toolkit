@@ -54,7 +54,7 @@ function languageOptions(copy: Messages): readonly SelectOption<Lang>[] {
   ]
 }
 
-export type BuildToolkitTabsInput = {
+type BuildToolkitTabsInput = {
   readonly settings: Settings
   readonly copy: Messages
   readonly providers: readonly CustomProviderConfig[]

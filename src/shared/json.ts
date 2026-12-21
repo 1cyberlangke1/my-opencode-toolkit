@@ -39,8 +39,7 @@ export type ScannableStore = JsonStore & {
  * 预期：用于把存储里读出的 `unknown` 收窄成可按 key 访问的记录；数组不算记录。
  */
 export function asRecord(value: unknown): Record<string, unknown> | undefined {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined
-  return value as Record<string, unknown>
+  return isRecord(value) ? value : undefined
 }
 
 /** 输入：任意值；输出：是否是普通对象（非数组、非 null）。 */
@@ -56,4 +55,62 @@ export function isNotFound(error: unknown): boolean {
 /** 输入：未知异常；输出：人类可读的错误消息。 */
 export function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
+}
+
+/** 输入：OpenCode SDK 返回的时间字段（number / Date / Effect DateTimeUtc / ISO string）；输出：毫秒时间戳或 undefined。 */
+export function parseEpochMs(value: unknown): number | undefined {
+  if (typeof value === "number") return Number.isFinite(value) ? value : undefined
+  if (value instanceof Date) {
+    const ms = value.getTime()
+    return Number.isFinite(ms) ? ms : undefined
+  }
+  if (typeof value === "string") {
+    const ms = Date.parse(value)
+    return Number.isFinite(ms) ? ms : undefined
+  }
+  const epochMillis = asRecord(value)?.["epochMillis"]
+  return typeof epochMillis === "number" && Number.isFinite(epochMillis) ? epochMillis : undefined
+}
+
+/** 输入：任意值列表；输出：第一个非空字符串（已 trim）。 */
+export function firstNonEmptyString(...values: readonly unknown[]): string | undefined {
+  for (const value of values) {
+    if (typeof value !== "string") continue
+    const trimmed = value.trim()
+    if (trimmed.length > 0) return trimmed
+  }
+  return undefined
+}
+
+/**
+ * 输入：模型对象（`{ providerID, id | modelID, variant? }`）。
+ * 输出：`providerID/id` 或 `providerID/id#variant`；缺失必填字段时返回 `undefined`。
+ */
+export function formatModelRef(model: unknown): string | undefined {
+  const rec = asRecord(model)
+  if (rec === undefined) return undefined
+  const providerID = typeof rec["providerID"] === "string" ? rec["providerID"].trim() : ""
+  const id = firstNonEmptyString(rec["id"], rec["modelID"]) ?? ""
+  if (providerID.length === 0 || id.length === 0) return undefined
+  const variant = typeof rec["variant"] === "string" ? rec["variant"].trim() : ""
+  return variant.length > 0 ? `${providerID}/${id}#${variant}` : `${providerID}/${id}`
+}
+
+/**
+ * 输入：任意值数组。
+ * 输出：去空白、大小写不敏感去重后的非空字符串列表（保留首次出现的原始大小写）。
+ */
+export function dedupeTrimmedStrings(values: readonly unknown[]): string[] {
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const item of values) {
+    if (typeof item !== "string") continue
+    const trimmed = item.trim()
+    if (trimmed.length === 0) continue
+    const key = trimmed.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push(trimmed)
+  }
+  return out
 }

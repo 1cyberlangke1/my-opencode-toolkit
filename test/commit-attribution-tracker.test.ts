@@ -45,7 +45,7 @@ describe("AttributionTracker", () => {
       { id: second, agent: "general", childSessionID: "ses_child_2", modelOverride: "fake/hunyuan-t1" },
     ])
 
-    tracker.removeSubagent("ses_parent", 999)
+    tracker.removeSubagents("ses_parent", [999])
     tracker.attachSubagentSession("ses_parent", 999, "nope")
     expect(tracker.pendingSubagents("ses_parent")).toHaveLength(1)
   })

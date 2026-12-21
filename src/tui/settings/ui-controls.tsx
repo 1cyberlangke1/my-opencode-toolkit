@@ -12,7 +12,7 @@ import { For, Show } from "solid-js"
 
 import { fitSingleLine } from "../../shared/display-width.ts"
 import type { SettingsRow, StepperRow, TextRow } from "./kit-types.ts"
-import { StepperButton } from "./ui-primitives.tsx"
+import { keyedHoverProps, StepperButton } from "./ui-primitives.tsx"
 
 export function SettingsRowControl(props: {
   readonly context: Context
@@ -62,8 +62,7 @@ export function SettingsRowControl(props: {
                   }
                   wrapMode="none"
                   selectable={false}
-                  onMouseOver={() => { props.setHoveredSeg(segKey) }}
-                  onMouseOut={() => { if (props.hoveredSeg() === segKey) props.setHoveredSeg(undefined) }}
+                  {...keyedHoverProps(segKey, props.hoveredSeg, props.setHoveredSeg)}
                   onMouseUp={(event: MouseEvent) => {
                     event.stopPropagation()
                     void row.onChange(opt.value)

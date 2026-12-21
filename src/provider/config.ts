@@ -154,38 +154,88 @@ export async function saveCustomProvider(
     const existingOptions = isRecord(existingProvider["options"]) ? existingProvider["options"] : {}
     const existingModels = isRecord(existingProvider["models"]) ? existingProvider["models"] : {}
 
-    const modelsRecord: Record<string, unknown> = {}
-    for (const [modelID, m] of Object.entries(provider.models)) {
-      if (m.enabled === false) continue
-      const existingModel = isRecord(existingModels[modelID]) ? existingModels[modelID] : {}
-      modelsRecord[modelID] = {
-        ...existingModel,
-        name: m.name ?? modelID,
-        limit: {
-          context: m.limit?.context ?? FALLBACK_LIMIT.context,
-          output: m.limit?.output ?? FALLBACK_LIMIT.output,
-        },
-        capabilities: {
-          tools: m.capabilities?.tools ?? FALLBACK_CAPABILITIES.tools,
-          input: m.capabilities?.input ?? FALLBACK_CAPABILITIES.input,
-          output: m.capabilities?.output ?? FALLBACK_CAPABILITIES.output,
-        },
+    const basePath = ["provider", provider.id]
+    let next = text
+    if (preParsed["provider"] !== undefined && !isRecord(preParsed["provider"])) {
+      next = applyEdits(next, modify(next, ["provider"], {}, JSONC_FORMAT))
+    }
+    if (rawTarget !== undefined && !isRecord(rawTarget)) {
+      next = applyEdits(next, modify(next, basePath, {}, JSONC_FORMAT))
+    }
+    if (existingProvider["options"] !== undefined && !isRecord(existingProvider["options"])) {
+      next = applyEdits(next, modify(next, [...basePath, "options"], {}, JSONC_FORMAT))
+    }
+    if (existingProvider["models"] !== undefined && !isRecord(existingProvider["models"])) {
+      next = applyEdits(next, modify(next, [...basePath, "models"], {}, JSONC_FORMAT))
+    }
+    next = applyEdits(
+      next,
+      modify(next, [...basePath, "npm"], provider.npm.length > 0 ? provider.npm : "@ai-sdk/openai-compatible", JSONC_FORMAT),
+    )
+    next = applyEdits(
+      next,
+      modify(next, [...basePath, "name"], provider.name && provider.name.length > 0 ? provider.name : provider.id, JSONC_FORMAT),
+    )
+    next = applyEdits(next, modify(next, [...basePath, "options", "baseURL"], provider.options.baseURL, JSONC_FORMAT))
+    const rawApiKey = provider.options.apiKey
+    if (typeof rawApiKey === "string") {
+      const nextApiKey = rawApiKey.length > 0 ? rawApiKey : undefined
+      if (nextApiKey !== undefined || "apiKey" in existingOptions) {
+        next = applyEdits(next, modify(next, [...basePath, "options", "apiKey"], nextApiKey, JSONC_FORMAT))
       }
     }
 
-    const providerEntry = {
-      ...existingProvider,
-      npm: provider.npm.length > 0 ? provider.npm : "@ai-sdk/openai-compatible",
-      name: provider.name && provider.name.length > 0 ? provider.name : provider.id,
-      options: {
-        ...existingOptions,
-        baseURL: provider.options.baseURL,
-        ...(provider.options.apiKey && provider.options.apiKey.length > 0 ? { apiKey: provider.options.apiKey } : {}),
-      },
-      models: modelsRecord,
+    for (const [modelID, m] of Object.entries(provider.models)) {
+      const existingModel = isRecord(existingModels[modelID]) ? existingModels[modelID] : undefined
+      const existingLimit = existingModel !== undefined && isRecord(existingModel["limit"]) ? existingModel["limit"] : {}
+      const existingCaps =
+        existingModel !== undefined && isRecord(existingModel["capabilities"]) ? existingModel["capabilities"] : {}
+      const nextLimit = {
+        ...existingLimit,
+        context: m.limit?.context ?? FALLBACK_LIMIT.context,
+        output: m.limit?.output ?? FALLBACK_LIMIT.output,
+      }
+      const nextCaps = {
+        ...existingCaps,
+        tools: m.capabilities?.tools ?? FALLBACK_CAPABILITIES.tools,
+        input: m.capabilities?.input ?? FALLBACK_CAPABILITIES.input,
+        output: m.capabilities?.output ?? FALLBACK_CAPABILITIES.output,
+      }
+      if (existingModel !== undefined) {
+        const modelPath = [...basePath, "models", modelID]
+        next = applyEdits(next, modify(next, [...modelPath, "name"], m.name ?? modelID, JSONC_FORMAT))
+        next = applyEdits(next, modify(next, [...modelPath, "enabled"], m.enabled === false ? false : undefined, JSONC_FORMAT))
+        if (isRecord(existingModel["limit"])) {
+          next = applyEdits(next, modify(next, [...modelPath, "limit", "context"], nextLimit.context, JSONC_FORMAT))
+          next = applyEdits(next, modify(next, [...modelPath, "limit", "output"], nextLimit.output, JSONC_FORMAT))
+        } else {
+          next = applyEdits(next, modify(next, [...modelPath, "limit"], nextLimit, JSONC_FORMAT))
+        }
+        if (isRecord(existingModel["capabilities"])) {
+          next = applyEdits(next, modify(next, [...modelPath, "capabilities", "tools"], nextCaps.tools, JSONC_FORMAT))
+          next = applyEdits(next, modify(next, [...modelPath, "capabilities", "input"], nextCaps.input, JSONC_FORMAT))
+          next = applyEdits(next, modify(next, [...modelPath, "capabilities", "output"], nextCaps.output, JSONC_FORMAT))
+        } else {
+          next = applyEdits(next, modify(next, [...modelPath, "capabilities"], nextCaps, JSONC_FORMAT))
+        }
+      } else {
+        const modelValue: Record<string, unknown> = {
+          name: m.name ?? modelID,
+          ...(m.enabled === false ? { enabled: false } : {}),
+          limit: nextLimit,
+          capabilities: nextCaps,
+        }
+        next = applyEdits(next, modify(next, [...basePath, "models", modelID], modelValue, JSONC_FORMAT))
+      }
     }
 
-    return applyEdits(text, modify(text, ["provider", provider.id], providerEntry, JSONC_FORMAT))
+    for (const existingID of Object.keys(existingModels)) {
+      if (!Object.hasOwn(provider.models, existingID)) {
+        next = applyEdits(next, modify(next, [...basePath, "models", existingID], undefined, JSONC_FORMAT))
+      }
+    }
+
+    return next
   })
 }
 

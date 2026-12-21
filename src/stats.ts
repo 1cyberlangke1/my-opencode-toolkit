@@ -1,5 +1,6 @@
 import type { Plugin } from "@opencode/plugin"
 
+import { setBounded } from "./shared/bounded.ts"
 import { asRecord } from "./shared/json.ts"
 import type { PanelSubagent, PanelSubagentDetail } from "./shared/rpc.ts"
 
@@ -44,7 +45,7 @@ export type SessionStats = {
 
 /** 输入：无；输出：全零统计。预期：每次返回新对象，调用方可安全修改。 */
 export function emptyStats(): SessionStats {
-  return { steps: 0, input: 0, output: 0, cached: 0, tools: {} }
+  return { steps: 0, input: 0, output: 0, cached: 0, tools: Object.create(null) as Record<string, number> }
 }
 
 /**
@@ -53,47 +54,48 @@ export function emptyStats(): SessionStats {
  * 预期：面板在多个 await 之后才读取统计，不能持有会被增量修改的引用。
  */
 export function copyStats(stats: SessionStats): SessionStats {
-  return { ...stats, tools: { ...stats.tools } }
+  const tools = Object.create(null) as Record<string, number>
+  for (const [k, v] of Object.entries(stats.tools)) tools[k] = v
+  return { ...stats, tools }
 }
 
 /**
- * 输入：插件上下文 + 父会话 ID + 需要的数量。
- * 输出：最新的子会话列表；预期：只取一页（默认按更新时间倒序），显式排除归档会话。
- *       不翻页：游标锚点是可变的 `time_updated`，翻页期间会话被更新会漏项。
- *       按 id 去重，避免服务端在边界上重复返回同一条。
+ * 输入：工具计数字典。
+ * 输出：按调用次数降序排列的 `{ name, count }[]`。
  */
-type SubagentSession = Awaited<ReturnType<Plugin.Context["session"]["list"]>>["data"][number]
+export function sortedToolCounts(tools: Readonly<Record<string, number>>): { name: string; count: number }[] {
+  return Object.entries(tools)
+    .map(([name, count]) => ({ name, count }))
+    .sort((left, right) => right.count - left.count)
+}
 
-async function collectSubagentSessions(
-  ctx: Plugin.Context,
-  sessionID: string,
-  limit: number,
-): Promise<SubagentSession[]> {
-  const listed = await ctx.session
-    .list({ parentID: sessionID, archived: false, order: "desc", limit })
-    .catch(() => undefined)
-  if (listed === undefined) return []
-
-  const seen = new Set<string>()
-  return listed.data.filter((session) => {
-    if (seen.has(session.id)) return false
-    seen.add(session.id)
-    return true
-  })
+/** 输入：无；输出：空的子代理详情对象。 */
+export function emptySubagentDetail(): PanelSubagentDetail {
+  return { steps: 0, input: 0, output: 0, cached: 0, hitRate: 0, tools: [] }
 }
 
 /**
  * 输入：插件上下文 + 父会话 ID。
  * 输出：按更新时间倒序的子代理摘要。
- * 预期：只返回列表所需字段，不读子会话消息；只取最新一页，数量上限由调用方决定。
+ * 预期：只返回列表所需字段，不读子会话消息；只取最新一页（默认按更新时间倒序），显式排除归档会话，按 id 去重。
  */
 export async function listSubagents(
   ctx: Plugin.Context,
   sessionID: string,
   limit = 20,
 ): Promise<readonly PanelSubagent[]> {
-  const sessions = await collectSubagentSessions(ctx, sessionID, limit)
-  return sessions
+  const listed = await ctx.session
+    .list({ parentID: sessionID, archived: false, order: "desc", limit })
+    .catch(() => undefined)
+  if (listed === undefined) return []
+
+  const seen = new Set<string>()
+  return listed.data
+    .filter((session) => {
+      if (seen.has(session.id)) return false
+      seen.add(session.id)
+      return true
+    })
     .map((session) => {
       const cache = session.tokens.cache
       return {
@@ -142,6 +144,7 @@ export function createSubagentListCache(
   const maxEntries = options?.maxEntries ?? MAX_SUBAGENT_LIST_CACHE_ENTRIES
   const now = options?.now ?? (() => Date.now())
   const entries = new Map<string, { readonly expiresAt: number; readonly list: readonly PanelSubagent[] }>()
+  let generation = 0
 
   return {
     async list(sessionID) {
@@ -151,18 +154,19 @@ export function createSubagentListCache(
         entries.delete(sessionID)
       }
 
+      const startGen = generation
       const list = await listSubagents(ctx, sessionID)
-      if (entries.size >= maxEntries) {
-        const oldest = entries.keys().next().value
-        if (oldest !== undefined) entries.delete(oldest)
+      if (generation === startGen) {
+        setBounded(entries, sessionID, { expiresAt: now() + ttlMs, list }, maxEntries)
       }
-      entries.set(sessionID, { expiresAt: now() + ttlMs, list })
       return list
     },
     invalidate(sessionID) {
+      generation += 1
       entries.delete(sessionID)
     },
     forget(sessionID) {
+      generation += 1
       entries.delete(sessionID)
     },
   }
@@ -178,18 +182,14 @@ export async function buildSubagentDetail(
   sessionID: string,
 ): Promise<PanelSubagentDetail> {
   const stats = await buildStats(ctx, sessionID)
-  if (stats === undefined) {
-    return { steps: 0, input: 0, output: 0, cached: 0, hitRate: 0, tools: [] }
-  }
+  if (stats === undefined) return emptySubagentDetail()
   return {
     steps: stats.steps,
     input: stats.input,
     output: stats.output,
     cached: stats.cached,
     hitRate: hitRatePercent(stats.input, stats.cached),
-    tools: Object.entries(stats.tools)
-      .map(([name, count]) => ({ name, count }))
-      .sort((left, right) => right.count - left.count),
+    tools: sortedToolCounts(stats.tools),
   }
 }
 
@@ -211,7 +211,7 @@ export async function buildStats(
   let cached = 0
   let lastInput: number | undefined
   let lastTool: string | undefined
-  const tools: Record<string, number> = {}
+  const tools: Record<string, number> = Object.create(null) as Record<string, number>
 
   for (const message of messages) {
     // 已完成的压缩会缩减当前上下文：累计统计保持纯加法不变，但压缩前的 lastInput 已过期。
@@ -237,7 +237,7 @@ export async function buildStats(
     for (const part of message.content) {
       if (part.type !== "tool") continue
       const name = part.name
-      tools[name] = (tools[name] ?? 0) + 1
+      tools[name] = (Object.hasOwn(tools, name) ? (tools[name] ?? 0) : 0) + 1
       lastTool = name
     }
   }

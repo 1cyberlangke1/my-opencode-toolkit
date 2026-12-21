@@ -1,3 +1,4 @@
+import { clearTimerFrom, unrefTimer } from "../shared/timer.ts"
 import type { ScannableStore } from "../shared/json.ts"
 import { scheduleKey } from "../shared/keys.ts"
 import { runSerial } from "../shared/serial.ts"
@@ -28,15 +29,13 @@ export function createPostponeQueue(store: ScannableStore): PostponeQueue {
   const pendingPostpones = new Map<string, Map<string, number>>()
   /** 各会话的防抖 timer；unref 保证不阻止进程退出。 */
   const flushTimers = new Map<string, ReturnType<typeof setTimeout>>()
-  const lifecycle: { disposed: boolean } = { disposed: false }
-
-  /** 输入：会话 ID；输出：无。预期：取消该会话已排队的防抖 timer。 */
-  const clearFlushTimer = (sessionID: string): void => {
-    const timer = flushTimers.get(sessionID)
-    if (timer === undefined) return
-    clearTimeout(timer)
-    flushTimers.delete(sessionID)
-  }
+  /** 进行中的 flushSession Promise，确保 flushAll/dispose 等待在途写盘完成。 */
+  const inFlight = new Set<Promise<void>>()
+  /** 连续写失败计数，用于退避重试并避免存储永久故障时 50ms 无限忙等。 */
+  const retryCounts = new Map<string, number>()
+  const MAX_RETRY_ATTEMPTS = 5
+  const MAX_RETRY_DELAY_MS = 30_000
+  let disposed = false
 
   /**
    * 输入：会话 ID。
@@ -44,12 +43,13 @@ export function createPostponeQueue(store: ScannableStore): PostponeQueue {
    * 预期：读最新存档并合并挂起的 retryAt；任务已被删除则丢弃，不复活。
    *       写失败时把本次挂起项补回（等待期间已有更新顺延的任务不覆盖新值），等下一次 flush/dispose 重试，不静默丢失 retryAt。
    */
-  const flushSession = async (sessionID: string): Promise<void> => {
-    clearFlushTimer(sessionID)
-    const pending = pendingPostpones.get(sessionID)
-    if (pending === undefined || pending.size === 0) return
-    pendingPostpones.delete(sessionID)
-    try {
+  const flushSession = (sessionID: string): Promise<void> => {
+    const task = (async () => {
+      clearTimerFrom(flushTimers, sessionID)
+      const pending = pendingPostpones.get(sessionID)
+      if (pending === undefined || pending.size === 0) return
+      pendingPostpones.delete(sessionID)
+      try {
       await runSerial(writeChains, scheduleKey(sessionID), async () => {
         const stored = await readStored(store, sessionID)
         const next = stored.map((item) => {
@@ -60,6 +60,7 @@ export function createPostponeQueue(store: ScannableStore): PostponeQueue {
         const changed = next.some((item, index) => item !== stored[index])
         if (changed) await writeStored(store, sessionID, next)
       })
+      retryCounts.delete(sessionID)
     } catch (error) {
       // 写失败不能丢 retryAt：恢复挂起项；等待期间已排队的新顺延保留，只补回其中缺失的任务。
       const current = pendingPostpones.get(sessionID)
@@ -70,22 +71,33 @@ export function createPostponeQueue(store: ScannableStore): PostponeQueue {
           if (!current.has(id)) current.set(id, at)
         }
       }
+      const attempt = (retryCounts.get(sessionID) ?? 0) + 1
+      retryCounts.set(sessionID, attempt)
+      if (!disposed && !flushTimers.has(sessionID) && attempt <= MAX_RETRY_ATTEMPTS) {
+        const delayMs = Math.min(MAX_RETRY_DELAY_MS, POSTPONE_FLUSH_DELAY_MS * 2 ** (attempt - 1))
+        scheduleFlush(sessionID, delayMs)
+      }
       throw error
-    }
+      }
+    })()
+    const tracked = task.catch(() => undefined)
+    inFlight.add(tracked)
+    void tracked.finally(() => inFlight.delete(tracked))
+    return task
   }
 
-  /** 输入：会话 ID；输出：无。预期：重置防抖窗口；已 dispose 时直接落盘。 */
-  const scheduleFlush = (sessionID: string): void => {
-    if (lifecycle.disposed) {
+  /** 输入：会话 ID 与可选延迟；输出：无。预期：重置防抖窗口；已 dispose 时直接落盘。 */
+  const scheduleFlush = (sessionID: string, delayMs = POSTPONE_FLUSH_DELAY_MS): void => {
+    if (disposed) {
       void flushSession(sessionID).catch(() => undefined)
       return
     }
-    clearFlushTimer(sessionID)
+    clearTimerFrom(flushTimers, sessionID)
     const timer = setTimeout(() => {
       flushTimers.delete(sessionID)
       void flushSession(sessionID).catch(() => undefined)
-    }, POSTPONE_FLUSH_DELAY_MS)
-    ;(timer as { unref?: () => void }).unref?.()
+    }, delayMs)
+    unrefTimer(timer)
     flushTimers.set(sessionID, timer)
   }
 
@@ -93,6 +105,7 @@ export function createPostponeQueue(store: ScannableStore): PostponeQueue {
   const flushAll = async (): Promise<void> => {
     const sessions = new Set([...pendingPostpones.keys(), ...flushTimers.keys()])
     await Promise.all([...sessions].map((sessionID) => flushSession(sessionID).catch(() => undefined)))
+    while (inFlight.size > 0) await Promise.all([...inFlight])
   }
 
   return {
@@ -110,11 +123,11 @@ export function createPostponeQueue(store: ScannableStore): PostponeQueue {
       for (const id of targets) pending.delete(id)
       if (pending.size === 0) {
         pendingPostpones.delete(sessionID)
-        clearFlushTimer(sessionID)
+        clearTimerFrom(flushTimers, sessionID)
       }
     },
     async dispose() {
-      lifecycle.disposed = true
+      disposed = true
       await flushAll()
       for (const timer of flushTimers.values()) clearTimeout(timer)
       flushTimers.clear()

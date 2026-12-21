@@ -41,7 +41,7 @@ function flush(): Promise<void> {
 describe("loop scheduler", () => {
   it("fixed 模式立即注入并按间隔武装", async () => {
     const log: string[] = []
-    const scheduler = createLoopScheduler({ ctx: fakeCtx(log), roles, shouldDefer: () => Promise.resolve(false) })
+    const scheduler = createLoopScheduler({ ctx: fakeCtx(log), roles })
 
     const loop = scheduler.startLoop(SESSION, "keep going", 5)
     await flush()
@@ -55,7 +55,7 @@ describe("loop scheduler", () => {
 
   it("dynamic 模式立即注入并等 schedule_wakeup", async () => {
     const log: string[] = []
-    const scheduler = createLoopScheduler({ ctx: fakeCtx(log), roles, shouldDefer: () => Promise.resolve(false) })
+    const scheduler = createLoopScheduler({ ctx: fakeCtx(log), roles })
 
     const loop = scheduler.startLoop(SESSION, "check", undefined)
     await flush()
@@ -67,7 +67,7 @@ describe("loop scheduler", () => {
 
   it("同一 prompt 只保留一个循环", () => {
     const log: string[] = []
-    const scheduler = createLoopScheduler({ ctx: fakeCtx(log), roles, shouldDefer: () => Promise.resolve(false) })
+    const scheduler = createLoopScheduler({ ctx: fakeCtx(log), roles })
 
     const first = scheduler.startLoop(SESSION, "same", 5)
     const second = scheduler.startLoop(SESSION, "same", 5)
@@ -79,7 +79,7 @@ describe("loop scheduler", () => {
 
   it("schedule_wakeup 把延迟夹到 60 秒并向上取整到分钟", () => {
     const log: string[] = []
-    const scheduler = createLoopScheduler({ ctx: fakeCtx(log), roles, shouldDefer: () => Promise.resolve(false) })
+    const scheduler = createLoopScheduler({ ctx: fakeCtx(log), roles })
     const loop = scheduler.startLoop(SESSION, "check", undefined)
 
     const result = scheduler.scheduleWakeup(SESSION, "check", 10, "retry later")
@@ -94,7 +94,7 @@ describe("loop scheduler", () => {
 
   it("fixed 循环不接受 schedule_wakeup", () => {
     const log: string[] = []
-    const scheduler = createLoopScheduler({ ctx: fakeCtx(log), roles, shouldDefer: () => Promise.resolve(false) })
+    const scheduler = createLoopScheduler({ ctx: fakeCtx(log), roles })
     scheduler.startLoop(SESSION, "check", 5)
 
     const result = scheduler.scheduleWakeup(SESSION, "check", 60, "x")
@@ -107,7 +107,6 @@ describe("loop scheduler", () => {
     const scheduler = createLoopScheduler({
       ctx: fakeCtx(log, "build", { directory: "/work", workspaceID: "ws_a" }),
       roles,
-      shouldDefer: () => Promise.resolve(false),
       locateSession: () =>
         Promise.resolve({ kind: "found", directory: "/work", workspaceID: "ws_b" } as const),
     })
@@ -122,7 +121,7 @@ describe("loop scheduler", () => {
 
   it("停止后不再注入", async () => {
     const log: string[] = []
-    const scheduler = createLoopScheduler({ ctx: fakeCtx(log), roles, shouldDefer: () => Promise.resolve(false) })
+    const scheduler = createLoopScheduler({ ctx: fakeCtx(log), roles })
     scheduler.startLoop(SESSION, "check", 5)
     await flush()
 
@@ -135,24 +134,12 @@ describe("loop scheduler", () => {
   it("子代理会话不注入", async () => {
     const log: string[] = []
     const subagentRoles = { isSubagent: () => Promise.resolve(true), forget: () => undefined }
-    const scheduler = createLoopScheduler({ ctx: fakeCtx(log), roles: subagentRoles, shouldDefer: () => Promise.resolve(false) })
+    const scheduler = createLoopScheduler({ ctx: fakeCtx(log), roles: subagentRoles })
 
     scheduler.startLoop(SESSION, "check", 5)
     await flush()
 
     expect(log).toHaveLength(0)
-    scheduler.dispose()
-  })
-
-  it("让路时不注入但仍保留循环", async () => {
-    const log: string[] = []
-    const scheduler = createLoopScheduler({ ctx: fakeCtx(log), roles, shouldDefer: () => Promise.resolve(true) })
-
-    scheduler.startLoop(SESSION, "check", 5)
-    await flush()
-
-    expect(log).toHaveLength(0)
-    expect(scheduler.listLoops(SESSION)).toHaveLength(1)
     scheduler.dispose()
   })
 
@@ -162,7 +149,6 @@ describe("loop scheduler", () => {
     const scheduler = createLoopScheduler({
       ctx: fakeCtx(log, "plan"),
       roles,
-      shouldDefer: () => Promise.resolve(false),
       notifySkipped: (kind) => skipped.push(kind),
     })
 
@@ -175,25 +161,9 @@ describe("loop scheduler", () => {
     scheduler.dispose()
   })
 
-  it("dynamic 循环被让路跳过时不销毁", async () => {
-    const log: string[] = []
-    const scheduler = createLoopScheduler({
-      ctx: fakeCtx(log),
-      roles,
-      shouldDefer: () => Promise.resolve(true),
-    })
-
-    const loop = scheduler.startLoop(SESSION, "check", undefined)
-    await flush()
-
-    expect(log).toHaveLength(0)
-    expect(scheduler.listLoops(SESSION).map((item) => item.id)).toContain(loop.id)
-    scheduler.dispose()
-  })
-
   it("非正间隔退化为 dynamic，不会忙循环", async () => {
     const log: string[] = []
-    const scheduler = createLoopScheduler({ ctx: fakeCtx(log), roles, shouldDefer: () => Promise.resolve(false) })
+    const scheduler = createLoopScheduler({ ctx: fakeCtx(log), roles })
 
     const loop = scheduler.startLoop(SESSION, "zero", 0)
     await flush()
@@ -205,7 +175,7 @@ describe("loop scheduler", () => {
 
   it("NaN 唤醒延迟夹到 60 秒", () => {
     const log: string[] = []
-    const scheduler = createLoopScheduler({ ctx: fakeCtx(log), roles, shouldDefer: () => Promise.resolve(false) })
+    const scheduler = createLoopScheduler({ ctx: fakeCtx(log), roles })
     const loop = scheduler.startLoop(SESSION, "check", undefined)
 
     const result = scheduler.scheduleWakeup(SESSION, "check", Number.NaN, "retry later")
@@ -217,7 +187,7 @@ describe("loop scheduler", () => {
 
   it("超大固定间隔夹到 7 天", () => {
     const log: string[] = []
-    const scheduler = createLoopScheduler({ ctx: fakeCtx(log), roles, shouldDefer: () => Promise.resolve(false) })
+    const scheduler = createLoopScheduler({ ctx: fakeCtx(log), roles })
 
     const loop = scheduler.startLoop(SESSION, "long", 30 * 24 * 3600)
 
@@ -228,7 +198,7 @@ describe("loop scheduler", () => {
 
   it("执行失败后清掉 pending，循环能继续注入", async () => {
     const log: string[] = []
-    const scheduler = createLoopScheduler({ ctx: fakeCtx(log), roles, shouldDefer: () => Promise.resolve(false) })
+    const scheduler = createLoopScheduler({ ctx: fakeCtx(log), roles })
 
     scheduler.startLoop(SESSION, "a", 5)
     await flush()
@@ -248,7 +218,6 @@ describe("loop scheduler", () => {
     const scheduler = createLoopScheduler({
       ctx: fakeCtx(log),
       roles,
-      shouldDefer: () => Promise.resolve(false),
       enabled: () => Promise.resolve(on),
     })
 
@@ -261,5 +230,30 @@ describe("loop scheduler", () => {
     await flush()
     expect(log).toEqual(["resumed"])
     scheduler.dispose()
+  })
+
+  it("dispose 后 startLoop 不注册也不注入，fireLoop await 后已 dispose/stop 不再注入", async () => {
+    const log: string[] = []
+    let releaseEnabled!: (value: boolean) => void
+    const enabledGate = new Promise<boolean>((resolve) => {
+      releaseEnabled = resolve
+    })
+    const scheduler = createLoopScheduler({
+      ctx: fakeCtx(log),
+      roles,
+      enabled: () => enabledGate,
+    })
+
+    const loop = scheduler.startLoop(SESSION, "stopped-mid-flight", 5)
+    scheduler.stopLoop(SESSION, loop.id)
+    releaseEnabled(true)
+    await flush()
+    expect(log).toEqual([])
+
+    scheduler.dispose()
+    scheduler.startLoop(SESSION, "after-dispose", 5)
+    await flush()
+    expect(scheduler.listLoops(SESSION)).toHaveLength(0)
+    expect(log).toEqual([])
   })
 })

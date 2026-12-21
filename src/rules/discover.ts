@@ -9,12 +9,12 @@
 import { existsSync } from "node:fs"
 import { readdir, readFile } from "node:fs/promises"
 import { basename, dirname, isAbsolute, join, resolve } from "node:path"
-import { parse as parseJsonc } from "jsonc-parser"
+import { parse as parseJsonc, type ParseError } from "jsonc-parser"
 
 import { globalConfigDirectory } from "../shared/config-paths.ts"
 import { asRecord } from "../shared/json.ts"
 import type { RuleEntry, RulesListData } from "../shared/rpc-rules.ts"
-import { findProjectRoot, readRuleFileEntry, resolvedHome } from "./entry.ts"
+import { emptyRuleEntry, findProjectRoot, readRuleFileEntry, resolvedHome } from "./entry.ts"
 
 const MAX_NESTED_DEPTH = 3
 const MAX_NESTED_FILES = 20
@@ -79,7 +79,9 @@ async function readConfiguredInstructions(
       if (!existsSync(configPath)) continue
       try {
         const raw = await readFile(configPath, "utf8")
-        const parsed = asRecord(parseJsonc(raw))
+        const errors: ParseError[] = []
+        const parsed = asRecord(parseJsonc(raw, errors, { allowTrailingComma: true }))
+        if (errors.length > 0) continue
         const list = parsed?.["instructions"]
         if (!Array.isArray(list)) continue
         for (const item of list) {
@@ -137,7 +139,7 @@ export async function discoverRules(
 ): Promise<RulesListData> {
   const normWork = resolve(workspaceDir)
   const projectRoot = findProjectRoot(normWork)
-  const globalDir = globalConfigDirectory()
+  const globalDir = globalConfigDirectory(env)
   const home = resolvedHome(env)
   const disableClaude =
     env["OPENCODE_DISABLE_CLAUDE_CODE_PROMPT"] === "1" || env["OPENCODE_DISABLE_CLAUDE_CODE"] === "1"
@@ -253,20 +255,7 @@ export async function discoverRules(
   )
   for (const item of configured) {
     if (item.isUrl) {
-      entries.push({
-        id: item.path,
-        path: item.path,
-        displayPath: item.path,
-        scope: "instruction",
-        status: "url",
-        exists: true,
-        lines: 0,
-        bytes: 0,
-        estimatedTokens: 0,
-        updatedAt: 0,
-        content: "",
-        truncated: false,
-      })
+      entries.push(emptyRuleEntry(item.path, item.path, "instruction", "url", true))
       continue
     }
     if (seenPaths.has(item.path)) continue

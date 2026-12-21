@@ -56,7 +56,6 @@ export function createPanelReader(
 }
 
 const OWN_SESSION_EVENTS = new Set([
-  "session.idle",
   "session.compaction.ended",
   "session.execution.succeeded",
   "session.execution.failed",
@@ -222,21 +221,26 @@ export function createTuiRuntime(input: {
   }
 }
 
-/**
- * 输入：TUI 上下文 + 会话 + 可选共享读取器 + 可选刷新回调。
- * 输出：panel 信号。
- * 预期：挂载时拉一次；事件按 50ms 合并刷新；卸载时随组件清理运行时。
- *       必须在组件 setup 内调用（依赖 Solid owner 注册清理）。
- */
-export function createPanelFeed(input: {
+/** 复用传入的共享运行时；未传入时本地创建并绑定 onCleanup 自动销毁。 */
+export function useOrCreateTuiRuntime(props: {
   readonly context: Context
   readonly sessionID: string
   readonly readPanel?: (context: Context, sessionID: string) => Promise<PanelData>
-  readonly onRefresh?: () => void
-}): { readonly panel: Accessor<PanelData | null> } {
-  const runtime = createTuiRuntime(input)
-  onCleanup(() => {
-    runtime.dispose()
-  })
-  return { panel: runtime.panel }
+  readonly runtime?: TuiRuntime
+}): TuiRuntime {
+  const runtime =
+    props.runtime ??
+    createTuiRuntime({
+      context: props.context,
+      sessionID: props.sessionID,
+      ...(props.readPanel === undefined ? {} : { readPanel: props.readPanel }),
+    })
+  if (props.runtime === undefined) {
+    onCleanup(() => {
+      runtime.dispose()
+    })
+  }
+  return runtime
 }
+
+

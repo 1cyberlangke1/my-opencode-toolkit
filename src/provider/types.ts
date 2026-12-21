@@ -48,8 +48,8 @@ export type CustomProviderConfig = {
 export type KnownModelRef = {
   readonly id: string
   readonly name: string
-  readonly limit?: { readonly context: number; readonly output: number } | undefined
-  readonly capabilities?: { readonly tools: boolean; readonly input: readonly string[]; readonly output: readonly string[] } | undefined
+  readonly limit?: CustomModelLimit | undefined
+  readonly capabilities?: CustomModelCapabilities | undefined
 }
 
 /** 模型匹配与回落结果。 */

@@ -27,25 +27,24 @@ export type Diagnostic = {
  * 输入：诊断各字段（可选字段允许省略，不允许显式 undefined）。
  * 输出：Diagnostic；undefined 字段不落成显式键，兼容 exactOptionalPropertyTypes。
  */
-export function diagnostic(input: {
-  readonly tool: string
-  readonly code: string
-  readonly summary: string
-  readonly at?: string
-  readonly expected?: string
-  readonly got?: string
-  readonly excerpt?: string
-  readonly fix?: string
-}): Diagnostic {
+type DiagnosticDetails = Pick<Diagnostic, "at" | "expected" | "got" | "excerpt" | "fix">
+
+function optionalDetails(d: DiagnosticDetails): DiagnosticDetails {
+  return {
+    ...(d.at === undefined ? {} : { at: d.at }),
+    ...(d.expected === undefined ? {} : { expected: d.expected }),
+    ...(d.got === undefined ? {} : { got: d.got }),
+    ...(d.excerpt === undefined ? {} : { excerpt: d.excerpt }),
+    ...(d.fix === undefined ? {} : { fix: d.fix }),
+  }
+}
+
+export function diagnostic(input: Diagnostic): Diagnostic {
   return {
     tool: input.tool,
     code: input.code,
     summary: input.summary,
-    ...(input.at === undefined ? {} : { at: input.at }),
-    ...(input.expected === undefined ? {} : { expected: input.expected }),
-    ...(input.got === undefined ? {} : { got: input.got }),
-    ...(input.excerpt === undefined ? {} : { excerpt: input.excerpt }),
-    ...(input.fix === undefined ? {} : { fix: input.fix }),
+    ...optionalDetails(input),
   }
 }
 
@@ -65,7 +64,7 @@ export function renderDiagnostic(d: Diagnostic): string {
 }
 
 /** 诊断写进 output 的字段；error 保留核心一句以兼容既有断言，其余为结构化补充。 */
-export type DiagnosticOutput = {
+type DiagnosticOutput = {
   readonly error: string
   readonly code: string
   readonly at?: string
@@ -75,24 +74,6 @@ export type DiagnosticOutput = {
   readonly fix?: string
 }
 
-/** 输入：诊断；输出：DiagnosticOutput；预期：undefined 字段不落成显式键。 */
-function diagnosticOutput(d: Diagnostic): DiagnosticOutput {
-  return {
-    error: d.summary,
-    code: d.code,
-    ...(d.at === undefined ? {} : { at: d.at }),
-    ...(d.expected === undefined ? {} : { expected: d.expected }),
-    ...(d.got === undefined ? {} : { got: d.got }),
-    ...(d.excerpt === undefined ? {} : { excerpt: d.excerpt }),
-    ...(d.fix === undefined ? {} : { fix: d.fix }),
-  }
-}
-
-/**
- * 输入：诊断 + 工具自定义的 output 基础字段。
- * 输出：工具 execute 返回体；output 合并诊断字段、content 取渲染文本、metadata 标 error/code。
- * 预期：各工具失败点只调这一个函数，错误文案不再在工具层重复。
- */
 export function diagnosticResult<T extends Record<string, unknown>>(
   d: Diagnostic,
   output: T,
@@ -102,7 +83,7 @@ export function diagnosticResult<T extends Record<string, unknown>>(
   readonly metadata: Readonly<Record<string, unknown>>
 } {
   return {
-    output: { ...output, ...diagnosticOutput(d) },
+    output: { ...output, error: d.summary, code: d.code, ...optionalDetails(d) },
     content: renderDiagnostic(d),
     metadata: {
       error: true,

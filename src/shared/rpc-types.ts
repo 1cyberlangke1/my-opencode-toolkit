@@ -7,9 +7,8 @@ import type {
   MatchedModelResult,
 } from "../provider/types.ts"
 
-/** 面板目标摘要。 */
 /** 面板循环摘要。 */
-export type PanelLoop = {
+type PanelLoop = {
   readonly id: string
   readonly mode: "fixed" | "dynamic"
   readonly prompt: string
@@ -31,7 +30,7 @@ export type PanelJob = {
 }
 
 /** 面板统计。 */
-export type PanelStats = {
+type PanelStats = {
   readonly steps: number
   readonly input: number
   readonly output: number
@@ -80,14 +79,14 @@ export type PanelData = {
 }
 
 /** toast 事件的载荷。 */
-export type ToolkitToastEvent = {
+type ToolkitToastEvent = {
   readonly reason: "planSkipped"
   readonly kind: "cron" | "loop"
   readonly sessionID: string
 }
 
 /** 面板刷新事件的载荷。 */
-export type PanelUpdatedEvent = {
+type PanelUpdatedEvent = {
   readonly sessionID: string
 }
 
@@ -127,6 +126,8 @@ export type AvailableModelInfo = {
   readonly providerID: string
   readonly id: string
   readonly name: string
+  /** 模型支持的思考强度 / 变体列表（如 `["low", "medium", "high"]`），无变体时省略。 */
+  readonly variants?: readonly string[]
 }
 
 /** RPC 调用选项：`location` 决定请求路由到哪个 location 实例。 */

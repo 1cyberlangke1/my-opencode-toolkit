@@ -28,7 +28,7 @@ import {
   type BillingRule,
 } from "../src/shared/billing-rules.ts"
 import { displayWidth, padEndDisplayWidth, truncateDisplayWidth } from "../src/shared/display-width.ts"
-import { fuzzyMatchCanonicalModel } from "../src/shared/model-fuzzy.ts"
+import { matchesAnyCanonicalModel } from "../src/shared/model-fuzzy.ts"
 import { DEFAULT_SETTINGS, normalizeSettings } from "../src/shared/settings.ts"
 
 const tempDirs: string[] = []
@@ -126,8 +126,8 @@ describe("时间窗判定（UTC 跨午夜 + 工作日峰谷）", () => {
       expect(state.timeWindows).toEqual([])
     }
 
-    expect(fuzzyMatchCanonicalModel("deepseek-v4.1-flash", "deepseek-v4.1-flash")).toBe(true)
-    expect(fuzzyMatchCanonicalModel("deepseek-v3", "deepseek-v4-pro")).toBe(false)
+    expect(matchesAnyCanonicalModel(["deepseek-v4.1-flash"], ["deepseek-v4.1-flash"])).toBe(true)
+    expect(matchesAnyCanonicalModel(["deepseek-v3"], ["deepseek-v4-pro"])).toBe(false)
   })
 
   it("时长与时钟格式化", () => {

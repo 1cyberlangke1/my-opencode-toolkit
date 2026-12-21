@@ -11,7 +11,7 @@ const RENAME_RETRY_CODES = new Set(["EPERM", "EACCES", "EBUSY"])
 const RENAME_RETRY_DELAYS_MS = [20, 40, 80, 160, 320, 640]
 
 /** 写入结果；失败时 error 可直接展示。 */
-export type AtomicWriteResult =
+type AtomicWriteResult =
   | { readonly ok: true }
   | { readonly ok: false; readonly error: string }
 
@@ -20,13 +20,6 @@ export function stripTrailingNulls(text: string): string {
   let end = text.length
   while (end > 0 && text.charCodeAt(end - 1) === 0) end -= 1
   return end === text.length ? text : text.slice(0, end)
-}
-
-/** 输入：错误；输出：是否值得重试的 rename 错误。 */
-function retryableRename(error: unknown): boolean {
-  const code =
-    typeof error === "object" && error !== null && "code" in error ? String(error.code) : ""
-  return RENAME_RETRY_CODES.has(code)
 }
 
 /** 输入：临时文件路径 + 文本 + 可选权限；输出：无；预期：写完并 fsync 后才返回。 */
@@ -68,7 +61,9 @@ async function renameWithRetry(from: string, to: string): Promise<void> {
       await rename(from, to)
       return
     } catch (error) {
-      if (attempt >= RENAME_RETRY_DELAYS_MS.length || !retryableRename(error)) throw error
+      const code =
+        typeof error === "object" && error !== null && "code" in error ? String(error.code) : ""
+      if (attempt >= RENAME_RETRY_DELAYS_MS.length || !RENAME_RETRY_CODES.has(code)) throw error
       const delay = RENAME_RETRY_DELAYS_MS[attempt]
       await new Promise((resolve) => setTimeout(resolve, delay))
     }
@@ -94,10 +89,16 @@ export async function writeTextAtomic(path: string, text: string): Promise<Atomi
       // 目标不存在：使用系统默认权限。
     }
     await writeSynced(temp, text, mode)
+    const tempIno = (await stat(temp).catch(() => undefined))?.ino
     await renameWithRetry(temp, path)
     renamed = true
     await syncDirectory(path)
     if ((await readFile(path, "utf8")) !== text) {
+      // 若 inode 已变，说明另一个并发原子写已经成功替换该文件，不误报写入失败。
+      const currentIno = (await stat(path).catch(() => undefined))?.ino
+      if (tempIno !== undefined && currentIno !== undefined && currentIno !== tempIno) {
+        return { ok: true }
+      }
       return { ok: false, error: `atomic write verification failed: ${path}` }
     }
     return { ok: true }

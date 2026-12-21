@@ -65,6 +65,13 @@ export type Messages = {
     readonly subagentModelGuardFilterAll: string
     readonly subagentModelGuardFilterSelected: string
     readonly subagentModelGuardToggleAllKey: string
+    readonly subagentModelGuardSelectAll: string
+    readonly subagentModelGuardInvert: string
+    readonly subagentModelGuardInvertKey: string
+    readonly subagentModelGuardExpandKey: string
+    readonly subagentModelGuardEffortAll: (count: number) => string
+    readonly subagentModelGuardEffortPartial: (selected: number, total: number) => string
+    readonly subagentModelGuardEffortNone: (total: number) => string
     readonly subagentModelGuardPruneBtn: (count: number) => string
     readonly subagentModelGuardSavedWhileOff: string
     /** 时间感知子菜单。 */
@@ -348,6 +355,8 @@ export type Messages = {
     readonly turnsCount: (count: number) => string
     readonly requestNumber: (num: number) => string
     readonly lineRange: (start: number, end: number, total: number) => string
+    readonly scrollHint: string
+    readonly scrollHintPaged: string
   }
   readonly rules: {
     readonly commandTitle: string

@@ -6,7 +6,7 @@ import { truncate } from "../shared/format.ts"
 import type { SessionRoles } from "../shared/session-role.ts"
 import { loadSettings } from "../shared/settings-store.ts"
 import { ToolOutput } from "../shared/tool-output.ts"
-import { cronToHuman, explainCronError } from "./cron.ts"
+import { cronParts, cronToHuman, explainCronError } from "./cron.ts"
 import type { LoopScheduler } from "./loops.ts"
 import type { SchedulingStore } from "./store.ts"
 import { DEFAULT_MAX_AGE_DAYS } from "./types.ts"
@@ -45,14 +45,12 @@ const WakeupInput = Schema.Struct({
   stop: Schema.optional(Schema.Boolean),
 })
 
-const EmptyOutput = ToolOutput
-
 /**
  * 输入：cron 表达式；输出：失败诊断，合法时 undefined。
  * 预期：字段数不对报「需要 5 段」，单字段出错由 explainCronError 精确到第几段、越界多少。
  */
 function cronDiagnostic(cron: string): Diagnostic | undefined {
-  const parts = cron.trim().split(/\s+/).filter((part) => part.length > 0)
+  const parts = cronParts(cron)
   if (parts.length !== 5) {
     return diagnostic({
       tool: "cron_create",
@@ -124,7 +122,7 @@ export async function registerSchedulingTools(
       options: { codemode: false },
       description: DESCRIPTION_CREATE,
       input: CreateInput,
-      output: EmptyOutput,
+      output: ToolOutput,
       execute: async (input, toolCtx) => {
         const sessionID = toolCtx.sessionID
         const blocked = await unavailable("cron_create", sessionID)
@@ -185,7 +183,7 @@ export async function registerSchedulingTools(
       options: { codemode: false },
       description: DESCRIPTION_LIST,
       input: EmptyInput,
-      output: EmptyOutput,
+      output: ToolOutput,
       execute: async (_input, toolCtx) => {
         const sessionID = toolCtx.sessionID
         const blocked = await unavailable("cron_list", sessionID)
@@ -207,7 +205,7 @@ export async function registerSchedulingTools(
       options: { codemode: false },
       description: DESCRIPTION_DELETE,
       input: DeleteInput,
-      output: EmptyOutput,
+      output: ToolOutput,
       execute: async (input, toolCtx) => {
         const sessionID = toolCtx.sessionID
         const blocked = await unavailable("cron_delete", sessionID)
@@ -246,7 +244,7 @@ export async function registerSchedulingTools(
       options: { codemode: false },
       description: DESCRIPTION_WAKEUP,
       input: WakeupInput,
-      output: EmptyOutput,
+      output: ToolOutput,
       execute: async (input, toolCtx) => {
         const sessionID = toolCtx.sessionID
         const blocked = await unavailable("schedule_wakeup", sessionID)

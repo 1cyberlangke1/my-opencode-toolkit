@@ -3,7 +3,7 @@ import { describe, expect, test } from "bun:test"
 import { resolveMessages } from "../src/i18n/index.ts"
 import type { CoauthorRule } from "../src/shared/coauthor.ts"
 import { DEFAULT_SETTINGS, type Settings } from "../src/shared/settings.ts"
-import { parseRuleKeywords } from "../src/tui/settings-menu.tsx"
+import { parseRuleKeywords } from "../src/tui/settings/tabs.ts"
 import type { SettingsRow } from "../src/tui/settings/kit-types.ts"
 import { buildSettingsTabs } from "../src/tui/settings/tabs.ts"
 

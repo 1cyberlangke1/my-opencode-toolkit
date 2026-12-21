@@ -10,7 +10,7 @@ import type { Context } from "@opencode/plugin/tui/context"
 import { For, Show } from "solid-js"
 
 import type { SelectOption } from "./kit-types.ts"
-import { FocusTextarea } from "./ui-primitives.tsx"
+import { FocusTextarea, keyedHoverProps } from "./ui-primitives.tsx"
 
 export type PickerState = {
   readonly title: string
@@ -59,8 +59,7 @@ export function SettingsPickerView(props: {
                 paddingLeft={1}
                 paddingRight={1}
                 backgroundColor={active() || hovered() ? theme().background.raised.high : theme().background.base}
-                onMouseOver={() => { props.onHover(idx()) }}
-                onMouseOut={() => { if (props.hoveredPickerIdx() === idx()) props.onHover(undefined) }}
+                {...keyedHoverProps(idx, props.hoveredPickerIdx, props.onHover)}
                 onMouseUp={() => { props.onPick(opt.value) }}
               >
                 <text

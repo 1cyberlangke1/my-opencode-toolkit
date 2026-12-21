@@ -12,7 +12,7 @@ import { Show } from "solid-js"
 import { displayWidth } from "../../shared/display-width.ts"
 import type { SettingsRow, StepperRow, TextRow } from "./kit-types.ts"
 import { SettingsRowControl } from "./ui-controls.tsx"
-import { isAddLabel, treePrefix } from "./ui-primitives.tsx"
+import { isAddLabel, keyedHoverProps, treePrefix } from "./ui-primitives.tsx"
 
 export function SettingsRowItem(props: {
   readonly context: Context
@@ -76,8 +76,7 @@ export function SettingsRowItem(props: {
       paddingLeft={1}
       paddingRight={1}
       backgroundColor={active() || hovered() ? theme().background.raised.high : theme().background.base}
-      onMouseOver={() => { props.setHoveredRowId(row.id) }}
-      onMouseOut={() => { if (props.hoveredRowId() === row.id) props.setHoveredRowId(undefined) }}
+      {...keyedHoverProps(row.id, props.hoveredRowId, props.setHoveredRowId)}
       onMouseUp={() => { props.onActivate(props.idx(), row) }}
     >
       <box flexDirection="row" gap={0} flexShrink={0}>

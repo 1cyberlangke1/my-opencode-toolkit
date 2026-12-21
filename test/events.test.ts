@@ -10,13 +10,12 @@ import {
   type PluginEvent,
 } from "../src/shared/events.ts"
 
-const EVENT: PluginEvent = { type: "session.idle", data: { sessionID: "ses_a" } }
+const EVENT: PluginEvent = { type: "session.execution.succeeded", data: { sessionID: "ses_a" } }
 
 describe("HANDLED_EVENT_TYPES", () => {
   it("包含所有 handler 会分支处理的事件", () => {
     const required = [
       "session.deleted",
-      "session.idle",
       "session.status",
       "session.execution.succeeded",
       "session.execution.failed",
@@ -71,10 +70,6 @@ describe("readEventData", () => {
 })
 
 describe("isIdleEvent", () => {
-  it("兼容旧 session.idle", () => {
-    expect(isIdleEvent({ type: "session.idle", data: { sessionID: "ses_a" } })).toBe(true)
-  })
-
   it("durable session.execution.succeeded 视为一轮结束", () => {
     expect(isIdleEvent({ type: "session.execution.succeeded", data: { sessionID: "ses_a" } })).toBe(true)
   })
@@ -110,7 +105,7 @@ describe("dispatchEvent", () => {
     const called: string[] = []
     const handlers = [
       (event: PluginEvent) => {
-        if (event.type === "session.idle") throw new Error("boom")
+        if (event.type === "session.execution.succeeded") throw new Error("boom")
         called.push(event.type)
         return Promise.resolve()
       },

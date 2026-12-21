@@ -1,11 +1,3 @@
-/** 面板查询输入。 */
-export const PanelInputJson = {
-  type: "object",
-  properties: { sessionID: { type: "string" } },
-  required: ["sessionID"],
-  additionalProperties: false,
-} as const
-
 /** 工具计数列表；面板统计与子代理详情共用同一形状。 */
 const ToolCountsJson = {
   type: "array",
@@ -17,7 +9,6 @@ const ToolCountsJson = {
   },
 } as const
 
-/** 面板里的目标摘要。 */
 /** 面板里的循环摘要。 */
 const PanelLoopJson = {
   type: "object",

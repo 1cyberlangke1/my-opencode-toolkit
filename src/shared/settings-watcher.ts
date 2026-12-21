@@ -11,7 +11,7 @@ const DEFAULT_DEBOUNCE_MS = 100
 const SELF_SAVED_TTL_MS = 1000
 
 /** 配置文件监听器选项。 */
-export type SettingsWatcherOptions = {
+type SettingsWatcherOptions = {
   /** 要监听的配置文件绝对路径列表。 */
   readonly files: readonly string[]
   /** 配置文件发生改变（非本进程写入）时的回调。 */
@@ -21,7 +21,7 @@ export type SettingsWatcherOptions = {
 }
 
 /** 配置文件监听器句柄。 */
-export type SettingsWatcher = {
+type SettingsWatcher = {
   /** 标记某个文件刚刚由本进程写入，忽略近期内的变动事件。 */
   readonly markSelfSaved: (filePath: string) => void
   /** 释放所有目录监听器并清理定时器。 */
@@ -29,7 +29,7 @@ export type SettingsWatcher = {
 }
 
 /** 单个配置文件的指纹：修改时间 + 大小；文件不存在时为 null 喵。 */
-export type FileFingerprint = {
+type FileFingerprint = {
   readonly mtimeMs: number
   readonly size: number
 }
@@ -83,23 +83,6 @@ export function matchTargetFile(
     fallback ??= fullPath
   }
   return fallback
-}
-
-/**
- * 输入：目标文件映射与 filename。
- * 输出：所有同名目标文件的全路径列表（全局层与项目层可能共用同一 basename）。
- * 预期：用于同名多目录场景逐个比对指纹，绝不因先命中全局路径而漏掉项目层改动喵。
- */
-function matchAllTargetFiles(
-  targetFiles: ReadonlyMap<string, string>,
-  filename: string,
-): string[] {
-  const wanted = filename.toLowerCase()
-  const matched: string[] = []
-  for (const [fullPath, name] of targetFiles.entries()) {
-    if (name.toLowerCase() === wanted) matched.push(fullPath)
-  }
-  return matched
 }
 
 /**
@@ -180,7 +163,8 @@ function nearestExistingDir(dir: string): string | undefined {
 export function watchConfigFiles(options: SettingsWatcherOptions): SettingsWatcher {
   const debounceMs = options.debounceMs ?? DEFAULT_DEBOUNCE_MS
   const targetFiles = new Map<string, string>() // resolved path -> basename
-  const watchDirs = new Set<string>()
+  const watchedDirs = new Set<string>()
+  const missingDirs = new Set<string>()
   const selfSavedAt = new Map<string, number>()
   const fingerprints = new Map<string, FileFingerprint | null>()
 
@@ -189,8 +173,7 @@ export function watchConfigFiles(options: SettingsWatcherOptions): SettingsWatch
     const name = basename(fullPath)
     const dir = dirname(fullPath)
     targetFiles.set(fullPath, name)
-    const existing = nearestExistingDir(dir)
-    if (existing !== undefined) watchDirs.add(existing)
+    if (!existsSync(dir)) missingDirs.add(dir)
     try {
       const info = statSync(fullPath)
       fingerprints.set(fullPath, { mtimeMs: info.mtimeMs, size: info.size })
@@ -201,7 +184,7 @@ export function watchConfigFiles(options: SettingsWatcherOptions): SettingsWatch
 
   const watchers: FSWatcher[] = []
   let timer: NodeJS.Timeout | undefined
-  let pendingFile: string | undefined
+  const pendingFiles = new Set<string>()
   let disposed = false
   const isDisposed = (): boolean => disposed
 
@@ -215,14 +198,16 @@ export function watchConfigFiles(options: SettingsWatcherOptions): SettingsWatch
 
   const triggerChange = (): void => {
     timer = undefined
-    const file = pendingFile
-    pendingFile = undefined
-    if (file === undefined || isDisposed()) return
-    void options.onChange(file)
+    if (pendingFiles.size === 0 || isDisposed()) return
+    const files = [...pendingFiles]
+    pendingFiles.clear()
+    for (const file of files) {
+      void Promise.resolve(options.onChange(file)).catch(() => undefined)
+    }
   }
 
   const scheduleChange = (filePath: string): void => {
-    pendingFile = filePath
+    pendingFiles.add(filePath)
     if (timer !== undefined) clearTimeout(timer)
     timer = setTimeout(triggerChange, debounceMs)
     unrefTimer(timer)
@@ -233,24 +218,82 @@ export function watchConfigFiles(options: SettingsWatcherOptions): SettingsWatch
     return lastSaved !== undefined && Date.now() - lastSaved < SELF_SAVED_TTL_MS
   }
 
+  const attachDirWatcher = (dir: string): void => {
+    if (isDisposed() || watchedDirs.has(dir)) return
+    watchedDirs.add(dir)
+    try {
+      const watcher = watch(dir, { persistent: false }, (_eventType, filename) => {
+        void handleFilename(dir, filename).catch(() => undefined)
+      })
+      attachWatcherErrorHandler(watcher, () => {
+        const index = watchers.indexOf(watcher)
+        if (index >= 0) watchers.splice(index, 1)
+        watchedDirs.delete(dir)
+        closeQuietly(watcher)
+        for (const fullPath of targetFiles.keys()) {
+          const targetDir = dirname(fullPath)
+          if (!existsSync(targetDir)) missingDirs.add(targetDir)
+        }
+        if (!isDisposed() && missingDirs.size > 0) reattachMissingDirs()
+      })
+      watchers.push(watcher)
+    } catch {
+      watchedDirs.delete(dir)
+    }
+  }
+
+  const reattachMissingDirs = (): string[] => {
+    if (missingDirs.size === 0) return []
+    const newlyReady: string[] = []
+    for (const dir of [...missingDirs]) {
+      const existing = nearestExistingDir(dir)
+      if (existing !== undefined) attachDirWatcher(existing)
+      if (existsSync(dir)) {
+        missingDirs.delete(dir)
+        for (const fullPath of targetFiles.keys()) {
+          if (dirname(fullPath) === dir) newlyReady.push(fullPath)
+        }
+      }
+    }
+    return newlyReady
+  }
+
   const handleFilename = async (
     watchDir: string,
     filename: string | null | undefined,
   ): Promise<void> => {
     pruneExpiredSelfSaved(selfSavedAt, Date.now())
     if (isDisposed()) return
+    const newlyReady = reattachMissingDirs()
+    if (newlyReady.length > 0) {
+      for (const filePath of newlyReady) {
+        const current = await statFingerprint(filePath)
+        const previous = fingerprints.get(filePath)
+        fingerprints.set(filePath, current)
+        if ((previous === undefined || !fingerprintsEqual(previous, current)) && !isDisposed() && !isSelfSaved(filePath)) {
+          scheduleChange(filePath)
+        }
+      }
+    }
 
     let matchedPath: string | undefined
     if (typeof filename === "string" && filename.length > 0) {
-      const candidates = matchAllTargetFiles(targetFiles, filename)
+      const wanted = filename.toLowerCase()
+      const wantedDir = resolve(watchDir).toLowerCase()
+      let preferred: string | undefined
+      const others: string[] = []
+      for (const [fullPath, name] of targetFiles.entries()) {
+        if (name.toLowerCase() !== wanted) continue
+        if (preferred === undefined && dirname(fullPath).toLowerCase() === wantedDir) {
+          preferred = fullPath
+        } else {
+          others.push(fullPath)
+        }
+      }
       // 严格限定回退范围：无关文件写入只回退到“忽略”，绝不猜测某个目标文件变了喵。
-      if (candidates.length === 0) return
+      if (preferred === undefined && others.length === 0) return
       // 优先检查本目录命中的候选，再核对全部同名层指纹，防全局与项目同名配置互相遮挡喵。
-      const preferred = matchTargetFile(targetFiles, filename, watchDir)
-      const ordered =
-        preferred === undefined
-          ? candidates
-          : [preferred, ...candidates.filter((item) => item !== preferred)]
+      const ordered = preferred === undefined ? others : [preferred, ...others]
       matchedPath = await pickChangedTargetFile(ordered, fingerprints)
     } else {
       // 只有 filename == null（系统没有给出文件名）时才做全目标指纹回退核对喵。
@@ -261,20 +304,9 @@ export function watchConfigFiles(options: SettingsWatcherOptions): SettingsWatch
     scheduleChange(matchedPath)
   }
 
-  for (const dir of watchDirs) {
-    try {
-      const watcher = watch(dir, { persistent: false }, (_eventType, filename) => {
-        void handleFilename(dir, filename).catch(() => undefined)
-      })
-      attachWatcherErrorHandler(watcher, () => {
-        const index = watchers.indexOf(watcher)
-        if (index >= 0) watchers.splice(index, 1)
-        closeQuietly(watcher)
-      })
-      watchers.push(watcher)
-    } catch {
-      // 目录无权限或不支持监听时静默忽略
-    }
+  for (const fullPath of targetFiles.keys()) {
+    const existing = nearestExistingDir(dirname(fullPath))
+    if (existing !== undefined) attachDirWatcher(existing)
   }
 
   return {
@@ -288,9 +320,11 @@ export function watchConfigFiles(options: SettingsWatcherOptions): SettingsWatch
         clearTimeout(timer)
         timer = undefined
       }
-      pendingFile = undefined
+      pendingFiles.clear()
       for (const watcher of watchers) closeQuietly(watcher)
       watchers.length = 0
+      watchedDirs.clear()
+      missingDirs.clear()
       selfSavedAt.clear()
       fingerprints.clear()
     },

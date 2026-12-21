@@ -91,12 +91,24 @@ export function relocateStored(stored: StoredJob, location: SessionIdentity): St
  */
 export function toRuntime(stored: StoredJob, keepPast: boolean): ScheduledJob | null {
   const job: ScheduledJob = { ...stored, durable: true }
+  const staleRetry =
+    stored.retryAt !== undefined && stored.lastAttemptAt !== undefined && stored.lastAttemptAt >= stored.retryAt
+  const activeRetryAt = staleRetry ? undefined : stored.retryAt
+  if (staleRetry) delete job.retryAt
   const next =
-    stored.retryAt ??
+    activeRetryAt ??
     (job.recurring === true
       ? computeNext(job, Math.max(job.lastFiredAt ?? job.createdAt, job.lastAttemptAt ?? 0))
       : (stored.fireAt ?? computeNext(job, job.createdAt)))
   if (next === null) return null
+  if (
+    job.recurring !== true &&
+    activeRetryAt === undefined &&
+    stored.lastAttemptAt !== undefined &&
+    stored.lastAttemptAt >= next
+  ) {
+    return null
+  }
   if (!keepPast && job.recurring !== true && next <= Date.now()) return null
   if (job.recurring !== true) job.fireAt = next
   job.nextRunAt = next

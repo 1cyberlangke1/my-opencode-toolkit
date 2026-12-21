@@ -17,12 +17,11 @@ import {
   type UnifiedSelectOption,
 } from "./settings/sub-dialogs.tsx"
 
-const PRUNE_ACTION_VALUE = "__prune_old__"
-const MS_PER_MINUTE = 60_000
-const MS_PER_HOUR = 60 * MS_PER_MINUTE
-const MS_PER_DAY = 24 * MS_PER_HOUR
+import { MS_PER_DAY, MS_PER_HOUR, MS_PER_MINUTE } from "../shared/timer.ts"
 
-export type SessionMenuOptions = {
+const PRUNE_ACTION_VALUE = "__prune_old__"
+
+type SessionMenuOptions = {
   readonly context: Context
   readonly client: ToolkitRpcClient
   readonly copy: () => Messages

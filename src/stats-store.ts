@@ -14,7 +14,7 @@ function parseStoredStats(value: unknown): SessionStats | null {
   if (record["steps"] === undefined || record["input"] === undefined) return null
   if (record["output"] === undefined || record["cached"] === undefined) return null
   if (record["tools"] === undefined) return null
-  const tools: Record<string, number> = {}
+  const tools: Record<string, number> = Object.create(null) as Record<string, number>
   const rawTools = asRecord(record["tools"])
   if (rawTools === undefined) return null
   for (const name in rawTools) {

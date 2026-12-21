@@ -33,7 +33,7 @@ export type NotificationSender = (title: string, message: string) => Promise<voi
 export type CommandRunner = (command: string, args: readonly string[], timeoutMs: number) => Promise<void>
 
 const defaultRunner: CommandRunner = (command, args, timeoutMs) =>
-  execFileAsync(command, [...args], { timeout: timeoutMs, windowsHide: true }).then(() => undefined)
+  execFileAsync(command, args.map((a) => a.replaceAll("\0", "")), { timeout: timeoutMs, windowsHide: true }).then(() => undefined)
 
 /**
  * 输入：命令名 + 该命令能快速成功退出的探测参数 + 执行器。

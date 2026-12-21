@@ -35,9 +35,14 @@ export async function editProviderDialog(
   }
 
   const persist = async (): Promise<void> => {
-    const saveRes = await client.providerSave({ provider: draft }, rpcOptions())
-    if (!saveRes.ok) {
-      toast(`${copy().provider.saveFailed}: ${saveRes.error ?? copy().provider.unknownError}`, "error")
+    try {
+      const saveRes = await client.providerSave({ provider: draft }, rpcOptions())
+      if (!saveRes.ok) {
+        toast(`${copy().provider.saveFailed}: ${saveRes.error ?? copy().provider.unknownError}`, "error")
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : copy().provider.unknownError
+      toast(`${copy().provider.saveFailed}: ${msg}`, "error")
     }
   }
 
@@ -102,16 +107,21 @@ export async function editProviderDialog(
       }
     } else if (choice === "refetch") {
       toast(text.provider.refetching, "info")
-      const res = await client.providerModelsFetch(
-        { baseURL: draft.options.baseURL, ...(draft.options.apiKey ? { apiKey: draft.options.apiKey } : {}) },
-        rpcOptions(),
-      )
-      if (res.ok && res.models !== undefined) {
-        for (const m of res.models) draft.models[m.id] = m
-        await persist()
-        toast(text.provider.refetchSuccess(res.models.length), "success")
-      } else {
-        toast(`${text.provider.refetchFailed}: ${res.error ?? text.provider.unknownError}`, "warning")
+      try {
+        const res = await client.providerModelsFetch(
+          { baseURL: draft.options.baseURL, ...(draft.options.apiKey ? { apiKey: draft.options.apiKey } : {}) },
+          rpcOptions(),
+        )
+        if (res.ok && res.models !== undefined) {
+          for (const m of res.models) draft.models[m.id] = m
+          await persist()
+          toast(text.provider.refetchSuccess(res.models.length), "success")
+        } else {
+          toast(`${text.provider.refetchFailed}: ${res.error ?? text.provider.unknownError}`, "warning")
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : text.provider.unknownError
+        toast(`${text.provider.refetchFailed}: ${msg}`, "warning")
       }
     } else if (choice === "models") {
       await manageModelsDialog(opts, draft, persist)
@@ -123,12 +133,16 @@ export async function editProviderDialog(
         hint: text.menu.footerHintEditing,
       })
       if (confirmed) {
-        const delRes = await client.providerDelete({ providerID: draft.id }, rpcOptions())
-        if (delRes.ok) {
-          toast(text.provider.deleteSuccess, "success")
-          return
+        try {
+          const delRes = await client.providerDelete({ providerID: draft.id }, rpcOptions())
+          if (delRes.ok) {
+            toast(text.provider.deleteSuccess, "success")
+            return
+          }
+          toast(delRes.error ?? text.panel.error, "error")
+        } catch (err) {
+          toast(err instanceof Error ? err.message : text.panel.error, "error")
         }
-        toast(delRes.error ?? text.panel.error, "error")
       }
     }
   }

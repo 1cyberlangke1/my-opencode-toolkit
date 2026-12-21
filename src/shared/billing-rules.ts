@@ -12,6 +12,7 @@
 import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 
+import { setBounded } from "./bounded.ts"
 import { globalConfigDirectory } from "./config-paths.ts"
 import { isRecord } from "./json.ts"
 import { matchesAnyCanonicalModel } from "./model-fuzzy.ts"
@@ -122,9 +123,8 @@ function readKeywordList(value: unknown): readonly string[] | undefined {
 
 /** 输入：任意值 + 闭区间；输出：区间内的整数（含端点），非法返回 undefined。 */
 function readIntInRange(value: unknown, min: number, max: number): number | undefined {
-  if (typeof value !== "number" || !Number.isFinite(value) || value < min || value > max) return undefined
-  const rounded = Math.round(value)
-  return rounded >= min && rounded <= max ? rounded : undefined
+  if (typeof value !== "number" || !Number.isInteger(value) || value < min || value > max) return undefined
+  return value
 }
 
 /** 输入：任意值 + 闭区间；输出：区间内的有限数（不取整），非法返回 undefined。 */
@@ -296,15 +296,12 @@ function compileModelPattern(glob: string): RegExp {
   const cached = modelPatternCache.get(glob)
   if (cached !== undefined) return cached
   const source = glob
+    .replace(/\*+/g, "*")
     .split("*")
     .map((part) => part.replaceAll(/[.*+?^${}()|[\]\\]/g, (char) => `\\${char}`))
     .join(".*")
   const compiled = new RegExp(`^${source}$`, "i")
-  if (modelPatternCache.size >= MODEL_PATTERN_CACHE_MAX) {
-    const oldest = modelPatternCache.keys().next().value
-    if (oldest !== undefined) modelPatternCache.delete(oldest)
-  }
-  modelPatternCache.set(glob, compiled)
+  setBounded(modelPatternCache, glob, compiled, MODEL_PATTERN_CACHE_MAX)
   return compiled
 }
 

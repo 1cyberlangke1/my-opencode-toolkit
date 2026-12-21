@@ -9,14 +9,16 @@
 import type { Context } from "@opencode/plugin/tui/context"
 
 import type { Messages } from "../i18n/index.ts"
+import { errorMessage } from "../shared/json.ts"
 import type {
   RuleOpenExternalResult,
   RuleSaveResult,
   RulesListData,
 } from "../shared/rpc-rules.ts"
 import { RulesDialogView } from "./rules-dialog.tsx"
+import { openOverlayDialog } from "./settings/dialog-shell.tsx"
 
-export type RulesOpenOptions = {
+type RulesOpenOptions = {
   readonly context: Context
   readonly copy: () => Messages
   readonly locale: () => "zh" | "en"
@@ -31,30 +33,14 @@ export async function openRulesDialog(options: RulesOpenOptions): Promise<void> 
   try {
     initialData = await options.loadRules()
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error)
     options.context.ui.toast.show({
-      message: `${options.copy().rules.loadFailed}: ${message}`,
+      message: `${options.copy().rules.loadFailed}: ${errorMessage(error)}`,
       variant: "error",
     })
     return
   }
 
-  let closed = false
-  let disposeSlot: (() => void) | undefined
-  const close = (): void => {
-    if (closed) return
-    closed = true
-    setTimeout(() => {
-      if (disposeSlot !== undefined) {
-        disposeSlot()
-        disposeSlot = undefined
-      } else {
-        options.context.ui.dialog.clear()
-      }
-    }, 0)
-  }
-
-  const renderView = () => (
+  void openOverlayDialog(options.context, (close) => (
     <RulesDialogView
       context={options.context}
       copy={options.copy}
@@ -65,15 +51,5 @@ export async function openRulesDialog(options: RulesOpenOptions): Promise<void> 
       onOpenExternal={options.openExternal}
       onClose={close}
     />
-  )
-
-  if (typeof options.context.ui.slot === "function") {
-    disposeSlot = options.context.ui.slot({
-      append: "app",
-      render: renderView,
-    })
-    return
-  }
-
-  options.context.ui.dialog.show(renderView)
+  ))
 }

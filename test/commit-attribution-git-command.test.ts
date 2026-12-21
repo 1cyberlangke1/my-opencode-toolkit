@@ -72,6 +72,7 @@ describe("rewriteGitCommitCommand", () => {
   it("跳过 --amend、帮助、子 shell、反引号、纯文本与无法解析的引号", () => {
     const unchanged = [
       "git commit --amend --no-edit",
+      "git commit 2>&1 --amend --no-edit",
       'git commit --amend -m "new message"',
       "git commit --help",
       "git commit -h",

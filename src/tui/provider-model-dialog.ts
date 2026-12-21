@@ -64,17 +64,22 @@ export async function manageModelsDialog(
       })
       if (modelID !== undefined && modelID.trim().length > 0) {
         const cleanID = modelID.trim()
-        const matchRes = await client.providerModelMatch({ modelID: cleanID }, rpcOptions())
-        const addedModel: CustomModelConfig = {
-          id: cleanID,
-          name: matchRes.model.name,
-          enabled: true,
-          limit: matchRes.model.limit,
-          capabilities: matchRes.model.capabilities,
+        try {
+          const matchRes = await client.providerModelMatch({ modelID: cleanID }, rpcOptions())
+          const addedModel: CustomModelConfig = {
+            id: cleanID,
+            name: matchRes.model.name,
+            enabled: true,
+            limit: matchRes.model.limit,
+            capabilities: matchRes.model.capabilities,
+          }
+          draft.models[cleanID] = addedModel
+          await persist()
+          await openModelEditor(cleanID, addedModel)
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : text.provider.unknownError
+          context.ui.toast.show({ message: `${text.provider.refetchFailed}: ${msg}`, variant: "error" })
         }
-        draft.models[cleanID] = addedModel
-        await persist()
-        await openModelEditor(cleanID, addedModel)
       }
     } else {
       const selectedModel = draft.models[choice]
@@ -128,7 +133,6 @@ async function editSingleModelDialog(
     })
 
     if (choice === undefined) {
-      onUpdate(current)
       return
     }
 
@@ -161,9 +165,14 @@ async function editSingleModelDialog(
           : toggleInputModality(prev, choice === "vision" ? "image" : choice)
       apply({ capabilities: { tools, input, output: prev?.output ?? ["text"] } })
     } else if (choice === "rematch") {
-      const { model } = await client.providerModelMatch({ modelID: current.id }, rpcOptions())
-      apply({ name: model.name, limit: model.limit, capabilities: model.capabilities })
-      context.ui.toast.show({ message: text.provider.refetchSuccess(1), variant: "success" })
+      try {
+        const { model } = await client.providerModelMatch({ modelID: current.id }, rpcOptions())
+        apply({ name: model.name, limit: model.limit, capabilities: model.capabilities })
+        context.ui.toast.show({ message: text.provider.refetchSuccess(1), variant: "success" })
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : text.provider.unknownError
+        context.ui.toast.show({ message: `${text.provider.refetchFailed}: ${msg}`, variant: "error" })
+      }
     } else if (choice === "delete") {
       onDelete()
       return

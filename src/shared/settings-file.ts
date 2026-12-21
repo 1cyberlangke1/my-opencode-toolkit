@@ -1,26 +1,30 @@
 import { readFile, stat } from "node:fs/promises"
+import { resolve } from "node:path"
 import { applyEdits, modify, parse, printParseErrorCode, type ParseError } from "jsonc-parser"
 
 import { stripTrailingNulls, writeTextAtomic } from "./atomic-write.ts"
 import { errorMessage, isNotFound, isRecord } from "./json.ts"
+import { globalSerialRegistry, runSerial } from "./serial.ts"
+
+const EDIT_CHAINS = globalSerialRegistry(Symbol.for("my-opencode-toolkit.settings-file.edit"))
 
 /** 配置对象。 */
-export type ConfigValues = Record<string, unknown>
+type ConfigValues = Record<string, unknown>
 
 /** 单层读取错误。 */
-export type ConfigError = {
+type ConfigError = {
   readonly path: string
   readonly message: string
 }
 
 /** 多层合并结果。 */
-export type ConfigReadResult = {
+type ConfigReadResult = {
   readonly values: ConfigValues
   readonly errors: readonly ConfigError[]
 }
 
 /** 写入结果。 */
-export type ConfigWriteResult = { readonly ok: true } | { readonly ok: false; readonly error: string }
+type ConfigWriteResult = { readonly ok: true } | { readonly ok: false; readonly error: string }
 
 function parseConfig(text: string, path: string): { readonly value?: ConfigValues; readonly error?: ConfigError } {
   const errors: ParseError[] = []
@@ -47,14 +51,22 @@ export async function editJsoncAtomic(
   edit: (text: string, parsed: ConfigValues) => string,
   options?: { readonly createIfMissing?: boolean },
 ): Promise<ConfigWriteResult> {
-  const read = await readConfigFile(path)
-  if (read.error !== undefined) return { ok: false, error: read.error.message }
-  if (read.text === undefined && options?.createIfMissing === false) return { ok: true }
+  return runSerial(EDIT_CHAINS, resolve(path), async () => {
+    const read = await readConfigFile(path)
+    if (read.error !== undefined) return { ok: false, error: read.error.message }
+    if (read.text === undefined && options?.createIfMissing === false) return { ok: true }
 
-  const nextText = edit(read.text ?? "{}", read.value ?? {})
-  const validated = parseConfig(nextText, path)
-  if (validated.error !== undefined) return { ok: false, error: validated.error.message }
-  return writeTextAtomic(path, nextText)
+    let nextText: string
+    try {
+      nextText = edit(read.text ?? "{}", read.value ?? {})
+    } catch (error) {
+      return { ok: false, error: errorMessage(error) }
+    }
+    if (read.text !== undefined && nextText === read.text) return { ok: true }
+    const validated = parseConfig(nextText, path)
+    if (validated.error !== undefined) return { ok: false, error: validated.error.message }
+    return writeTextAtomic(path, nextText)
+  })
 }
 
 async function readConfigFile(

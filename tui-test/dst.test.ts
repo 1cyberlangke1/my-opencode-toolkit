@@ -14,21 +14,23 @@ const cronUrl = pathToFileURL(join(import.meta.dir, "..", "src", "scheduling", "
 async function runWithNewYork(script: string): Promise<Record<string, number | null>> {
   const dir = await mkdtemp(join(tmpdir(), "dst-probe-"))
   const file = join(dir, "probe.ts")
-  await writeFile(file, `import { nextCronRunMs } from ${JSON.stringify(cronUrl)}\n${script}`)
-
-  const proc = Bun.spawn([process.execPath, file], {
-    env: { ...process.env, TZ: "America/New_York" },
-    stdout: "pipe",
-    stderr: "pipe",
-  })
-  const [out, err, code] = await Promise.all([
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-    proc.exited,
-  ])
-  await rm(dir, { recursive: true, force: true })
-  if (code !== 0) throw new Error(err)
-  return JSON.parse(out) as Record<string, number | null>
+  try {
+    await writeFile(file, `import { nextCronRunMs } from ${JSON.stringify(cronUrl)}\n${script}`)
+    const proc = Bun.spawn([process.execPath, file], {
+      env: { ...process.env, TZ: "America/New_York" },
+      stdout: "pipe",
+      stderr: "pipe",
+    })
+    const [out, err, code] = await Promise.all([
+      new Response(proc.stdout).text(),
+      new Response(proc.stderr).text(),
+      proc.exited,
+    ])
+    if (code !== 0) throw new Error(err)
+    return JSON.parse(out) as Record<string, number | null>
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
 }
 
 test("春季拨快：不存在的 02:30 顺延到次日", async () => {

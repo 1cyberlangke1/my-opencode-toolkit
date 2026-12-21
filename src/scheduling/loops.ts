@@ -3,10 +3,10 @@ import { randomUUID } from "node:crypto"
 import type { Plugin } from "@opencode/plugin"
 
 import { isIdleEvent, readEventSessionID } from "../shared/events.ts"
-import { sameLocation, type SessionLocation } from "../shared/session.ts"
-import { capTimerDelay, MAX_TIMER_DELAY_MS } from "../shared/timer.ts"
+import type { SessionLocation } from "../shared/session.ts"
+import { capTimerDelay, clearTimerFrom, MAX_TIMER_DELAY_MS, MS_PER_DAY, unrefTimer } from "../shared/timer.ts"
 import { DEFAULT_MAX_AGE_DAYS, type Loop } from "./types.ts"
-import { createSyntheticInjector } from "./inject.ts"
+import { createSyntheticInjector, sessionOwnershipOf } from "./inject.ts"
 import { isPlanSession } from "./plan.ts"
 import type { SessionRoles } from "../shared/session-role.ts"
 
@@ -58,7 +58,6 @@ export type LoopScheduler = {
 export function createLoopScheduler(args: {
   readonly ctx: Plugin.Context
   readonly roles: SessionRoles
-  readonly shouldDefer: (sessionID: string) => Promise<boolean>
   /** 输入：被 Plan 模式跳过的任务类型 + 会话；输出：无。预期：只负责提示，不影响调度。 */
   readonly notifySkipped?: (kind: "cron" | "loop", sessionID: string) => void
   /** 输入：无；输出：scheduling 是否启用。缺省视为启用（测试与旧调用兼容）。 */
@@ -66,7 +65,7 @@ export function createLoopScheduler(args: {
   /** 输入：会话 ID；输出：会话位置。预期：别的 location 的循环只清本实例副本，查询失败保留重试。 */
   readonly locateSession?: (sessionID: string) => Promise<SessionLocation>
 }): LoopScheduler {
-  const { ctx, roles, shouldDefer, notifySkipped, locateSession } = args
+  const { ctx, roles, notifySkipped, locateSession } = args
   const isEnabled = args.enabled ?? ((): Promise<boolean> => Promise.resolve(true))
   const loops = new Map<string, Loop>()
   const timers = new Map<string, ReturnType<typeof setTimeout>>()
@@ -75,7 +74,7 @@ export function createLoopScheduler(args: {
     roles,
     marker: LOOP_MARKER,
   })
-  const lifecycle = { disposed: false }
+  let disposed = false
 
   /** 输入：会话 + prompt；输出：匹配的循环。预期：同一 prompt 只保留一个。 */
   const findLoop = (sessionID: string, prompt: string): Loop | undefined =>
@@ -86,44 +85,38 @@ export function createLoopScheduler(args: {
    * 输出：这一 tick 是否已消费（注入过，或过期后主动销毁）。
    * 预期：功能关闭、让路、Plan 模式都算「未消费」，调用方必须保留循环稍后再试，不能销毁。
    */
+  const isStale = (id: string): boolean => disposed || !loops.has(id)
   const fireLoop = async (loop: Loop): Promise<boolean> => {
     if (Date.now() >= loop.expiresAt) {
       stopLoop(loop.sessionID, loop.id)
       return true
     }
     // location 归属：别的实例的会话只清掉本实例的循环；查询失败保留循环稍后重试。
-    if (locateSession !== undefined) {
-      const located = await locateSession(loop.sessionID)
-      if (located.kind === "unknown") return false
-      if (located.kind === "missing" || !sameLocation(located, ctx.location)) {
-        clearSession(loop.sessionID)
-        return true
-      }
+    const ownership = await sessionOwnershipOf(locateSession, ctx.location, loop.sessionID)
+    if (isStale(loop.id)) return false
+    if (ownership === "unknown") return false
+    if (ownership === "foreign") {
+      clearSession(loop.sessionID)
+      return true
     }
     // 功能关闭时循环暂停，但不销毁；重新开启后下一个 timer 继续。
     if (!(await isEnabled().catch(() => false))) return false
-    if (await shouldDefer(loop.sessionID).catch(() => false)) return false
+    if (isStale(loop.id)) return false
     if (await isPlanSession(ctx, loop.sessionID)) {
+      if (isStale(loop.id)) return false
       notifySkipped?.("loop", loop.sessionID)
       return false
     }
+    if (isStale(loop.id)) return false
     // 投递失败（末条是真实用户输入 / 会话忙 / 角色查询失败）不能算「已消费」：
     // 否则 dynamic 循环会在收尾 tick 被 stopLoop 销毁，最后一刀 prompt 直接丢。
     return (await inject(loop.sessionID, loop.prompt)) === "sent"
   }
 
-  /** 输入：循环 ID；输出：无。预期：取消并移除对应 timer。 */
-  const clearTimer = (id: string): void => {
-    const timer = timers.get(id)
-    if (timer === undefined) return
-    clearTimeout(timer)
-    timers.delete(id)
-  }
-
   /** 输入：循环 + 延迟毫秒；输出：无。预期：重设 timer，`unref` 不阻止进程退出。 */
   const armLoop = (loop: Loop, delayMs: number): void => {
-    if (lifecycle.disposed) return
-    clearTimer(loop.id)
+    if (disposed) return
+    clearTimerFrom(timers, loop.id)
     const target = Number.isFinite(delayMs) ? Math.max(0, delayMs) : MAX_TIMER_DELAY_MS
     loop.nextFireAt = Date.now() + target
     const handle = setTimeout(() => {
@@ -137,24 +130,30 @@ export function createLoopScheduler(args: {
       // timer 回调里必须吞掉异常，否则未处理的 rejection 会打断整个进程。
       void handleFire(loop).catch(() => undefined)
     }, capTimerDelay(target))
-    handle.unref()
+    unrefTimer(handle)
     timers.set(loop.id, handle)
   }
 
   /** 输入：循环；输出：无。预期：触发后按模式决定下一次；跳过的 tick 不销毁 dynamic 循环。 */
   const handleFire = async (loop: Loop): Promise<void> => {
-    if (lifecycle.disposed) return
+    if (disposed) return
     const hadWakeup = loop.pendingWakeup
     const consumed = await fireLoop(loop)
     if (!loops.has(loop.id)) return
 
-    if (loop.mode === "fixed" && loop.intervalSeconds !== undefined) {
-      armLoop(loop, loop.intervalSeconds * 1000)
-      return
-    }
     // 功能关闭 / 让路 / Plan 模式：保留 pendingWakeup，过一会儿再试，绝不销毁循环。
     if (!consumed) {
-      armLoop(loop, SKIPPED_RETRY_MS)
+      if (loop.pendingWakeup === hadWakeup) {
+        const backoffMs =
+          loop.mode === "fixed" && loop.intervalSeconds !== undefined
+            ? Math.max(loop.intervalSeconds * 1000, SKIPPED_RETRY_MS)
+            : SKIPPED_RETRY_MS
+        armLoop(loop, backoffMs)
+      }
+      return
+    }
+    if (loop.mode === "fixed" && loop.intervalSeconds !== undefined) {
+      armLoop(loop, loop.intervalSeconds * 1000)
       return
     }
 
@@ -187,8 +186,9 @@ export function createLoopScheduler(args: {
       mode: interval === undefined ? "dynamic" : "fixed",
       ...(interval === undefined ? {} : { intervalSeconds: interval }),
       createdAt: now,
-      expiresAt: now + DEFAULT_MAX_AGE_DAYS * 24 * 60 * 60 * 1000,
+      expiresAt: now + DEFAULT_MAX_AGE_DAYS * MS_PER_DAY,
     }
+    if (disposed) return loop
     loops.set(loop.id, loop)
     void fireLoop(loop).catch(() => undefined)
     armLoop(loop, interval === undefined ? FALLBACK_WAKEUP_MS : interval * 1000)
@@ -200,7 +200,7 @@ export function createLoopScheduler(args: {
   const stopLoop = (sessionID: string, id?: string): boolean => {
     const target = id === undefined ? [...loops.values()].find((loop) => loop.sessionID === sessionID) : loops.get(id)
     if (target?.sessionID !== sessionID) return false
-    clearTimer(target.id)
+    clearTimerFrom(timers, target.id)
     loops.delete(target.id)
     return true
   }
@@ -277,7 +277,7 @@ export function createLoopScheduler(args: {
     },
 
     dispose() {
-      lifecycle.disposed = true
+      disposed = true
       for (const timer of timers.values()) clearTimeout(timer)
       timers.clear()
       loops.clear()

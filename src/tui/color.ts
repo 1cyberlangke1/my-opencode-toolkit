@@ -21,7 +21,7 @@ const BLACK_RGB: Rgb = { r: 0, g: 0, b: 0 }
 const HEX_BYTES: readonly string[] = Array.from({ length: 256 }, (_, i) => i.toString(16).padStart(2, "0"))
 
 /** OpenTUI 的颜色对象：r/g/b 是 0-1 归一化值。 */
-export type ColorLike = {
+type ColorLike = {
   readonly r: number
   readonly g: number
   readonly b: number
@@ -29,7 +29,7 @@ export type ColorLike = {
 }
 
 /** 颜色可以是 hex 字符串，也可以是 OpenTUI 的 RGBA 对象（r/g/b 为 0-1）。 */
-export type ColorValue = string | ColorLike
+type ColorValue = string | ColorLike
 
 /** 输入：数值 + 闭区间边界；输出：夹紧后的有限数值（NaN 回退到 min）。 */
 function clamp(value: number, min: number, max: number): number {

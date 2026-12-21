@@ -84,14 +84,6 @@ export type ContextTraceData = {
   readonly capturedAt: number
 }
 
-/** 上下文轨迹查询输入 Schema。 */
-export const ContextTraceInputJson = {
-  type: "object",
-  properties: { sessionID: { type: "string" } },
-  required: ["sessionID"],
-  additionalProperties: false,
-} as const
-
 const TraceTokensJson = {
   type: "object",
   properties: {

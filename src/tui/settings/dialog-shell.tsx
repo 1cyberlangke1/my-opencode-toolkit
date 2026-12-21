@@ -11,15 +11,67 @@ import { createSignal, Show } from "solid-js"
 
 import { resolveMessages } from "../../i18n/index.ts"
 import { fitSingleLine } from "../../shared/display-width.ts"
-import { bindKeys, hoverProps, type KeyCommandSpec } from "./ui-primitives.tsx"
+import { bindKeys, CloseButton, hoverProps, type KeyCommandSpec } from "./ui-primitives.tsx"
 
 export function resolveDialogWidth(context: Context): number {
-  const width = context.renderer.width
-  return Math.max(44, Math.min(84, width - 4))
+  const raw = context.renderer.width
+  const width = Number.isFinite(raw) && raw > 0 ? raw : 84
+  return Math.max(24, Math.min(84, width - (width < 50 ? 2 : 4)))
 }
 
 export function applyCompactCentered(context: Context): void {
   context.ui.dialog.set({ size: "medium", centered: true })
+}
+
+/**
+ * 优先挂载到 `app` slot 全屏浮层、无 slot 时回退 `dialog.show` 的统一弹窗打开器。
+ * 预期：统一延迟 `setTimeout(..., 0)` 关闭防闪退，返回在关闭时 resolve 的 Promise。
+ */
+export function openOverlayDialog(
+  context: Context,
+  render: (close: () => void, isSlot: boolean) => ReturnType<Parameters<Context["ui"]["dialog"]["show"]>[0]>,
+  options?: { readonly dialogSize?: "medium" | "large" | "xlarge"; readonly centered?: boolean },
+): Promise<void> {
+  return new Promise<void>((resolve) => {
+    let settled = false
+    let disposeSlot: (() => void) | undefined
+    const close = (): void => {
+      if (settled) return
+      settled = true
+      setTimeout(() => {
+        if (disposeSlot !== undefined) {
+          disposeSlot()
+          disposeSlot = undefined
+        } else {
+          context.ui.dialog.clear()
+        }
+        resolve()
+      }, 0)
+    }
+
+    if (typeof context.ui.slot === "function") {
+      disposeSlot = context.ui.slot({
+        append: "app",
+        render: () => render(close, true),
+      })
+      return
+    }
+
+    context.ui.dialog.show(
+      () => render(close, false),
+      () => {
+        if (settled) return
+        settled = true
+        resolve()
+      },
+    )
+    if (options?.dialogSize !== undefined || options?.centered !== undefined) {
+      context.ui.dialog.set({
+        ...(options.dialogSize === undefined ? {} : { size: options.dialogSize }),
+        ...(options.centered === undefined ? {} : { centered: options.centered }),
+      })
+    }
+  })
 }
 
 export function DialogText(props: { readonly context: Context; readonly text: string; readonly muted?: boolean }) {
@@ -39,7 +91,6 @@ function DialogHeader(props: {
   readonly width: number
   readonly onClose: () => void
 }) {
-  const [escHovered, setEscHovered] = createSignal(false)
   const theme = () => props.context.theme
   return (
     <box
@@ -55,16 +106,7 @@ function DialogHeader(props: {
       <text fg={theme().text.base} wrapMode="none" selectable={false}>
         <b>{fitSingleLine(props.title, Math.max(12, props.width - 10))}</b>
       </text>
-      <text
-        flexShrink={0}
-        fg={escHovered() ? theme().text.feedback.error.base : theme().text.muted}
-        wrapMode="none"
-        selectable={false}
-        {...hoverProps(setEscHovered)}
-        onMouseUp={props.onClose}
-      >
-        esc
-      </text>
+      <CloseButton context={props.context} label="esc" onPress={props.onClose} />
     </box>
   )
 }
@@ -107,14 +149,16 @@ export function runUnifiedDialog<T>(
     readonly dk: () => ReturnType<typeof resolveMessages>["dialog"]
     readonly width: () => number
   }) => unknown,
+  onExternalClose?: () => T,
 ): Promise<T> {
   return new Promise((resolve) => {
-    let settled = false
+    const [settled, setSettled] = createSignal(false)
+    let hostClosed = false
     const finish = (value: T): void => {
-      if (settled) return
-      settled = true
+      if (settled()) return
+      setSettled(true)
       setTimeout(() => {
-        if (shouldClear(value)) context.ui.dialog.clear()
+        if (!hostClosed && shouldClear(value)) context.ui.dialog.clear()
         resolve(value)
       }, 0)
     }
@@ -123,13 +167,20 @@ export function runUnifiedDialog<T>(
     const bindModal = (entries: (copy: ReturnType<typeof resolveMessages>["dialog"]) => readonly KeyCommandSpec[]) => {
       context.keymap.layer(() => {
         const copy = dk()
-        return { mode: "modal", enabled: !settled, priority: 30, commands: bindKeys(copy.groupDialog, entries(copy)) }
+        return { mode: "modal", enabled: !settled(), priority: 30, commands: bindKeys(copy.groupDialog, entries(copy)) }
       })
     }
-    context.ui.dialog.show(() =>
-      render({ finish, bindModal, dk, width }) as ReturnType<
-        Parameters<Context["ui"]["dialog"]["show"]>[0]
-      >,
+    context.ui.dialog.show(
+      () =>
+        render({ finish, bindModal, dk, width }) as ReturnType<
+          Parameters<Context["ui"]["dialog"]["show"]>[0]
+        >,
+      () => {
+        hostClosed = true
+        if (settled()) return
+        setSettled(true)
+        resolve(onExternalClose !== undefined ? onExternalClose() : (undefined as T))
+      },
     )
     applyCompactCentered(context)
   })

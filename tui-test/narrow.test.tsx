@@ -9,6 +9,7 @@ import type { PanelData } from "../src/shared/rpc.ts"
 import { ContextStats, Sidebar, type SidebarSection } from "../src/tui/main.tsx"
 import { visualWidth } from "../src/tui/format.ts"
 import { MAX_VISIBLE_SCHEDULES, MAX_VISIBLE_SUBAGENTS, MAX_VISIBLE_TOOLS, capList, moreLabel } from "../src/tui/layout.ts"
+import { fakeTheme } from "./helpers.ts"
 
 const SECTIONS: readonly SidebarSection[] = ["goal", "scheduling", "tools", "subagents"]
 
@@ -52,18 +53,7 @@ function fakeContext(panel: PanelData): Context {
       }),
     },
     data: { listen: () => () => {} },
-    theme: {
-      text: {
-        base: "#ffffff",
-        muted: "#888888",
-        feedback: {
-          success: { base: "#00ff00" },
-          warning: { base: "#ffff00" },
-          error: { base: "#ff0000" },
-          info: { base: "#00aaff" },
-        },
-      },
-    },
+    theme: fakeTheme(),
   } as unknown as Context
 }
 
@@ -269,10 +259,11 @@ describe("hover state", () => {
 
     // 目标分区标题在第一行；移动鼠标悬停后箭头应变为 base (#ffffff)。
     await app.mockMouse.moveTo(2, 0)
-    for (let attempt = 0; attempt < 20; attempt += 1) {
-      await app.waitForFrame((text) => text.includes("Scheduled"))
+    const deadline = Date.now() + 2_000
+    while (Date.now() < deadline) {
+      await app.renderOnce()
       if (findSpanOnLine(app, "Scheduled", "▼")?.fg.toInts().join() === "255,255,255,255") break
-      await new Promise((resolve) => setTimeout(resolve, 10))
+      await new Promise((resolve) => setTimeout(resolve, 15))
     }
     expect(findSpanOnLine(app, "Scheduled", "▼")?.fg.toInts()).toEqual([255, 255, 255, 255])
 

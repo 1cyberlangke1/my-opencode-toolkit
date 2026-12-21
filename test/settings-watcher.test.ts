@@ -25,6 +25,26 @@ async function workspace(): Promise<{ dir: string; file: string }> {
   return { dir, file }
 }
 
+async function withWatcher(
+  files: readonly string[],
+  run: (ctx: { watcher: ReturnType<typeof watchConfigFiles>; changed: string[] }) => Promise<void>,
+  debounceMs = 50,
+): Promise<void> {
+  const changed: string[] = []
+  const watcher = watchConfigFiles({
+    files,
+    debounceMs,
+    onChange: (changedPath) => {
+      changed.push(changedPath)
+    },
+  })
+  try {
+    await run({ watcher, changed })
+  } finally {
+    watcher.dispose()
+  }
+}
+
 afterEach(async () => {
   await Promise.all(cleanup.splice(0).map((dir) => rm(dir, { recursive: true, force: true })))
 })
@@ -32,68 +52,32 @@ afterEach(async () => {
 describe("watchConfigFiles 配置监听器", () => {
   test("外部直接写入目标文件时触发回调", async () => {
     const { file } = await workspace()
-    let calls = 0
-
-    const watcher = watchConfigFiles({
-      files: [file],
-      debounceMs: 50,
-      onChange: () => {
-        calls += 1
-      },
-    })
-
-    try {
+    await withWatcher([file], async ({ changed }) => {
       await writeFile(file, JSON.stringify({ lang: "en" }), "utf8")
       await vi.waitFor(() => {
-        expect(calls).toBeGreaterThanOrEqual(1)
+        expect(changed.length).toBeGreaterThanOrEqual(1)
       }, { timeout: 2000, interval: 50 })
-    } finally {
-      watcher.dispose()
-    }
+    })
   })
 
   test("本进程标记自己写入时忽略该事件", async () => {
     const { file } = await workspace()
-    let calls = 0
-
-    const watcher = watchConfigFiles({
-      files: [file],
-      debounceMs: 50,
-      onChange: () => {
-        calls += 1
-      },
-    })
-
-    try {
+    await withWatcher([file], async ({ watcher, changed }) => {
       watcher.markSelfSaved(file)
       await writeFile(file, JSON.stringify({ lang: "zh" }), "utf8")
       await new Promise((resolve) => setTimeout(resolve, 150))
-      expect(calls).toBe(0)
-    } finally {
-      watcher.dispose()
-    }
+      expect(changed.length).toBe(0)
+    })
   })
 
   test("同目录无关文件写入被忽略，不触发回调", async () => {
     const { dir, file } = await workspace()
-    let calls = 0
-
-    const watcher = watchConfigFiles({
-      files: [file],
-      debounceMs: 50,
-      onChange: () => {
-        calls += 1
-      },
-    })
-
-    try {
+    await withWatcher([file], async ({ changed }) => {
       // `.opencode/` 里其他文件的写入只会给出无关 filename，必须严格忽略喵。
       await writeFile(join(dir, "other.json"), JSON.stringify({ lang: "en" }), "utf8")
       await new Promise((resolve) => setTimeout(resolve, 300))
-      expect(calls).toBe(0)
-    } finally {
-      watcher.dispose()
-    }
+      expect(changed.length).toBe(0)
+    })
   })
 
   test("filename 匹配只认目标 basename（大小写不敏感），null 不臆测命中", async () => {
@@ -192,5 +176,89 @@ describe("watchConfigFiles 配置监听器", () => {
     await writeFile(file, JSON.stringify({ lang: "auto" }), "utf8")
     await new Promise((resolve) => setTimeout(resolve, 150))
     expect(calls).toBe(0)
+  })
+
+  test("防抖窗口内两个不同目标文件先后变动时不会丢掉第一个事件", async () => {
+    const first = await workspace()
+    const second = await workspace()
+    const changed: string[] = []
+
+    const watcher = watchConfigFiles({
+      files: [first.file, second.file],
+      debounceMs: 80,
+      onChange: (changedPath) => {
+        changed.push(changedPath)
+      },
+    })
+
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 100))
+      await Promise.all([
+        writeFile(first.file, JSON.stringify({ lang: "en" }), "utf8"),
+        writeFile(second.file, JSON.stringify({ lang: "zh" }), "utf8"),
+      ])
+      await vi.waitFor(() => {
+        expect(changed).toContain(first.file)
+        expect(changed).toContain(second.file)
+      }, { timeout: 4000, interval: 50 })
+    } finally {
+      watcher.dispose()
+    }
+  })
+
+  test("多级缺失目录逐级创建后写入目标文件仍能触发回调", async () => {
+    const root = await mkdtemp(join(tmpdir(), "tk-watcher-deep-"))
+    cleanup.push(root)
+    const nestedDir = join(root, "level1", "level2")
+    const targetFile = join(nestedDir, "my-opencode-toolkit.json")
+    const changed: string[] = []
+
+    const watcher = watchConfigFiles({
+      files: [targetFile],
+      debounceMs: 50,
+      onChange: (changedPath) => {
+        changed.push(changedPath)
+      },
+    })
+
+    try {
+      const { mkdir } = await import("node:fs/promises")
+      await mkdir(join(root, "level1"))
+      await new Promise((resolve) => setTimeout(resolve, 120))
+      await mkdir(nestedDir)
+      await writeFile(targetFile, JSON.stringify({ lang: "en" }), "utf8")
+      await vi.waitFor(() => {
+        expect(changed).toContain(targetFile)
+      }, { timeout: 3000, interval: 50 })
+    } finally {
+      watcher.dispose()
+    }
+  })
+
+  test("单级缺失目录突发创建并立即写入目标文件不丢失首次事件", async () => {
+    const root = await mkdtemp(join(tmpdir(), "tk-watcher-burst-"))
+    cleanup.push(root)
+    const subDir = join(root, "sub")
+    const targetFile = join(subDir, "my-opencode-toolkit.json")
+    const changed: string[] = []
+
+    const watcher = watchConfigFiles({
+      files: [targetFile],
+      debounceMs: 50,
+      onChange: (changedPath) => {
+        changed.push(changedPath)
+      },
+    })
+
+    try {
+      const { mkdir } = await import("node:fs/promises")
+      await mkdir(subDir)
+      await writeFile(targetFile, JSON.stringify({ lang: "zh" }), "utf8")
+      await vi.waitFor(() => {
+        expect(changed).toContain(targetFile)
+      }, { timeout: 3000, interval: 50 })
+    } finally {
+      watcher.dispose()
+    }
   })
 })

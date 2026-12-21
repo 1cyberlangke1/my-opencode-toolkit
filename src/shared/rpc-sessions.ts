@@ -40,16 +40,6 @@ export const SessionsListOutputJson = {
   additionalProperties: false,
 } as const
 
-/** 删除单个会话输入。 */
-export const SessionDeleteInputJson = {
-  type: "object",
-  properties: {
-    sessionID: { type: "string" },
-  },
-  required: ["sessionID"],
-  additionalProperties: false,
-} as const
-
 /** 批量清理过期会话输入。 */
 export const SessionsPruneInputJson = {
   type: "object",

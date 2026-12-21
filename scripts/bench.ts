@@ -16,7 +16,7 @@ import { performance } from "node:perf_hooks"
 import plugin from "../src/index.ts"
 import { createSessionRoles } from "../src/shared/session-role.ts"
 import { createNotifier } from "../src/notification/index.ts"
-import { similarityScore } from "../src/provider/matcher.ts"
+import { similarityScore } from "../src/shared/model-fuzzy.ts"
 import { ProviderService } from "../src/provider/service.ts"
 import { computeNextCronRun, jitteredNextCronRunMs, nextCronRunMs, parseCronExpression } from "../src/scheduling/cron.ts"
 import { createSyntheticInjector } from "../src/scheduling/inject.ts"
@@ -223,7 +223,7 @@ async function runBench() {
 
     // 3. 完整插件 setup + 50 次 context 钩子 + 60 次 tool.execute.after + 20 次 step.ended + 200 次无关事件
     const storeMap = new Map<string, unknown>()
-    const counters = {
+    const freshCounters = () => ({
       storageGet: 0,
       storageSet: 0,
       storageSetBytes: 0,
@@ -231,7 +231,8 @@ async function runBench() {
       sessionContext: 0,
       modelList: 0,
       panelEvents: 0,
-    }
+    })
+    const counters = freshCounters()
     const sessionHooks = new Map<string, ((event: unknown) => Promise<void>)[]>()
     const toolHooks = new Map<string, ((event: unknown) => Promise<void>)[]>()
     let emitEvent: ((ev: { type: string; data: unknown }) => void) | undefined
@@ -352,15 +353,7 @@ async function runBench() {
     }
 
     const cleanup = await plugin.setup(ctx as never)
-    Object.assign(counters, {
-      storageGet: 0,
-      storageSet: 0,
-      storageSetBytes: 0,
-      sessionGet: 0,
-      sessionContext: 0,
-      modelList: 0,
-      panelEvents: 0,
-    })
+    Object.assign(counters, freshCounters())
 
     // 3a. 50 次 context hook
     const ctxFns = sessionHooks.get("context") ?? []
@@ -448,15 +441,7 @@ async function runBench() {
     const filteredDispatchMs = dispatchAllMs * (dispatchFilteredCount / Math.max(1, dispatchAllCount))
 
     // 3b. 60 次 tool.execute.after + 20 次 step.ended
-    Object.assign(counters, {
-      storageGet: 0,
-      storageSet: 0,
-      storageSetBytes: 0,
-      sessionGet: 0,
-      sessionContext: 0,
-      modelList: 0,
-      panelEvents: 0,
-    })
+    Object.assign(counters, freshCounters())
     const afterFns = toolHooks.get("execute.after") ?? []
     const burstStart = performance.now()
     for (let step = 0; step < 20; step += 1) {
@@ -828,6 +813,21 @@ async function runBench() {
       if (!sessionsPruneCorrect) failures.push("sessions prune self-check failed")
       if (sessionsPruneAvgMs > SESSIONS_PRUNE_BUDGET_MS) {
         failures.push(`sessions prune ${sessionsPruneAvgMs.toFixed(3)} ms > budget ${SESSIONS_PRUNE_BUDGET_MS} ms`)
+      }
+      if (structure.maxLines > 450) {
+        failures.push(`structure.maxLines=${structure.maxLines} > 450`)
+      }
+      if (structure.filesOver450Lines > 0) {
+        failures.push(`structure.filesOver450Lines=${structure.filesOver450Lines} > 0`)
+      }
+      if (burstCounters.storageSet > 0) {
+        failures.push(`burstCounters.storageSet=${burstCounters.storageSet} > 0`)
+      }
+      if (parityMismatches > 0) {
+        failures.push(`parityMismatches=${parityMismatches} > 0`)
+      }
+      if (syntheticSent !== 1) {
+        failures.push(`syntheticSent=${syntheticSent} !== 1`)
       }
       if (failures.length > 0) {
         console.error(`bench --assert FAILED: ${failures.join("; ")}`)

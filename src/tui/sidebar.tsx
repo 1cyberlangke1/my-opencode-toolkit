@@ -6,7 +6,7 @@ import type { Settings } from "../shared/settings.ts"
 import { toolkitRpc, type PanelData, type PanelJob, type PanelSubagent, type PanelSubagentDetail } from "../shared/rpc.ts"
 import { dim } from "./color.ts"
 import { formatDateTime, padRight } from "./format.ts"
-import { PULSE_PERIOD_MS, createTuiRuntime, panelRpcOptions as rpcOptions, type TuiRuntime } from "./panel-cache.ts"
+import { PULSE_PERIOD_MS, panelRpcOptions as rpcOptions, useOrCreateTuiRuntime, type TuiRuntime } from "./panel-cache.ts"
 import { formatCronHuman } from "../scheduling/cron.ts"
 import { SchedulingSection, SubagentsSection, ToolsSection, type SidebarSection, type SidebarSectionView } from "./sidebar-sections.tsx"
 
@@ -40,18 +40,7 @@ export function Sidebar(props: {
   readonly runtime?: TuiRuntime
 }) {
   const rpc = toolkitRpc(props.context.client)
-  const runtime =
-    props.runtime ??
-    createTuiRuntime({
-      context: props.context,
-      sessionID: props.sessionID,
-      ...(props.readPanel === undefined ? {} : { readPanel: props.readPanel }),
-    })
-  if (props.runtime === undefined) {
-    onCleanup(() => {
-      runtime.dispose()
-    })
-  }
+  const runtime = useOrCreateTuiRuntime(props)
   const panel = runtime.panel
   const now = runtime.now
   const pulse = runtime.pulse
@@ -138,6 +127,11 @@ export function Sidebar(props: {
     )
   }
 
+  let disposed = false
+  onCleanup(() => {
+    disposed = true
+  })
+
   /** 输入：子代理；输出：无；预期：切换折叠，首次展开或上次失败时拉详情（失败态允许重试）。 */
   const toggleSubagent = (subagent: PanelSubagent): void => {
     const wasOpen = expanded().has(subagent.id)
@@ -151,10 +145,10 @@ export function Sidebar(props: {
       void rpc
         .subagentGet({ sessionID: subagent.id }, rpcOptions(props.context))
         .then((detail) => {
-          setDetails((current) => ({ ...current, [subagent.id]: detail }))
+          if (!disposed) setDetails((current) => ({ ...current, [subagent.id]: detail }))
         })
         .catch(() => {
-          setDetails((current) => ({ ...current, [subagent.id]: "error" }))
+          if (!disposed) setDetails((current) => ({ ...current, [subagent.id]: "error" }))
         })
     }
   }

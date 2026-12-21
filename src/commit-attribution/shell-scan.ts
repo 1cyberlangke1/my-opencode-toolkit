@@ -57,6 +57,10 @@ export function scanCommand(command: string): ScanResult {
       index += 1
       continue
     }
+    if (code === 92 && command.charCodeAt(index + 1) === 10) {
+      index += 2
+      continue
+    }
     if (code === 10) {
       pushStatement()
       index += 1
@@ -68,7 +72,7 @@ export function scanCommand(command: string): ScanResult {
       }
       continue
     }
-    if (code === 35 && current.length === 0) {
+    if (code === 35) {
       while (index < length && command.charCodeAt(index) !== 10) index += 1
       continue
     }
@@ -134,7 +138,16 @@ function readHeredocHeader(
   if (quoteCode === 39 || quoteCode === 34) {
     const close = command.indexOf(quoteCode === 39 ? "'" : '"', index + 1)
     if (close === -1) return undefined
-    return { delimiter: command.slice(index + 1, close), stripTabs, end: close + 1 }
+    let delimiter = command.slice(index + 1, close)
+    let end = close + 1
+    while (end < length) {
+      const code = command.charCodeAt(end)
+      if (isWordBreak(code) || code === 60 || code === 62 || code === 40 || code === 41) break
+      if (code === 92 || code === 39 || code === 34 || code === 36 || code === 96) return undefined
+      delimiter += command.charAt(end)
+      end += 1
+    }
+    return { delimiter, stripTabs, end }
   }
 
   const delimStart = index
@@ -173,6 +186,11 @@ function skipHeredocBodies(
   return index
 }
 
+/** 将 `[segStart, index)` 原文片段与 `chunk` 追加到已累积值。 */
+function flushSpan(command: string, value: string, segStart: number, index: number, chunk: string): string {
+  return (index > segStart ? value + command.slice(segStart, index) : value) + chunk
+}
+
 /** 输入：命令 + 起始位置；输出：下一个词法单元（含引号/命令替换不透明跳过）。 */
 function readWord(command: string, start: number): { value: string; end: number } | undefined {
   const length = command.length
@@ -180,64 +198,51 @@ function readWord(command: string, start: number): { value: string; end: number 
   let value = ""
   let segStart = start
 
+  const advance = (chunk: string, nextIndex: number): void => {
+    value = flushSpan(command, value, segStart, index, chunk)
+    index = nextIndex
+    segStart = nextIndex
+  }
+
   while (index < length) {
     const code = command.charCodeAt(index)
-    if (isWordBreak(code)) break
-
-    if (code === 39) {
-      if (index > segStart) value += command.slice(segStart, index)
-      const end = command.indexOf("'", index + 1)
-      if (end === -1) return undefined
-      value += command.slice(index + 1, end)
-      index = end + 1
-      segStart = index
-      continue
-    }
-    if (code === 34) {
-      if (index > segStart) value += command.slice(segStart, index)
-      const result = readDoubleQuoted(command, index)
-      if (result === undefined) return undefined
-      value += result.value
-      index = result.end
-      segStart = index
-      continue
-    }
-    if (code === 92) {
-      if (index > segStart) value += command.slice(segStart, index)
-      if (index + 1 >= length) return undefined
-      const next = command.charCodeAt(index + 1)
-      if (next !== 10) value += command.charAt(index + 1)
-      index += 2
-      segStart = index
-      continue
-    }
-    if (code === 36) {
-      const end = skipDollarExpansion(command, index)
-      if (end === -1) return undefined
-      if (end > index) {
-        if (index > segStart) value += command.slice(segStart, index)
-        value += command.slice(index, end)
-        index = end
-        segStart = index
+    if (code === 38 && index > start) {
+      const prev = command.charCodeAt(index - 1)
+      if (prev === 62 || prev === 60) {
+        index += 1
         continue
       }
     }
-    if (code === 96) {
-      if (index > segStart) value += command.slice(segStart, index)
-      const end = skipBacktick(command, index)
+    if (isWordBreak(code)) break
+
+    if (code === 39) {
+      const end = command.indexOf("'", index + 1)
       if (end === -1) return undefined
-      value += command.slice(index, end)
-      index = end
-      segStart = index
+      advance(command.slice(index + 1, end), end + 1)
+      continue
+    }
+    if (code === 34) {
+      const result = readDoubleQuoted(command, index)
+      if (result === undefined) return undefined
+      advance(result.value, result.end)
+      continue
+    }
+    if (code === 92) {
+      if (index + 1 >= length) return undefined
+      const next = command.charCodeAt(index + 1)
+      advance(next !== 10 ? command.charAt(index + 1) : "", index + 2)
+      continue
+    }
+    const expansionEnd = trySkipExpansion(command, code, index)
+    if (expansionEnd === -1) return undefined
+    if (expansionEnd > index) {
+      advance(command.slice(index, expansionEnd), expansionEnd)
       continue
     }
     if (code === 40) {
-      if (index > segStart) value += command.slice(segStart, index)
       const end = skipBalanced(command, index, 40, 41)
       if (end === -1) return undefined
-      value += command.slice(index, end)
-      index = end
-      segStart = index
+      advance(command.slice(index, end), end)
       continue
     }
     if (code === 60 && command.charCodeAt(index + 1) === 60) {
@@ -249,8 +254,14 @@ function readWord(command: string, start: number): { value: string; end: number 
 
   if (index === start) return undefined
   if (segStart === start) return { value: command.slice(start, index), end: index }
-  if (index > segStart) value += command.slice(segStart, index)
-  return { value, end: index }
+  return { value: flushSpan(command, value, segStart, index, ""), end: index }
+}
+
+/** 输入：命令、当前字符码与偏移；输出：展开结束位置、无展开返回原 index、未闭合返回 -1。 */
+function trySkipExpansion(command: string, code: number, index: number): number {
+  if (code === 36) return skipDollarExpansion(command, index)
+  if (code === 96) return skipBacktick(command, index)
+  return index
 }
 
 /** 输入：`$()` 或 `${}` 的 `$` 位置；输出：闭合后位置、无展开时返回原 index、未闭合时 -1。 */
@@ -267,33 +278,31 @@ function readDoubleQuoted(command: string, start: number): { value: string; end:
   let index = start + 1
   let value = ""
   let segStart = index
+
+  const advance = (chunk: string, nextIndex: number): void => {
+    value = flushSpan(command, value, segStart, index, chunk)
+    index = nextIndex
+    segStart = nextIndex
+  }
+
   while (index < length) {
     const code = command.charCodeAt(index)
     if (code === 34) {
       if (segStart === start + 1) return { value: command.slice(start + 1, index), end: index + 1 }
-      if (index > segStart) value += command.slice(segStart, index)
-      return { value, end: index + 1 }
+      return { value: flushSpan(command, value, segStart, index, ""), end: index + 1 }
     }
     if (code === 92 && index + 1 < length) {
       const nextCode = command.charCodeAt(index + 1)
       if (nextCode === 36 || nextCode === 96 || nextCode === 34 || nextCode === 92 || nextCode === 10) {
-        if (index > segStart) value += command.slice(segStart, index)
-        if (nextCode !== 10) value += command.charAt(index + 1)
-        index += 2
-        segStart = index
+        advance(nextCode !== 10 ? command.charAt(index + 1) : "", index + 2)
         continue
       }
     }
-    if (code === 36) {
-      const end = skipDollarExpansion(command, index)
-      if (end === -1) return undefined
-      if (end > index) {
-        if (index > segStart) value += command.slice(segStart, index)
-        value += command.slice(index, end)
-        index = end
-        segStart = index
-        continue
-      }
+    const expansionEnd = trySkipExpansion(command, code, index)
+    if (expansionEnd === -1) return undefined
+    if (expansionEnd > index) {
+      advance(command.slice(index, expansionEnd), expansionEnd)
+      continue
     }
     index += 1
   }
@@ -305,6 +314,8 @@ function skipBalanced(command: string, openIndex: number, openCode: number, clos
   const length = command.length
   let depth = 0
   let index = openIndex
+  const isWordChar = (c: number): boolean =>
+    (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95
   while (index < length) {
     const code = command.charCodeAt(index)
     if (code === 39) {
@@ -335,6 +346,33 @@ function skipBalanced(command: string, openIndex: number, openCode: number, clos
     if (code === 92) {
       index += 2
       continue
+    }
+    if (
+      code === 60 &&
+      command.charCodeAt(index + 1) === 60 &&
+      command.charCodeAt(index + 2) !== 60
+    ) {
+      return -1
+    }
+    if (
+      openCode === 40 &&
+      code === 35 &&
+      (index === openIndex ||
+        isWordBreak(command.charCodeAt(index - 1)) ||
+        command.charCodeAt(index - 1) === openCode)
+    ) {
+      while (index < length && command.charCodeAt(index) !== 10) index += 1
+      continue
+    }
+    if (
+      openCode === 40 &&
+      code === 99 &&
+      command.startsWith("case", index) &&
+      (index === openIndex || !isWordChar(command.charCodeAt(index - 1))) &&
+      (index + 4 >= length || !isWordChar(command.charCodeAt(index + 4)))
+    ) {
+      // 仅在当前括号块内出现未引号包裹的 case 关键字时保守失败，避免被命令后半段的普通词误伤。
+      return -1
     }
     if (code === openCode) {
       depth += 1

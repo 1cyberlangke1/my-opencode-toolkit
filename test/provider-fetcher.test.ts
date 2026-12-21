@@ -5,10 +5,14 @@ import { fetchRemoteModels } from "../src/provider/fetcher.ts"
 
 let server: Server | undefined
 
-afterEach(() => {
+afterEach(async () => {
   if (server !== undefined) {
-    server.close()
+    const active = server
     server = undefined
+    active.closeAllConnections()
+    await new Promise<void>((resolve) => {
+      active.close(() => { resolve() })
+    })
   }
 })
 

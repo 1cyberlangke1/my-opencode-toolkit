@@ -51,11 +51,11 @@ export class ProviderService {
     if (cached !== undefined && Date.now() - cached.at < KNOWN_MODELS_TTL_MS) return cached.models
     if (this.knownInflight !== undefined) return this.knownInflight
     this.knownInflight = this.listKnown()
-      .catch(() => [] as readonly KnownModelRef[])
       .then((models) => {
         this.knownCache = { at: Date.now(), models }
         return models
       })
+      .catch(() => [] as readonly KnownModelRef[])
       .finally(() => {
         this.knownInflight = undefined
       })

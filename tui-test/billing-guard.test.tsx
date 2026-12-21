@@ -4,14 +4,21 @@
  */
 
 import { testRender } from "@opentui/solid"
-import { describe, expect, test } from "bun:test"
+import { afterAll, describe, expect, test } from "bun:test"
 import type { Context } from "@opencode/plugin/tui/context"
-import { mkdtempSync } from "node:fs"
+import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createSignal, type Accessor } from "solid-js"
 
-process.env["OPENCODE_CONFIG_DIR"] = mkdtempSync(join(tmpdir(), "toolkit-billing-tui-"))
+const prevConfigDir = process.env["OPENCODE_CONFIG_DIR"]
+const testConfigDir = mkdtempSync(join(tmpdir(), "toolkit-billing-tui-"))
+process.env["OPENCODE_CONFIG_DIR"] = testConfigDir
+afterAll(() => {
+  if (prevConfigDir === undefined) delete process.env["OPENCODE_CONFIG_DIR"]
+  else process.env["OPENCODE_CONFIG_DIR"] = prevConfigDir
+  rmSync(testConfigDir, { recursive: true, force: true })
+})
 
 import { resolveMessages } from "../src/i18n/index.ts"
 import { displayWidth, truncateDisplayWidth } from "../src/shared/display-width.ts"
@@ -20,28 +27,13 @@ import { DEFAULT_SETTINGS, type Settings } from "../src/shared/settings.ts"
 import { BillingFooter } from "../src/tui/billing.tsx"
 import { ContextStats } from "../src/tui/context-stats.tsx"
 import type { TuiRuntime } from "../src/tui/panel-cache.ts"
+import { fakeTheme } from "./helpers.ts"
 
 const copy = resolveMessages("zh")
 const icons = copy.billing.icons
 const approaching = `${icons.cliff} 190K/200K`
 
 type FakeModel = { readonly providerID: string; readonly modelID: string }
-
-function fakeTheme(): Context["theme"] {
-  return {
-    text: {
-      base: "#ffffff",
-      muted: "#888888",
-      feedback: {
-        success: { base: "#00ff00" },
-        warning: { base: "#ffff00" },
-        error: { base: "#ff0000" },
-        info: { base: "#00aaff" },
-      },
-    },
-    background: { raised: { high: "#222222" } },
-  } as unknown as Context["theme"]
-}
 
 function fakeContext(input: {
   readonly width: number
@@ -334,7 +326,8 @@ describe("BillingGuard", () => {
       expect(warned).toContain(icons.modelSwitched)
 
       const current = panel()
-      if (current === null) return
+      expect(current).not.toBeNull()
+      if (current === null) throw new Error("expected panel data")
       setPanel({ ...current, stats: { ...current.stats, steps: current.stats.steps + 1 } })
       const cleared = await app.waitForFrame((value) => !value.includes(icons.modelSwitched))
       expect(cleared).not.toContain(icons.modelSwitched)

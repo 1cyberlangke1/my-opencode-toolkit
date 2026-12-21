@@ -1,7 +1,7 @@
 import type { Plugin } from "@opencode/plugin"
 
 import { setBounded } from "../shared/bounded.ts"
-import { asRecord } from "../shared/json.ts"
+import { asRecord, firstNonEmptyString, formatModelRef } from "../shared/json.ts"
 import { ownsSession } from "../shared/session.ts"
 import type { SessionRoles } from "../shared/session-role.ts"
 import type { SubagentModelGuardSettings } from "../shared/settings.ts"
@@ -46,11 +46,6 @@ type AvailableModelsCacheEntry = {
   readonly at: number
 }
 
-/** 去除模型引用首尾空白。 */
-function normalizeModelRef(raw: string): string {
-  return raw.trim()
-}
-
 /** 去除模型引用尾部的 `#variant` 变体后缀。 */
 function stripModelVariant(ref: string): string {
   const hash = ref.indexOf("#")
@@ -64,11 +59,11 @@ function stripModelVariant(ref: string): string {
  *       而带 `#variant` 的白名单项仅匹配该特定变体。
  */
 export function isModelAllowed(candidate: string, allowedModels: readonly string[]): boolean {
-  const normalized = normalizeModelRef(candidate).toLowerCase()
+  const normalized = candidate.trim().toLowerCase()
   if (normalized.length === 0) return false
   const base = stripModelVariant(normalized)
   for (const entry of allowedModels) {
-    const allowed = normalizeModelRef(entry).toLowerCase()
+    const allowed = entry.trim().toLowerCase()
     if (allowed.length === 0) continue
     if (allowed === normalized) return true
     if (!allowed.includes("#") && allowed === base) return true
@@ -80,7 +75,7 @@ function toAvailableBaseSet(refs: readonly string[] | undefined): ReadonlySet<st
   if (refs === undefined || refs.length === 0) return undefined
   const set = new Set<string>()
   for (const ref of refs) {
-    const base = stripModelVariant(normalizeModelRef(ref)).toLowerCase()
+    const base = stripModelVariant(ref.trim()).toLowerCase()
     if (base.length > 0) set.add(base)
   }
   return set.size > 0 ? set : undefined
@@ -99,7 +94,7 @@ function pruneWithBaseSet(
   const effective: string[] = []
   const pruned: string[] = []
   for (const entry of allowedModels) {
-    const base = stripModelVariant(normalizeModelRef(entry)).toLowerCase()
+    const base = stripModelVariant(entry.trim()).toLowerCase()
     if (base.length > 0 && availableBaseSet.has(base)) {
       effective.push(entry)
     } else {
@@ -107,22 +102,6 @@ function pruneWithBaseSet(
     }
   }
   return { effective, pruned }
-}
-
-/**
- * 输入：用户配置的白名单与当前提供商实际可用模型列表（`providerID/modelID`）。
- * 输出：过滤后的有效白名单与被移除的不可用模型列表。
- * 预期：当 `availableModelRefs` 为空（如提供商尚未就绪或拉取失败）时不做误删，原样返回；
- *       匹配时忽略大小写并剥离白名单条目的 `#variant` 后缀与提供商模型比对。
- */
-export function pruneUnavailableAllowedModels(
-  allowedModels: readonly string[],
-  availableModelRefs: readonly string[] | undefined,
-): {
-  readonly effective: readonly string[]
-  readonly pruned: readonly string[]
-} {
-  return pruneWithBaseSet(allowedModels, toAvailableBaseSet(availableModelRefs))
 }
 
 /**
@@ -136,10 +115,10 @@ export function diffModelLists(
   readonly added: readonly string[]
   readonly removed: readonly string[]
 } {
-  const prevSet = new Set(previous.map((m) => normalizeModelRef(m).toLowerCase()))
-  const nextSet = new Set(next.map((m) => normalizeModelRef(m).toLowerCase()))
-  const added = next.filter((m) => !prevSet.has(normalizeModelRef(m).toLowerCase()))
-  const removed = previous.filter((m) => !nextSet.has(normalizeModelRef(m).toLowerCase()))
+  const prevSet = new Set(previous.map((m) => m.trim().toLowerCase()))
+  const nextSet = new Set(next.map((m) => m.trim().toLowerCase()))
+  const added = next.filter((m) => !prevSet.has(m.trim().toLowerCase()))
+  const removed = previous.filter((m) => !nextSet.has(m.trim().toLowerCase()))
   return { added, removed }
 }
 
@@ -157,58 +136,35 @@ export function formatAllowedModelsNotice(
   changes?: PolicyNoticeChanges,
 ): string {
   const removedSet = new Set<string>()
-  const unavailableSet = new Set((changes?.removedUnavailable ?? []).map((m) => normalizeModelRef(m).toLowerCase()))
+  const unavailableSet = new Set((changes?.removedUnavailable ?? []).map((m) => m.trim().toLowerCase()))
   const removedEntries: string[] = []
   for (const model of [...(changes?.removed ?? []), ...(changes?.removedUnavailable ?? [])]) {
-    const key = normalizeModelRef(model).toLowerCase()
+    const key = model.trim().toLowerCase()
     if (key.length === 0 || removedSet.has(key)) continue
     removedSet.add(key)
     removedEntries.push(unavailableSet.has(key) ? `\`${model}\` (unavailable in provider)` : `\`${model}\``)
   }
 
-  const added = (changes?.added ?? []).filter((m) => normalizeModelRef(m).length > 0)
-  const parts: string[] = []
-
-  if (isUpdate) {
-    if (allowedModels.length > 0) {
-      parts.push(`[Subagent Model Policy Updated] Allowed models for the \`subagent\` tool are now: ${formatCodeList(allowedModels)}.`)
-    } else {
-      parts.push("[Subagent Model Policy Updated] No allowed models for the `subagent` tool are currently available.")
-    }
-    if (removedEntries.length > 0) {
-      parts.push(`Removed: ${removedEntries.join(", ")}.`)
-    }
-    if (added.length > 0) {
-      parts.push(`Added: ${formatCodeList(added)}.`)
-    }
-    if (allowedModels.length > 0) {
-      parts.push(
-        "Always pass one of these allowed models in `model` (or omit `model` only if the target agent's configured model is in this list); any other model will be rejected.",
-      )
-    } else {
-      parts.push("Do not invoke `subagent` until at least one available model is allowed.")
-    }
-    return parts.join(" ")
-  }
-
-  if (allowedModels.length > 0) {
-    parts.push(
-      `[Subagent Model Policy] When invoking the \`subagent\` tool, you may only use these allowed models: ${formatCodeList(allowedModels)}.`,
-    )
-    if (removedEntries.length > 0) {
-      parts.push(`Removed unavailable models: ${removedEntries.join(", ")}.`)
-    }
-    parts.push(
-      "Always pass one of these in `model` (or omit `model` only if the target agent's configured model is in this list); any other model will be rejected.",
-    )
-    return parts.join(" ")
-  }
-
-  parts.push("[Subagent Model Policy] No allowed models for the `subagent` tool are currently available.")
+  const added = (changes?.added ?? []).filter((m) => m.trim().length > 0)
+  const tag = isUpdate ? "[Subagent Model Policy Updated]" : "[Subagent Model Policy]"
+  const parts: string[] = [
+    allowedModels.length > 0
+      ? isUpdate
+        ? `${tag} Allowed models for the \`subagent\` tool are now: ${formatCodeList(allowedModels)}.`
+        : `${tag} When invoking the \`subagent\` tool, you may only use these allowed models: ${formatCodeList(allowedModels)}.`
+      : `${tag} No allowed models for the \`subagent\` tool are currently available.`,
+  ]
   if (removedEntries.length > 0) {
-    parts.push(`Removed unavailable models: ${removedEntries.join(", ")}.`)
+    parts.push(`${isUpdate ? "Removed" : "Removed unavailable models"}: ${removedEntries.join(", ")}.`)
   }
-  parts.push("Do not invoke `subagent` until at least one available model is allowed.")
+  if (isUpdate && added.length > 0) {
+    parts.push(`Added: ${formatCodeList(added)}.`)
+  }
+  parts.push(
+    allowedModels.length > 0
+      ? `Always pass one of these${isUpdate ? " allowed models" : ""} in \`model\` (or omit \`model\` only if the target agent's configured model is in this list); any other model will be rejected.`
+      : "Do not invoke `subagent` until at least one available model is allowed.",
+  )
   return parts.join(" ")
 }
 
@@ -255,21 +211,6 @@ export function buildDisallowedModelError(
   ].join("\n")
 }
 
-function readModelRefObject(value: unknown): string | undefined {
-  const rec = asRecord(value)
-  if (rec === undefined) return undefined
-  const providerID = typeof rec["providerID"] === "string" ? rec["providerID"].trim() : ""
-  const modelID =
-    typeof rec["id"] === "string"
-      ? rec["id"].trim()
-      : typeof rec["modelID"] === "string"
-        ? rec["modelID"].trim()
-        : ""
-  if (providerID.length === 0 || modelID.length === 0) return undefined
-  const variant = typeof rec["variant"] === "string" ? rec["variant"].trim() : ""
-  return variant.length > 0 ? `${providerID}/${modelID}#${variant}` : `${providerID}/${modelID}`
-}
-
 async function readAvailableModelRefs(ctx: Plugin.Context): Promise<readonly string[] | undefined> {
   try {
     const modelApi = asRecord(ctx)?.["model"]
@@ -282,16 +223,8 @@ async function readAvailableModelRefs(ctx: Plugin.Context): Promise<readonly str
     for (const item of rawData) {
       const m = asRecord(item)
       if (m === undefined || m["enabled"] === false) continue
-      const providerID = typeof m["providerID"] === "string" ? m["providerID"].trim() : ""
-      const id =
-        typeof m["id"] === "string"
-          ? m["id"].trim()
-          : typeof m["modelID"] === "string"
-            ? m["modelID"].trim()
-            : ""
-      if (providerID.length > 0 && id.length > 0) {
-        refs.push(`${providerID}/${id}`)
-      }
+      const ref = formatModelRef(m)
+      if (ref !== undefined) refs.push(stripModelVariant(ref))
     }
     return refs.length > 0 ? refs : undefined
   } catch {
@@ -299,41 +232,18 @@ async function readAvailableModelRefs(ctx: Plugin.Context): Promise<readonly str
   }
 }
 
-async function resolveAgentModel(ctx: Plugin.Context, agentID: string): Promise<string | undefined> {
+async function readEntityModel(fetch: () => Promise<unknown>): Promise<string | undefined> {
   try {
-    const res: unknown = await ctx.agent.get({ agentID })
+    const res: unknown = await fetch()
     const data = asRecord(res)?.["data"] ?? res
-    return readModelRefObject(asRecord(data)?.["model"])
+    return formatModelRef(asRecord(data)?.["model"])
   } catch {
     return undefined
   }
 }
 
-async function resolveSessionModel(ctx: Plugin.Context, sessionID: string): Promise<string | undefined> {
-  try {
-    const res: unknown = await ctx.session.get({ sessionID })
-    const data = asRecord(res)?.["data"] ?? res
-    const direct = readModelRefObject(asRecord(data)?.["model"])
-    if (direct !== undefined) return direct
-  } catch {
-    // ignore
-  }
-  return undefined
-}
-
 function readInputString(input: Record<string, unknown>, ...keys: readonly string[]): string {
-  for (const key of keys) {
-    const val = input[key]
-    if (typeof val === "string") {
-      const trimmed = val.trim()
-      if (trimmed.length > 0) return trimmed
-    }
-  }
-  return ""
-}
-
-function hashModelList(models: readonly string[]): string {
-  return models.map((m) => normalizeModelRef(m).toLowerCase()).join("\n")
+  return firstNonEmptyString(...keys.map((key) => input[key])) ?? ""
 }
 
 /**
@@ -358,14 +268,16 @@ export function createSubagentModelGuard(deps: {
   const ttlMs = deps.availableModelsTtlMs ?? DEFAULT_AVAILABLE_MODELS_TTL_MS
   const lastNotified = new Map<string, SessionPolicyState>()
   let availableCache: AvailableModelsCacheEntry | undefined
+  let cacheEpoch = 0
 
   const getAvailableBaseSet = async (): Promise<ReadonlySet<string> | undefined> => {
     const now = Date.now()
     if (ttlMs > 0 && availableCache !== undefined && now - availableCache.at < ttlMs) {
       return availableCache.baseSet
     }
+    const epoch = cacheEpoch
     const baseSet = toAvailableBaseSet(await getAvailableModelRefs())
-    if (baseSet !== undefined && ttlMs > 0) {
+    if (baseSet !== undefined && ttlMs > 0 && epoch === cacheEpoch) {
       availableCache = { baseSet, at: now }
     }
     return baseSet
@@ -381,6 +293,23 @@ export function createSubagentModelGuard(deps: {
     return pruneWithBaseSet(settings.allowedModels, baseSet)
   }
 
+  const sendNotice = async (sessionID: string, text: string): Promise<boolean> => {
+    try {
+      await ctx.session.synthetic({
+        sessionID,
+        text,
+        description: "subagent-model-guard",
+        delivery: "steer",
+        resume: false,
+        metadata: { subagentModelGuard: true },
+      })
+      return true
+    } catch {
+      // 注入失败不影响正常对话，下次 prompt 会重试
+      return false
+    }
+  }
+
   const triggerPrompt = async (sessionID: string): Promise<void> => {
     const settings = await readSettings()
     const previous = lastNotified.get(sessionID)
@@ -389,18 +318,8 @@ export function createSubagentModelGuard(deps: {
       if (previous === undefined) return
       if (await roles.isSubagent(sessionID)) return
       if (!(await ownsSession(ctx, sessionID))) return
-      try {
-        await ctx.session.synthetic({
-          sessionID,
-          text: formatPolicyDisabledNotice(previous.allowedModels),
-          description: "subagent-model-guard",
-          delivery: "steer",
-          resume: false,
-          metadata: { subagentModelGuard: true },
-        })
+      if (await sendNotice(sessionID, formatPolicyDisabledNotice(previous.allowedModels))) {
         lastNotified.delete(sessionID)
-      } catch {
-        // 注入失败不影响正常对话
       }
       return
     }
@@ -409,7 +328,7 @@ export function createSubagentModelGuard(deps: {
     if (!(await ownsSession(ctx, sessionID))) return
 
     const { effective, pruned } = await resolveEffective(settings)
-    const hash = hashModelList(effective)
+    const hash = effective.map((m) => m.trim().toLowerCase()).join("\n")
     if (previous?.hash === hash) return
 
     const isUpdate = previous !== undefined
@@ -420,18 +339,8 @@ export function createSubagentModelGuard(deps: {
       removedUnavailable: pruned,
     })
 
-    try {
-      await ctx.session.synthetic({
-        sessionID,
-        text,
-        description: "subagent-model-guard",
-        delivery: "steer",
-        resume: false,
-        metadata: { subagentModelGuard: true },
-      })
+    if (await sendNotice(sessionID, text)) {
       setBounded(lastNotified, sessionID, { allowedModels: effective, hash }, MAX_TRACKED_SESSIONS)
-    } catch {
-      // 注入失败不影响正常对话，下次 prompt 会重试
     }
   }
 
@@ -440,13 +349,25 @@ export function createSubagentModelGuard(deps: {
     readonly sessionID: string
     readonly input: unknown
   }): Promise<void> => {
-    if (event.tool !== "subagent") return
+    if (event.tool !== "subagent" && event.tool !== "task") return
     const settings = await readSettings()
     if (!settings.enabled || settings.allowedModels.length === 0) return
 
     const { effective, pruned } = await resolveEffective(settings)
 
-    const input = asRecord(event.input) ?? {}
+    const rawInput = asRecord(event.input) ?? {}
+    const nestedArgs = asRecord(rawInput["args"])
+    const input =
+      nestedArgs !== undefined &&
+      rawInput["model"] === undefined &&
+      rawInput["sessionID"] === undefined &&
+      rawInput["session_id"] === undefined &&
+      rawInput["agent"] === undefined &&
+      rawInput["subagent_type"] === undefined &&
+      rawInput["subagent"] === undefined &&
+      rawInput["agentID"] === undefined
+        ? nestedArgs
+        : rawInput
     const explicitModel = readInputString(input, "model")
     if (explicitModel.length > 0) {
       if (!isModelAllowed(explicitModel, effective)) {
@@ -460,10 +381,10 @@ export function createSubagentModelGuard(deps: {
     if (resumedSessionID.length > 0) return
 
     // 未显式传 model：按 OpenCode 优先级依次解析 agent.model -> 父会话模型。
-    const agentID = readInputString(input, "agent", "subagent_type")
+    const agentID = readInputString(input, "agent", "subagent_type", "subagent", "agentID")
     const inherited =
-      (agentID.length > 0 ? await resolveAgentModel(ctx, agentID) : undefined) ??
-      (await resolveSessionModel(ctx, event.sessionID))
+      (agentID.length > 0 ? await readEntityModel(() => ctx.agent.get({ agentID })) : undefined) ??
+      (await readEntityModel(() => ctx.session.get({ sessionID: event.sessionID })))
 
     if (inherited === undefined || !isModelAllowed(inherited, effective)) {
       throw new Error(buildDisallowedModelError(inherited, effective, pruned))
@@ -474,12 +395,14 @@ export function createSubagentModelGuard(deps: {
     triggerPrompt,
     handleToolBefore,
     invalidateAvailableModels: () => {
+      cacheEpoch += 1
       availableCache = undefined
     },
     forget: (sessionID) => {
       lastNotified.delete(sessionID)
     },
     dispose: () => {
+      cacheEpoch += 1
       availableCache = undefined
       lastNotified.clear()
     },

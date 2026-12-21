@@ -5,7 +5,6 @@ import { localeOf, resolveMessages, type Messages } from "../i18n/index.ts"
 import { setBounded } from "../shared/bounded.ts"
 import { readEventSessionID } from "../shared/events.ts"
 import { truncate } from "../shared/format.ts"
-import { isSyntheticUserMessage } from "../shared/messages.ts"
 import { loadSettings } from "../shared/settings-store.ts"
 import type { Settings } from "../shared/settings.ts"
 import { ownsSession } from "../shared/session.ts"
@@ -75,7 +74,7 @@ export function createNotifier(args: {
     for (let index = history.length - 1; index >= 0; index -= 1) {
       const message = history[index]
       if (message === undefined) continue
-      if (userText === "" && message.type === "user" && !isSyntheticUserMessage(message)) {
+      if (userText === "" && message.type === "user") {
         userText = collapse(message.text)
       }
       if (assistantText === "" && message.type === "assistant") {
@@ -116,14 +115,6 @@ export function createNotifier(args: {
     return !(await roles.isSubagent(sessionID))
   }
 
-  /**
-   * 输入：会话 ID。
-   * 输出：该会话是否属于当前插件实例的 location。
-   * 预期：插件按 location 各加载一份，系统通知是副作用；只让会话所属 location 的实例发送，
-   *       避免同一完成/权限事件弹出多次。读不到会话时拒绝——宁可少发一次，也不能重复弹窗。
-   */
-  const inLocation = (sessionID: string): Promise<boolean> => ownsSession(ctx, sessionID)
-
   const NOTIFY_FLAG = {
     completed: "onComplete",
     permission: "onPermission",
@@ -139,7 +130,8 @@ export function createNotifier(args: {
     if (!settings.enabled || !settings.notification.enabled || !settings.notification[NOTIFY_FLAG[kind]]) {
       return undefined
     }
-    if (!(await inLocation(sessionID)) || !(await allowed(sessionID, settings))) return undefined
+    // 插件按 location 各加载一份，只让会话所属 location 发送通知，避免重复弹窗。
+    if (!(await ownsSession(ctx, sessionID)) || !(await allowed(sessionID, settings))) return undefined
     return settings
   }
 
@@ -154,7 +146,7 @@ export function createNotifier(args: {
       }
 
       const kind: NotificationKind | undefined =
-        event.type === "session.idle" || event.type === "session.execution.succeeded"
+        event.type === "session.execution.succeeded"
           ? "completed"
           : event.type === "permission.asked"
             ? "permission"

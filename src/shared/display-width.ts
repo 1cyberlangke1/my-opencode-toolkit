@@ -52,18 +52,19 @@ export function charDisplayWidth(code: number): number {
  */
 export function displayWidth(text: string): number {
   let width = 0
-  const len = text.length
-  for (let i = 0; i < len; i += 1) {
-    const code = text.charCodeAt(i)
-    if (code >= 0x20 && code < 0x7f) {
-      width += 1
-      continue
-    }
-    const cp = text.codePointAt(i) ?? 0
-    width += charDisplayWidth(cp)
-    if (cp > 0xffff) i += 1
+  for (let i = 0; i < text.length; ) {
+    const [w, step] = stepCodePointWidth(text, i)
+    width += w
+    i += step
   }
   return width
+}
+
+function stepCodePointWidth(text: string, index: number): readonly [width: number, step: 1 | 2] {
+  const code = text.charCodeAt(index)
+  if (code >= 0x20 && code < 0x7f) return [1, 1]
+  const cp = text.codePointAt(index) ?? 0
+  return [charDisplayWidth(cp), cp > 0xffff ? 2 : 1]
 }
 
 /**
@@ -80,16 +81,7 @@ export function truncateDisplayWidth(text: string, maxWidth: number): string {
   let width = 0
   let cutIndex = -1
   for (let i = 0; i < len; i += 1) {
-    const code = text.charCodeAt(i)
-    let charWidth: number
-    let step = 1
-    if (code >= 0x20 && code < 0x7f) {
-      charWidth = 1
-    } else {
-      const cp = text.codePointAt(i) ?? 0
-      charWidth = charDisplayWidth(cp)
-      if (cp > 0xffff) step = 2
-    }
+    const [charWidth, step] = stepCodePointWidth(text, i)
     if (cutIndex === -1 && width + charWidth > contentLimit) {
       cutIndex = i
     }
@@ -120,16 +112,7 @@ function takeHead(text: string, maxCols: number): string {
   let width = 0
   let cut = 0
   for (let i = 0; i < len; i += 1) {
-    const code = text.charCodeAt(i)
-    let w: number
-    let step = 1
-    if (code >= 0x20 && code < 0x7f) {
-      w = 1
-    } else {
-      const cp = text.codePointAt(i) ?? 0
-      w = charDisplayWidth(cp)
-      if (cp > 0xffff) step = 2
-    }
+    const [w, step] = stepCodePointWidth(text, i)
     if (width + w > maxCols) break
     width += w
     cut = i + step

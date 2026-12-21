@@ -4,6 +4,7 @@ import type { ScannableStore } from "../shared/json.ts"
 import { scheduleKey } from "../shared/keys.ts"
 import { runSerial } from "../shared/serial.ts"
 import type { SessionIdentity } from "../shared/session.ts"
+import { MS_PER_DAY } from "../shared/timer.ts"
 import { DEFAULT_MAX_AGE_DAYS, JOB_ID_LENGTH, MAX_JOBS, type ScheduledJob } from "./types.ts"
 import { nextCronRunMs, parseCronExpression } from "./cron.ts"
 import { computeNext, toStored } from "./store-convert.ts"
@@ -32,7 +33,6 @@ export function createSchedulingStore(
 
   const loader = createStoreLoader({ store, jobs, instanceLocation, sessionLocation })
   const postponeQueue = createPostponeQueue(store)
-  const DAY_MS = 24 * 60 * 60 * 1000
   const listJobs = (sessionID?: string): ScheduledJob[] => {
     const all = [...jobs.values()]
     return sessionID === undefined ? all : all.filter((job) => job.sessionID === sessionID)
@@ -51,9 +51,6 @@ export function createSchedulingStore(
       const { sessionID, cron, prompt, recurring = false, durable = false, permanent = false } = input
       if (parseCronExpression(cron) === null) {
         return { ok: false, error: `Invalid cron expression '${cron}'. Expected 5 fields: M H DoM Mon DoW.` }
-      }
-      if (nextCronRunMs(cron, Date.now()) === null) {
-        return { ok: false, error: `Cron expression '${cron}' does not match any calendar date in the next 4 years.` }
       }
       if (listJobs(sessionID).length >= MAX_JOBS) {
         return { ok: false, error: `Too many scheduled jobs (max ${String(MAX_JOBS)} per session). Cancel one first.` }
@@ -75,12 +72,12 @@ export function createSchedulingStore(
       }
       const next = computeNext(job, now)
       if (next === null) {
-        return { ok: false, error: `Cron expression '${cron}' did not produce a future execution time.` }
+        return { ok: false, error: `Cron expression '${cron}' does not match any calendar date in the next 4 years.` }
       }
       if (!recurring) {
         // 跨年本身不是「已过期」的证据：12-29 建 1 月 1 日的任务完全合法。
-        if (next - now > DEFAULT_MAX_AGE_DAYS * DAY_MS) {
-          const days = Math.round((next - now) / DAY_MS)
+        if (next - now > DEFAULT_MAX_AGE_DAYS * MS_PER_DAY) {
+          const days = Math.round((next - now) / MS_PER_DAY)
           return {
             ok: false,
             error: `One-shot task cannot be scheduled more than ${String(DEFAULT_MAX_AGE_DAYS)} days in advance (calculated ${String(days)} days away).`,
@@ -160,6 +157,7 @@ export function createSchedulingStore(
         if (job?.recurring !== true) continue
         touched.add(job.sessionID)
         job.lastFiredAt = firedAt
+        delete job.retryAt
         const next = computeNext(job, firedAt)
         if (next === null) {
           // 再也没有下一次：删掉任务，避免 nextRunAt 永远停在过去、每次 idle 都重复触发。
@@ -186,7 +184,9 @@ export function createSchedulingStore(
               continue
             }
             changed = true
-            next.push({ ...item, lastFiredAt: firedAt })
+            const nextItem: StoredJob = { ...item, lastFiredAt: firedAt }
+            delete (nextItem as { retryAt?: number }).retryAt
+            next.push(nextItem)
           }
           return changed ? next : undefined
         })
@@ -195,7 +195,22 @@ export function createSchedulingStore(
 
     // 只丢内存副本：存储里的任务属于别的 location 实例。
     forget: (ids) => {
-      for (const id of ids) jobs.delete(id)
+      const bySession = new Map<string, Set<string>>()
+      for (const id of ids) {
+        const existing = jobs.get(id)
+        if (existing !== undefined) {
+          let set = bySession.get(existing.sessionID)
+          if (set === undefined) {
+            set = new Set<string>()
+            bySession.set(existing.sessionID, set)
+          }
+          set.add(id)
+          jobs.delete(id)
+        }
+      }
+      for (const [sessionID, targets] of bySession) {
+        postponeQueue.discard(sessionID, targets)
+      }
     },
 
     flush: () => postponeQueue.flushAll(),

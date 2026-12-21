@@ -3,15 +3,13 @@
  */
 
 import { formatTokens } from "../shared/format.ts"
-import { similarityScore, similarityScoreLower } from "../shared/model-fuzzy.ts"
+import { similarityScoreLower } from "../shared/model-fuzzy.ts"
 import type {
   CustomModelCapabilities,
   CustomModelLimit,
   KnownModelRef,
   MatchedModelResult,
 } from "./types.ts"
-
-export { similarityScore }
 
 /** 兜底上下文上限：128,000 (128k)。 */
 export const FALLBACK_LIMIT: CustomModelLimit = Object.freeze({
@@ -44,7 +42,7 @@ const knownModelIndexCache = new WeakMap<readonly KnownModelRef[], KnownModelInd
 
 function getKnownModelIndex(knownModels: readonly KnownModelRef[]): KnownModelIndex {
   const cached = knownModelIndexCache.get(knownModels)
-  if (cached?.length === knownModels.length) return cached
+  if (cached?.length === knownModels.length && cached.entries.every((e, i) => e.ref === knownModels[i])) return cached
   const exact = new Map<string, KnownModelRef>()
   const entries: NormalizedKnownModel[] = []
   for (const ref of knownModels) {

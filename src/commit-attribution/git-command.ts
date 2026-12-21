@@ -153,17 +153,17 @@ function appendStatementEdits(
       idx += 1
       for (;;) {
         const next = tokens[idx]
-        if (next === undefined || !isAssignment(next.value)) break
+        if (next === undefined || !ASSIGNMENT_RE.test(next.value)) break
         idx += 1
       }
       continue
     }
-    if (WRAPPER_COMMANDS.has(token.value) || isAssignment(token.value)) {
+    if (WRAPPER_COMMANDS.has(token.value) || ASSIGNMENT_RE.test(token.value)) {
       idx += 1
       continue
     }
     const timeoutValue = tokens[idx + 1]
-    if (token.value === "timeout" && timeoutValue !== undefined && isDuration(timeoutValue.value)) {
+    if (token.value === "timeout" && timeoutValue !== undefined && DURATION_RE.test(timeoutValue.value)) {
       idx += 2
       continue
     }
@@ -242,16 +242,6 @@ function appendStatementEdits(
     { at: subcommand.start, text: DEDUPE_CONFIG_PREFIX },
     { at: subcommand.end, text: trailerArgs },
   )
-}
-
-/** 输入：token；输出：是否形如 VAR=value 的环境变量赋值。 */
-function isAssignment(token: string): boolean {
-  return ASSIGNMENT_RE.test(token)
-}
-
-/** 输入：token；输出：是否是 timeout 可接受的时间长度（如 10、1.5m）。 */
-function isDuration(token: string): boolean {
-  return DURATION_RE.test(token)
 }
 
 /** 输入：任意字符串；输出：POSIX 单引号包裹的安全字面量。 */

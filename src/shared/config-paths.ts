@@ -1,15 +1,17 @@
 import { homedir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 
+import { setBounded } from "./bounded.ts"
+
 /** 插件配置文件：内容是 JSONC，后缀是 .json。 */
 export const CONFIG_FILE = "my-opencode-toolkit.json"
 
-/** 输入：无；输出：OpenCode 全局配置目录。 */
-export function globalConfigDirectory(): string {
-  const explicit = process.env["OPENCODE_CONFIG_DIR"]
+/** 输入：可选环境变量；输出：OpenCode 全局配置目录。 */
+export function globalConfigDirectory(env: NodeJS.ProcessEnv = process.env): string {
+  const explicit = env["OPENCODE_CONFIG_DIR"]
   if (explicit !== undefined && explicit.length > 0) return resolve(explicit)
-  const home = process.env["OPENCODE_TEST_HOME"] ?? homedir()
-  const xdg = process.env["XDG_CONFIG_HOME"]
+  const home = env["OPENCODE_TEST_HOME"] ?? homedir()
+  const xdg = env["XDG_CONFIG_HOME"]
   return xdg !== undefined && xdg.length > 0 ? join(xdg, "opencode") : join(home, ".config", "opencode")
 }
 
@@ -60,11 +62,6 @@ export function resolveConfigFiles(directory: string, layers: readonly string[] 
   const hit = resolveCache.get(key)
   if (hit !== undefined) return [...hit]
   const files = [configFile(globalDirectory), ...projectConfigFiles(root)]
-  resolveCache.set(key, files)
-  while (resolveCache.size > RESOLVE_CACHE_MAX) {
-    const oldest = resolveCache.keys().next().value
-    if (oldest === undefined) break
-    resolveCache.delete(oldest)
-  }
+  setBounded(resolveCache, key, files, RESOLVE_CACHE_MAX)
   return [...files]
 }

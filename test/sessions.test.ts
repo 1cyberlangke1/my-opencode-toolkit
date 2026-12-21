@@ -343,4 +343,26 @@ describe("listManagedSessions / deleteManagedSession / pruneExpiredSessions", ()
         .sessionCleanup,
     ).toEqual({ enabled: true, retentionDays: 14, showInSidebar: true })
   })
+
+  it("二次复核 get() 失败时 fail-closed 不删除，且会话变新不再过期时跳过删除", async () => {
+    const oldGetFail = fakeSession({ id: "ses_get_fail", created: NOW - 50 * DAY_MS, updated: NOW - 40 * DAY_MS })
+    const oldBecameFresh = fakeSession({ id: "ses_became_fresh", created: NOW - 50 * DAY_MS, updated: NOW - 40 * DAY_MS })
+    const removed: string[] = []
+    const api: SessionApiLike = {
+      list: (opts) => Promise.resolve({ data: opts?.archived === true ? [] : [oldGetFail, oldBecameFresh], cursor: {} }),
+      get: ({ sessionID }) => {
+        if (sessionID === "ses_get_fail") return Promise.reject(new Error("transient network error"))
+        return Promise.resolve(fakeSession({ id: sessionID, created: NOW - 50 * DAY_MS, updated: NOW - 1000 }))
+      },
+      remove: ({ sessionID }) => {
+        removed.push(sessionID)
+        return Promise.resolve()
+      },
+    }
+
+    const res = await pruneExpiredSessions(api, { retentionDays: 30, nowMs: NOW })
+    expect(removed).toEqual([])
+    expect(res.deletedIDs).toEqual([])
+    expect(res.failedCount).toBe(1)
+  })
 })

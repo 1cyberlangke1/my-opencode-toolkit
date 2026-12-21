@@ -11,18 +11,20 @@ import {
   ToolkitRpc,
   type AvailableModelInfo,
   type PanelData,
-  type PanelSubagentDetail,
   type SessionsPruneProgressEvent,
 } from "./shared/rpc.ts"
 import { clearSettingsCache, loadSettings, saveSettings } from "./shared/settings-store.ts"
 import { applyEditorEnvironment, normalizeSettings, type Settings } from "./shared/settings.ts"
 import { ownsSession } from "./shared/session.ts"
+import { MS_PER_DAY } from "./shared/timer.ts"
 import type { TraceRecorder } from "./trace/index.ts"
 import type { StatsTracker } from "./stats-tracker.ts"
 import {
   buildSubagentDetail,
   emptyStats,
+  emptySubagentDetail,
   hitRatePercent,
+  sortedToolCounts,
   type SessionStats,
   type SubagentListCache,
 } from "./stats.ts"
@@ -38,32 +40,12 @@ function readString(input: unknown, key: string): string {
   return typeof value === "string" ? value : ""
 }
 
-function readLayers(input: unknown): readonly string[] | undefined {
-  return nonEmptyStrings(asRecord(input)?.["layers"])
-}
-
-function emptyPanel(): PanelData {
-  return {
-    loops: [],
-    jobs: [],
-    stats: { steps: 0, input: 0, output: 0, cached: 0, hitRate: 0, subagents: 0, lastTool: null, tools: [] },
-    subagents: [],
-  }
-}
-
-function emptyDetail(): PanelSubagentDetail {
-  return { steps: 0, input: 0, output: 0, cached: 0, hitRate: 0, tools: [] }
-}
-
 function panelStats(stats: SessionStats, subagents: number): PanelData["stats"] {
-  const tools = Object.entries(stats.tools)
-    .map(([name, count]) => ({ name, count }))
-    .sort((left, right) => right.count - left.count)
   return {
     ...stats,
     hitRate: hitRatePercent(stats.input, stats.cached),
     lastTool: stats.lastTool ?? null,
-    tools,
+    tools: sortedToolCounts(stats.tools),
     subagents,
   }
 }
@@ -71,66 +53,99 @@ function panelStats(stats: SessionStats, subagents: number): PanelData["stats"] 
 const stringList = (value: unknown): string[] =>
   Array.isArray(value) ? value.filter((x): x is string => typeof x === "string") : ["text"]
 
-/** 输入：任意值；输出：模型列表。预期：`ctx.model.list()` 形状不稳定，统一归一化成已知模型。 */
-export async function listKnownModels(ctx: Plugin.Context): Promise<readonly KnownModelRef[]> {
+async function listRawModels(ctx: Plugin.Context): Promise<readonly Record<string, unknown>[]> {
   try {
     const listRes: unknown = await ctx.model.list()
     const rawData = Array.isArray(listRes) ? listRes : asRecord(listRes)?.["data"]
-    const raw = Array.isArray(rawData) ? rawData : []
-    const result: KnownModelRef[] = []
-    for (const item of raw) {
+    if (!Array.isArray(rawData)) return []
+    const records: Record<string, unknown>[] = []
+    for (const item of rawData) {
       const m = asRecord(item)
-      if (m === undefined) continue
-      const id = typeof m["id"] === "string" ? m["id"] : ""
-      const name = typeof m["name"] === "string" ? m["name"] : id
-      const rawLimit = asRecord(m["limit"])
-      const limit =
-        rawLimit !== undefined && typeof rawLimit["context"] === "number" && typeof rawLimit["output"] === "number"
-          ? { context: rawLimit["context"], output: rawLimit["output"] }
-          : undefined
-      const rawCap = asRecord(m["capabilities"])
-      const capabilities = rawCap
-        ? { tools: rawCap["tools"] !== false, input: stringList(rawCap["input"]), output: stringList(rawCap["output"]) }
-        : undefined
-      result.push({ id, name, limit, capabilities })
+      if (m !== undefined) records.push(m)
     }
-    return result
+    return records
   } catch {
     return []
   }
 }
 
+/** 输入：任意值；输出：模型列表。预期：`ctx.model.list()` 形状不稳定，统一归一化成已知模型。 */
+export async function listKnownModels(ctx: Plugin.Context): Promise<readonly KnownModelRef[]> {
+  const result: KnownModelRef[] = []
+  for (const m of await listRawModels(ctx)) {
+    const id = typeof m["id"] === "string" ? m["id"] : ""
+    const name = typeof m["name"] === "string" ? m["name"] : id
+    const rawLimit = asRecord(m["limit"])
+    const limit =
+      rawLimit !== undefined && typeof rawLimit["context"] === "number" && typeof rawLimit["output"] === "number"
+        ? { context: rawLimit["context"], output: rawLimit["output"] }
+        : undefined
+    const rawCap = asRecord(m["capabilities"])
+    const capabilities = rawCap
+      ? { tools: rawCap["tools"] !== false, input: stringList(rawCap["input"]), output: stringList(rawCap["output"]) }
+      : undefined
+    result.push({ id, name, limit, capabilities })
+  }
+  return result
+}
+
+/**
+ * 输入：模型原始 `variants` 字段（兼容 OpenCode v2 `Array<{ id, disabled? }>`、`string[]` 与对象映射）。
+ * 输出：去重保序的可用思考强度 / 变体 ID 列表。
+ */
+export function extractModelVariants(raw: unknown): readonly string[] {
+  const seen = new Set<string>()
+  const out: string[] = []
+  const push = (value: unknown) => {
+    if (typeof value !== "string") return
+    const trimmed = value.trim()
+    if (trimmed.length === 0 || trimmed.includes("#")) return
+    const lower = trimmed.toLowerCase()
+    if (seen.has(lower)) return
+    seen.add(lower)
+    out.push(trimmed)
+  }
+  if (Array.isArray(raw)) {
+    for (const item of raw) {
+      if (typeof item === "string") {
+        push(item)
+      } else {
+        const rec = asRecord(item)
+        if (rec !== undefined && rec["disabled"] !== true) push(rec["id"])
+      }
+    }
+    return out
+  }
+  const map = asRecord(raw)
+  if (map !== undefined) {
+    for (const [key, val] of Object.entries(map)) {
+      const rec = asRecord(val)
+      if (rec?.["disabled"] === true) continue
+      push(key)
+    }
+  }
+  return out
+}
+
 /** 输入：插件上下文；输出：当前已连接提供商的全部可用模型列表（按 providerID/id 排序并去重）。 */
 export async function listAvailableModels(ctx: Plugin.Context): Promise<readonly AvailableModelInfo[]> {
-  try {
-    const listRes: unknown = await ctx.model.list()
-    const rawData = Array.isArray(listRes) ? listRes : asRecord(listRes)?.["data"]
-    const raw = Array.isArray(rawData) ? rawData : []
-    const seen = new Set<string>()
-    const result: AvailableModelInfo[] = []
-    for (const item of raw) {
-      const m = asRecord(item)
-      if (m === undefined) continue
-      if (m["enabled"] === false) continue
-      const providerID = typeof m["providerID"] === "string" ? m["providerID"].trim() : ""
-      const id =
-        typeof m["id"] === "string"
-          ? m["id"].trim()
-          : typeof m["modelID"] === "string"
-            ? m["modelID"].trim()
-            : ""
-      if (providerID.length === 0 || id.length === 0) continue
-      const key = `${providerID}/${id}`.toLowerCase()
-      if (seen.has(key)) continue
-      seen.add(key)
-      const name = typeof m["name"] === "string" && m["name"].trim().length > 0 ? m["name"].trim() : id
-      result.push({ providerID, id, name })
-    }
-    result.sort((a, b) => a.providerID.localeCompare(b.providerID) || a.id.localeCompare(b.id))
-    return result
-  } catch {
-    return []
+  const seen = new Set<string>()
+  const result: AvailableModelInfo[] = []
+  for (const m of await listRawModels(ctx)) {
+    if (m["enabled"] === false) continue
+    const providerID = typeof m["providerID"] === "string" ? m["providerID"].trim() : ""
+    const rawId = typeof m["id"] === "string" ? m["id"].trim() : ""
+    const id = rawId.length > 0 ? rawId : typeof m["modelID"] === "string" ? m["modelID"].trim() : ""
+    if (providerID.length === 0 || id.length === 0) continue
+    const key = `${providerID}/${id}`.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    const name = typeof m["name"] === "string" && m["name"].trim().length > 0 ? m["name"].trim() : id
+    const variants = extractModelVariants(m["variants"])
+    result.push(variants.length > 0 ? { providerID, id, name, variants } : { providerID, id, name })
   }
+  result.sort((a, b) => a.providerID.localeCompare(b.providerID) || a.id.localeCompare(b.id))
+  return result
 }
 
 /** RPC 注册参数。 */
@@ -169,11 +184,11 @@ export async function registerToolkitRpc(args: ToolkitRpcArgs) {
     settingsGet: async (input) => {
       // 设置面板/外部同步读取必须是新鲜值；清掉短缓存后再读。
       clearSettingsCache()
-      return loadSettings(ctx, readLayers(input))
+      return loadSettings(ctx, nonEmptyStrings(asRecord(input)?.["layers"]))
     },
     settingsSet: async (input) => {
       // RPC 定义是 PortableDefinition，运行时才知道 input 形状；这里再归一化一次兜底。
-      const layers = readLayers(input)
+      const layers = nonEmptyStrings(asRecord(input)?.["layers"])
       const next = normalizeSettings(input)
       applyEditorEnvironment(next.editor)
       const target = await saveSettings(ctx, next, layers)
@@ -184,7 +199,14 @@ export async function registerToolkitRpc(args: ToolkitRpcArgs) {
       const sessionID = readString(input, "sessionID")
 
       // RPC 可能被任意实例接收；不属于本实例的会话读不到数据，直接返回空面板。
-      if (sessionID.length > 0 && !(await ownsSession(ctx, sessionID))) return emptyPanel()
+      if (sessionID.length > 0 && !(await ownsSession(ctx, sessionID))) {
+        return {
+          loops: [],
+          jobs: [],
+          stats: { ...emptySubagentDetail(), subagents: 0, lastTool: null },
+          subagents: [],
+        }
+      }
 
       const [currentStats, subagents] = await Promise.all([
         sessionID.length > 0 ? stats.statsForPanel(sessionID) : Promise.resolve(undefined),
@@ -207,7 +229,7 @@ export async function registerToolkitRpc(args: ToolkitRpcArgs) {
           recurring: job.recurring === true,
           ...(job.requestedAt === undefined ? {} : { requestedAt: job.requestedAt }),
           ...(job.recurring === true && job.permanent !== true
-            ? { expiresAt: job.createdAt + DEFAULT_MAX_AGE_DAYS * 24 * 60 * 60 * 1000 }
+            ? { expiresAt: job.createdAt + DEFAULT_MAX_AGE_DAYS * MS_PER_DAY }
             : {}),
           ...(job.nextRunAt === undefined ? {} : { nextRunAt: job.nextRunAt }),
         })),
@@ -218,20 +240,44 @@ export async function registerToolkitRpc(args: ToolkitRpcArgs) {
     },
     subagentGet: async (input) => {
       const sessionID = readString(input, "sessionID")
-      if (sessionID.length === 0 || !(await ownsSession(ctx, sessionID))) return emptyDetail()
+      if (sessionID.length === 0 || !(await ownsSession(ctx, sessionID))) return emptySubagentDetail()
       return buildSubagentDetail(ctx, sessionID)
     },
     providersGet: async () => providerService.getProviders(),
     providerSave: async (input) => {
-      const provider = asRecord(input)?.["provider"] as CustomProviderConfig | undefined
-      if (provider === undefined) return { ok: false, error: "Missing provider payload" }
+      const rawProvider = asRecord(asRecord(input)?.["provider"])
+      if (rawProvider === undefined) return { ok: false, error: "Missing provider payload" }
+      const id = typeof rawProvider["id"] === "string" ? rawProvider["id"].trim() : ""
+      const npm = typeof rawProvider["npm"] === "string" ? rawProvider["npm"] : undefined
+      const options = asRecord(rawProvider["options"])
+      const baseURL = typeof options?.["baseURL"] === "string" ? options["baseURL"].trim() : ""
+      const models = asRecord(rawProvider["models"])
+      if (
+        id.length === 0 ||
+        id === "__proto__" ||
+        id === "constructor" ||
+        id === "prototype" ||
+        npm === undefined ||
+        baseURL.length === 0 ||
+        models === undefined
+      ) {
+        return { ok: false, error: "Invalid provider payload" }
+      }
+      const provider = rawProvider as unknown as CustomProviderConfig
       const saveRes = await providerService.saveProvider(provider)
       if (saveRes.ok) await reloadAll()
       return saveRes
     },
     providerDelete: async (input) => {
       const providerID = readString(input, "providerID")
-      if (providerID.length === 0) return { ok: false, error: "Missing providerID" }
+      if (
+        providerID.length === 0 ||
+        providerID === "__proto__" ||
+        providerID === "constructor" ||
+        providerID === "prototype"
+      ) {
+        return { ok: false, error: "Invalid providerID" }
+      }
       const delRes = await providerService.deleteProvider(providerID)
       if (delRes.ok) await reloadAll()
       return delRes
@@ -271,9 +317,10 @@ export async function registerToolkitRpc(args: ToolkitRpcArgs) {
     sessionsPrune: async (input) => {
       const record = asRecord(input)
       const settings = await loadSettings(ctx)
+      const rawRetention = record?.["retentionDays"]
       const retentionDays =
-        typeof record?.["retentionDays"] === "number"
-          ? record["retentionDays"]
+        typeof rawRetention === "number" && Number.isFinite(rawRetention) && rawRetention >= 0
+          ? rawRetention
           : settings.sessionCleanup.retentionDays
       const dryRun = record?.["dryRun"] === true
       const excludeSessionIDs = nonEmptyStrings(record?.["excludeSessionIDs"])
@@ -286,7 +333,7 @@ export async function registerToolkitRpc(args: ToolkitRpcArgs) {
     },
     contextTraceGet: async (input) => {
       const sessionID = readString(input, "sessionID")
-      if (args.traceRecorder === undefined) {
+      if (args.traceRecorder === undefined || sessionID.length === 0 || !(await ownsSession(ctx, sessionID))) {
         return {
           sessionID,
           title: "",

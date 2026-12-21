@@ -65,8 +65,9 @@ if (!result.success) {
 function rewriteHostModules(source) {
   let output = source
   for (const specifier of HOST_MODULES) {
-    const pattern = new RegExp(`(["'])${specifier.replaceAll("/", "\\/")}\\1`, "g")
-    output = output.replaceAll(pattern, `"${runtimeModuleId(specifier)}"`)
+    const escaped = specifier.replaceAll("/", "\\/")
+    const pattern = new RegExp(`(\\b(?:from|import|require)\\s*\\(?\\s*)(["'])${escaped}\\2`, "g")
+    output = output.replaceAll(pattern, `$1"${runtimeModuleId(specifier)}"`)
   }
   return output
 }
@@ -79,10 +80,7 @@ function findForbidden(source) {
     /["']react["']/,
     /["']react\/jsx-runtime["']/,
     /["']react\/jsx-dev-runtime["']/,
-    /["']@opentui\/solid\/jsx-runtime["']/,
-    /["']@opentui\/solid\/jsx-dev-runtime["']/,
-    /["']solid-js["']/,
-    /["']@opencode\/plugin\/tui["']/,
+    ...HOST_MODULES.map((specifier) => new RegExp(`["']${specifier.replaceAll("/", "\\/")}["']`)),
   ]
   return patterns.find((pattern) => pattern.test(source))
 }

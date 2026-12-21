@@ -16,7 +16,7 @@ const MAX_STATS_TOMBSTONES = 2_048
 const MAX_STATS_REBUILT = 1_024
 
 /** 工作副本合并刷盘延迟：把一串 tool.after / step.ended 合并成一次读改写。 */
-export const STATS_FLUSH_DELAY_MS = 250
+export const STATS_FLUSH_DELAY_MS = 3_000
 
 /**
  * 统计读改写必须按会话串行，否则并发 step 事件会互相覆盖。
@@ -37,9 +37,9 @@ export type StatsTracker = {
   recordTool(sessionID: string, tool: string): Promise<void>
   /** 输入：会话 + token 增量；输出：无。预期：步数 +1，token 累加，只改内存工作副本。 */
   recordStep(sessionID: string, delta: StatsStepDelta): Promise<void>
-  /** 输入：会话；输出：无。预期：压缩完成后清除过期的 lastInput 并刷盘，保留累计统计不变。 */
+  /** 输入：会话；输出：无。预期：压缩完成后清除过期的 lastInput 并调度合并刷盘，保留累计统计不变。 */
   recordCompaction(sessionID: string): Promise<void>
-  /** 输入：会话；输出：面板用的统计快照。预期：先刷盘；首次读取从完整历史重建并落盘。 */
+  /** 输入：会话；输出：面板用的统计快照。预期：已完成重建且在内存时直接返回副本；首次读取从完整历史重建并落盘。 */
   statsForPanel(sessionID: string): Promise<SessionStats>
   /** 输入：会话；输出：无。预期：把该会话的脏工作副本合并写入 storage。 */
   flush(sessionID: string): Promise<void>
@@ -47,8 +47,6 @@ export type StatsTracker = {
   flushAll(): Promise<void>
   /** 输入：会话；输出：无。预期：落墓碑、丢弃工作副本、删除存档；迟到写入不得复活。 */
   deleteSession(sessionID: string): Promise<void>
-  /** 输入：会话；输出：是否已删除。预期：与删除串行链配合，拒绝迟到累加。 */
-  isDeleted(sessionID: string): boolean
   /** 输入：无；输出：无。预期：清定时器并最后一次刷盘。 */
   dispose(): Promise<void>
 }
@@ -70,6 +68,7 @@ export function createStatsTracker(ctx: Plugin.Context): StatsTracker {
   const deleted = new BoundedSet<string>(MAX_STATS_TOMBSTONES)
   const rebuilt = new BoundedSet<string>(MAX_STATS_REBUILT)
   let flushTimer: ReturnType<typeof setTimeout> | undefined
+  let disposed = false
 
   const setDirty = (sessionID: string, entry: BufferEntry, isDirty: boolean): void => {
     entry.dirty = isDirty
@@ -95,7 +94,7 @@ export function createStatsTracker(ctx: Plugin.Context): StatsTracker {
 
   /** 输入：无；输出：无。预期：安排一次延迟合并刷盘，`unref` 不阻止进程退出。 */
   const scheduleFlush = (): void => {
-    if (flushTimer !== undefined) return
+    if (disposed || flushTimer !== undefined) return
     flushTimer = setTimeout(() => {
       flushTimer = undefined
       void flushAll().catch(() => undefined)
@@ -103,21 +102,21 @@ export function createStatsTracker(ctx: Plugin.Context): StatsTracker {
     flushTimer.unref()
   }
 
-  /** 输入：无；输出：无。预期：超过上限时优先淘汰干净副本；若全是脏副本，先把最旧一条落盘再淘汰。 */
+  /** 输入：无；输出：无。预期：超过上限时优先淘汰干净副本；若全是脏副本，先把最旧空闲一条落盘再淘汰（跳过在途链防止 AB-BA 死锁）。 */
   const evictForCapacity = async (current: string): Promise<void> => {
     if (buffers.size < MAX_BUFFERED_SESSIONS) return
     for (const [sessionID, entry] of buffers) {
-      if (sessionID === current || entry.dirty) continue
+      if (sessionID === current || entry.dirty || STATS_CHAINS.has(sessionID)) continue
       dropBuffer(sessionID)
       return
     }
     for (const sessionID of buffers.keys()) {
-      if (sessionID === current) continue
+      if (sessionID === current || STATS_CHAINS.has(sessionID)) continue
       await runSerial(STATS_CHAINS, sessionID, async () => {
         const entry = buffers.get(sessionID)
         if (entry === undefined) return
         if (entry.dirty) await persist(sessionID, entry)
-        dropBuffer(sessionID)
+        if (!entry.dirty) dropBuffer(sessionID)
       })
       return
     }
@@ -134,16 +133,22 @@ export function createStatsTracker(ctx: Plugin.Context): StatsTracker {
     return entry
   }
 
-  /** 输入：会话 + 修改函数；输出：无。预期：归属、墓碑、串行链都在内存副本上复核后才修改。 */
-  const mutate = (sessionID: string, apply: (stats: SessionStats) => void): Promise<void> =>
+  /** 输入：会话 + 修改函数；输出：无。预期：归属、墓碑、串行链都在内存副本上复核后才修改；返回 false 时跳过脏标记与刷盘。 */
+  const mutate = (sessionID: string, apply: (stats: SessionStats) => unknown): Promise<void> =>
     runSerial(STATS_CHAINS, sessionID, async () => {
-      if (deleted.has(sessionID)) return
+      if (disposed || deleted.has(sessionID)) return
       if (!(await ownsSession(ctx, sessionID))) return
       const entry = await ensureBuffer(sessionID)
-      apply(entry.stats)
+      if (apply(entry.stats) === false) return
       setDirty(sessionID, entry, true)
       scheduleFlush()
     })
+
+  const clearFlushTimer = (): void => {
+    if (flushTimer === undefined) return
+    clearTimeout(flushTimer)
+    flushTimer = undefined
+  }
 
   const flush = (sessionID: string): Promise<void> =>
     runSerial(STATS_CHAINS, sessionID, async () => {
@@ -155,6 +160,8 @@ export function createStatsTracker(ctx: Plugin.Context): StatsTracker {
   const flushAll = async (): Promise<void> => {
     const pending = [...dirty]
     await Promise.all(pending.map((sessionID) => flush(sessionID).catch(() => undefined)))
+    if (dirty.size === 0) clearFlushTimer()
+    else if (!disposed) scheduleFlush()
   }
 
   const statsForPanel = (sessionID: string): Promise<SessionStats> =>
@@ -163,10 +170,9 @@ export function createStatsTracker(ctx: Plugin.Context): StatsTracker {
       if (!(await ownsSession(ctx, sessionID))) return emptyStats()
 
       // 已完成首次重建且工作副本仍在：内存副本就是权威值（重建成功才落标记），
-      // 跳过 storage 读取；脏副本仍先合并刷盘，保证面板与存档一致。
+      // 直接从内存返回副本，既保持 TUI/RPC 实时可见，又不打断合并刷盘防抖。
       const buffered = buffers.get(sessionID)
       if (rebuilt.has(sessionID) && buffered !== undefined) {
-        if (buffered.dirty) await persist(sessionID, buffered)
         return copyStats(buffered.stats)
       }
 
@@ -174,6 +180,7 @@ export function createStatsTracker(ctx: Plugin.Context): StatsTracker {
       if (rebuilt.has(sessionID)) {
         if (stored !== null) {
           // 工作副本被容量淘汰但存档还在：用存档恢复干净副本。
+          await evictForCapacity(sessionID)
           buffers.set(sessionID, { stats: stored, dirty: false })
           return copyStats(stored)
         }
@@ -184,21 +191,26 @@ export function createStatsTracker(ctx: Plugin.Context): StatsTracker {
       const rebuiltStats = await buildStats(ctx, sessionID)
       if (rebuiltStats === undefined) {
         const entry = buffers.get(sessionID)
-        if (entry?.dirty) await persist(sessionID, entry)
         return copyStats(entry?.stats ?? stored ?? emptyStats())
       }
+      const existing = buffers.get(sessionID)
+      const fallbackLastInput =
+        existing !== undefined && existing.stats.steps > rebuiltStats.steps ? existing.stats.lastInput : undefined
+      const fallbackLastCachedAt = existing?.stats.lastCachedAt ?? stored?.lastCachedAt
+      const fallbackLastTool = existing?.stats.lastTool ?? stored?.lastTool
       const merged: SessionStats = {
         ...rebuiltStats,
-        ...(rebuiltStats.lastInput === undefined && stored?.lastInput !== undefined
-          ? { lastInput: stored.lastInput }
+        ...(rebuiltStats.lastInput === undefined && fallbackLastInput !== undefined
+          ? { lastInput: fallbackLastInput }
           : {}),
-        ...(stored?.lastCachedAt !== undefined ? { lastCachedAt: stored.lastCachedAt } : {}),
-        ...(rebuiltStats.lastTool === undefined && stored?.lastTool !== undefined
-          ? { lastTool: stored.lastTool }
+        ...(fallbackLastCachedAt !== undefined ? { lastCachedAt: fallbackLastCachedAt } : {}),
+        ...(rebuiltStats.lastTool === undefined && fallbackLastTool !== undefined
+          ? { lastTool: fallbackLastTool }
           : {}),
       }
-      let entry = buffers.get(sessionID)
+      let entry = existing
       if (entry === undefined) {
+        await evictForCapacity(sessionID)
         entry = { stats: merged, dirty: false }
         buffers.set(sessionID, entry)
       } else {
@@ -221,12 +233,6 @@ export function createStatsTracker(ctx: Plugin.Context): StatsTracker {
       // 先落墓碑：任何排在本任务之后的迟到写入都会被 here 挡住。
       deleted.add(sessionID)
       rebuilt.delete(sessionID)
-      const entry = buffers.get(sessionID)
-      if (entry?.dirty) {
-        // 删除前先合并刷盘，保证「删除」与「最后一次写入」的先后关系明确；
-        // 随后的 remove 会让 key 最终消失，迟到保存也无法复活。
-        await persist(sessionID, entry)
-      }
       dropBuffer(sessionID)
       await removeStats(ctx.storage, sessionID).catch(() => undefined)
     })
@@ -234,7 +240,12 @@ export function createStatsTracker(ctx: Plugin.Context): StatsTracker {
   return {
     recordTool(sessionID, tool) {
       return mutate(sessionID, (stats) => {
-        stats.tools[tool] = (stats.tools[tool] ?? 0) + 1
+        if (Object.getPrototypeOf(stats.tools) !== null) {
+          const safe = Object.create(null) as Record<string, number>
+          for (const k of Object.keys(stats.tools)) safe[k] = stats.tools[k] ?? 0
+          stats.tools = safe
+        }
+        stats.tools[tool] = (Object.hasOwn(stats.tools, tool) ? (stats.tools[tool] ?? 0) : 0) + 1
         stats.lastTool = tool
       })
     },
@@ -249,29 +260,19 @@ export function createStatsTracker(ctx: Plugin.Context): StatsTracker {
       })
     },
     recordCompaction(sessionID) {
-      return runSerial(STATS_CHAINS, sessionID, async () => {
-        if (deleted.has(sessionID)) return
-        if (!(await ownsSession(ctx, sessionID))) return
-        const entry = await ensureBuffer(sessionID)
-        if (entry.stats.lastInput !== undefined) {
-          delete entry.stats.lastInput
-          setDirty(sessionID, entry, true)
-        }
-        if (entry.dirty) await persist(sessionID, entry)
+      return mutate(sessionID, (stats) => {
+        if (stats.lastInput === undefined) return false
+        delete stats.lastInput
+        return true
       })
     },
     statsForPanel,
     flush,
     flushAll,
     deleteSession,
-    isDeleted(sessionID) {
-      return deleted.has(sessionID)
-    },
     async dispose() {
-      if (flushTimer !== undefined) {
-        clearTimeout(flushTimer)
-        flushTimer = undefined
-      }
+      disposed = true
+      clearFlushTimer()
       await flushAll()
     },
   }

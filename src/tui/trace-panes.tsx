@@ -13,7 +13,7 @@ import { For, Show } from "solid-js"
 import type { Messages } from "../i18n/index.ts"
 import { displayWidth, fitSingleLine } from "../shared/display-width.ts"
 import type { TraceEntry } from "../shared/rpc-trace.ts"
-import { CloseButton, HoverButton, wheelScrollHandler } from "./settings/ui-primitives.tsx"
+import { CloseButton, HoverButton, keyedHoverProps, wheelScrollHandler } from "./settings/ui-primitives.tsx"
 import type { TraceDetailTabId, TraceLayout } from "./trace-model.ts"
 import {
   formatEntryMetric,
@@ -26,7 +26,7 @@ import {
   tabLabel,
 } from "./trace-theme.ts"
 
-export type TraceDetailPaneProps = {
+type TraceDetailPaneProps = {
   readonly context: Context
   readonly copy: Messages["trace"]
   readonly layout: () => TraceLayout
@@ -159,16 +159,7 @@ export function TraceDetailPane(props: TraceDetailPaneProps) {
                               wrapMode="none"
                               selectable={false}
                               {...(row.actionId !== undefined
-                                ? {
-                                    onMouseOver: () => {
-                                      props.onHoverOverviewAction(row.actionId)
-                                    },
-                                    onMouseOut: () => {
-                                      if (props.hoveredOverviewAction() === row.actionId) {
-                                        props.onHoverOverviewAction(undefined)
-                                      }
-                                    },
-                                  }
+                                ? keyedHoverProps(row.actionId, props.hoveredOverviewAction, props.onHoverOverviewAction)
                                 : {})}
                               {...(row.onClick !== undefined
                                 ? {
@@ -196,7 +187,7 @@ export function TraceDetailPane(props: TraceDetailPaneProps) {
                           : ""}
                       </text>
                       <text fg={PALETTE.dimText} wrapMode="none" selectable={false}>
-                        {rows.length > viewH ? "滚轮 / ↑↓" : ""}
+                        {rows.length > viewH ? props.copy.scrollHint : ""}
                       </text>
                     </box>
                   </>
@@ -206,36 +197,36 @@ export function TraceDetailPane(props: TraceDetailPaneProps) {
 
             {/* 原文 / 预览 / 入参 / 结果 / 系统提示词 / 工具目录 滚动阅读器 */}
             <Show when={props.activeTab() !== "overview"}>
-              <box flexDirection="column" flexGrow={1} overflow="hidden">
-                <For
-                  each={props
-                    .detailLines()
-                    .slice(props.detailScroll(), props.detailScroll() + props.detailViewportHeight())}
-                >
-                  {(line) => (
-                    <text fg={PALETTE.bodyText} wrapMode="none" selectable={false}>
-                      {line}
-                    </text>
-                  )}
-                </For>
-              </box>
-              <box flexDirection="row" justifyContent="space-between" height={1} flexShrink={0}>
-                <text fg={PALETTE.dimText} wrapMode="none" selectable={false}>
-                  {props.detailLines().length > 0
-                    ? props.copy.lineRange(
-                        props.detailScroll() + 1,
-                        Math.min(
-                          props.detailLines().length,
-                          props.detailScroll() + props.detailViewportHeight(),
-                        ),
-                        props.detailLines().length,
-                      )
-                    : props.copy.emptyContent}
-                </text>
-                <text fg={PALETTE.dimText} wrapMode="none" selectable={false}>
-                  滚轮 / ↑↓ / PgUp·PgDn
-                </text>
-              </box>
+              {(() => {
+                const start = () => Math.max(0, Math.min(props.detailScroll(), Math.max(0, props.detailLines().length - props.detailViewportHeight())))
+                return (
+                  <>
+                    <box flexDirection="column" flexGrow={1} overflow="hidden">
+                      <For each={props.detailLines().slice(start(), start() + props.detailViewportHeight())}>
+                        {(line) => (
+                          <text fg={PALETTE.bodyText} wrapMode="none" selectable={false}>
+                            {line}
+                          </text>
+                        )}
+                      </For>
+                    </box>
+                    <box flexDirection="row" justifyContent="space-between" height={1} flexShrink={0}>
+                      <text fg={PALETTE.dimText} wrapMode="none" selectable={false}>
+                        {props.detailLines().length > 0
+                          ? props.copy.lineRange(
+                              start() + 1,
+                              Math.min(props.detailLines().length, start() + props.detailViewportHeight()),
+                              props.detailLines().length,
+                            )
+                          : props.copy.emptyContent}
+                      </text>
+                      <text fg={PALETTE.dimText} wrapMode="none" selectable={false}>
+                        {props.copy.scrollHintPaged}
+                      </text>
+                    </box>
+                  </>
+                )
+              })()}
             </Show>
           </box>
         )
@@ -244,7 +235,7 @@ export function TraceDetailPane(props: TraceDetailPaneProps) {
   )
 }
 
-export type TraceListPaneProps = {
+type TraceListPaneProps = {
   readonly copy: Messages
   readonly layout: () => TraceLayout
   readonly visibleEntries: () => readonly TraceEntry[]
@@ -308,8 +299,7 @@ export function TraceListPane(props: TraceListPaneProps) {
                   : " ".repeat(gutterW())
             const metricText = () => (showMetrics() ? formatEntryMetric(entry) : "")
             const pillText = ` ${roleLabel(entry.kind, t())} `
-            const pillSlotW = 8
-            const pillLead = " ".repeat(Math.max(0, pillSlotW - displayWidth(pillText)))
+            const pillLead = " ".repeat(Math.max(0, pillW - displayWidth(pillText)))
             const subPrefix = entry.kind === "subtool" ? "└ " : ""
             const rowBg = () =>
               isSelected()
@@ -325,12 +315,7 @@ export function TraceListPane(props: TraceListPaneProps) {
                 height={1}
                 flexShrink={0}
                 backgroundColor={rowBg()}
-                onMouseOver={() => {
-                  props.onHoverRow(globalIdx())
-                }}
-                onMouseOut={() => {
-                  if (props.hoveredRowIdx() === globalIdx()) props.onHoverRow(undefined)
-                }}
+                {...keyedHoverProps(globalIdx, props.hoveredRowIdx, props.onHoverRow)}
                 onMouseUp={(event: MouseEvent) => {
                   event.stopPropagation()
                   props.onSelectRow(globalIdx())

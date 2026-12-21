@@ -28,8 +28,8 @@ const registry = "https://registry.npmjs.org"
 /** 输入：命令名与参数；输出：可直接交给 Bun.spawn 的 argv。预期：Windows 经 cmd.exe。 */
 function argv(bin, args) {
   if (process.platform !== "win32") return [bin, ...args]
-  const quoted = args.map((arg) => (/\s/.test(arg) ? `"${arg}"` : arg))
-  return ["cmd.exe", "/d", "/s", "/c", [bin, ...quoted].join(" ")]
+  const quoted = [bin, ...args].map((arg) => (/\s/.test(arg) ? `"${arg}"` : arg))
+  return ["cmd.exe", "/d", "/s", "/c", quoted.join(" ")]
 }
 
 /** 输入：命令与工作目录；输出：stdout 文本。预期：非零退出直接抛错并带上 stderr。 */
@@ -136,25 +136,6 @@ try {
     /plugin failed/i,
   ]
 
-  let failure = null
-  let ready = false
-  const deadline = Date.now() + timeoutMs
-  while (Date.now() < deadline) {
-    const text = await harvest()
-    const hit = failures.find((pattern) => pattern.test(text))
-    if (hit !== undefined) {
-      failure = hit
-      break
-    }
-    if (text.includes("loading plugin") && tuiReady.test(text)) {
-      ready = true
-      break
-    }
-    await Bun.sleep(300)
-  }
-
-  const text = await harvest()
-
   /** 输入：无；输出：无。预期：结束 TUI 进程并关闭 pty。 */
   async function stop() {
     try {
@@ -166,7 +147,7 @@ try {
     } catch {
       // 进程可能已经退出
     }
-    await Bun.sleep(500)
+    await Promise.race([proc.exited.catch(() => undefined), Bun.sleep(1500)])
     try {
       proc.terminal?.close()
     } catch {
@@ -174,7 +155,28 @@ try {
     }
   }
 
-  await stop()
+  let failure = null
+  let ready = false
+  let text = ""
+  try {
+    const deadline = Date.now() + timeoutMs
+    while (Date.now() < deadline) {
+      const current = await harvest()
+      const hit = failures.find((pattern) => pattern.test(current))
+      if (hit !== undefined) {
+        failure = hit
+        break
+      }
+      if (current.includes("loading plugin") && tuiReady.test(current)) {
+        ready = true
+        break
+      }
+      await Bun.sleep(300)
+    }
+    text = await harvest()
+  } finally {
+    await stop()
+  }
 
   if (failure !== null || !ready) {
     const interesting = text
@@ -185,17 +187,16 @@ try {
     console.log(`plugin-load FAILED for ${key} (${failure ? `matched ${String(failure)}` : "timeout"})`)
     console.log(`---- interesting ----\n${interesting}`)
     console.log(`---- tail ----\n${text.slice(-4000)}`)
-    await cleanup()
-    process.exit(1)
+    process.exitCode = 1
+  } else {
+    console.log(`plugin-load ok: ${key}`)
+    for (const line of text.split(/\r?\n/)) {
+      if (/loading plugin|plugin=\S*\.tui/.test(line)) console.log(`  ${line.trim()}`)
+    }
   }
-
-  console.log(`plugin-load ok: ${key}`)
-  for (const line of text.split(/\r?\n/)) {
-    if (/loading plugin|plugin=\S*\.tui/.test(line)) console.log(`  ${line.trim()}`)
-  }
-  await cleanup()
 } catch (error) {
   console.error(`plugin-load error: ${error instanceof Error ? error.message : String(error)}`)
+  process.exitCode = 1
+} finally {
   await cleanup()
-  process.exit(1)
 }

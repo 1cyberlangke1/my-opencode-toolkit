@@ -2,26 +2,36 @@ import { describe, expect, it } from "vitest"
 
 import { globalRegistry, globalSerialRegistry, runSerial } from "../src/shared/serial.ts"
 
-/** 输入：毫秒；输出：等待 Promise。预期：只用于制造执行顺序。 */
-function delay(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms))
+function createDeferred<T = void>(): {
+  readonly promise: Promise<T>
+  readonly resolve: (value: T) => void
+} {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>((res) => {
+    resolve = res
+  })
+  return { promise, resolve }
 }
 
 describe("runSerial", () => {
   it("同一个键的任务按调用顺序执行", async () => {
     const registry = new Map<string, Promise<unknown>>()
     const order: number[] = []
+    const gate = createDeferred()
 
-    await Promise.all([
-      runSerial(registry, "ses_a", async () => {
-        await delay(10)
-        order.push(1)
-      }),
-      runSerial(registry, "ses_a", () => {
-        order.push(2)
-        return Promise.resolve()
-      }),
-    ])
+    const first = runSerial(registry, "ses_a", async () => {
+      await gate.promise
+      order.push(1)
+    })
+    const second = runSerial(registry, "ses_a", () => {
+      order.push(2)
+      return Promise.resolve()
+    })
+
+    await Promise.resolve()
+    expect(order).toEqual([])
+    gate.resolve()
+    await Promise.all([first, second])
 
     expect(order).toEqual([1, 2])
   })
@@ -38,17 +48,19 @@ describe("runSerial", () => {
   it("不同键互不阻塞", async () => {
     const registry = new Map<string, Promise<unknown>>()
     const order: string[] = []
+    const slowGate = createDeferred()
 
-    await Promise.all([
-      runSerial(registry, "slow", async () => {
-        await delay(10)
-        order.push("slow")
-      }),
-      runSerial(registry, "fast", () => {
-        order.push("fast")
-        return Promise.resolve()
-      }),
-    ])
+    const slow = runSerial(registry, "slow", async () => {
+      await slowGate.promise
+      order.push("slow")
+    })
+    await runSerial(registry, "fast", () => {
+      order.push("fast")
+      return Promise.resolve()
+    })
+    expect(order).toEqual(["fast"])
+    slowGate.resolve()
+    await slow
 
     expect(order).toEqual(["fast", "slow"])
   })
@@ -79,17 +91,24 @@ describe("runSerial", () => {
   })
 
   it("读改写包进同一个键时不丢更新", async () => {
-    // 模拟统计累加：读存档 → 等 IO → 写回。没有串行时三个任务都读到 0，最后只剩 3。
+    // 模拟统计累加：读存档 → 等异步 IO → 写回。没有串行时三个任务都读到 0，最后只剩 3。
     const registry = new Map<string, Promise<unknown>>()
     let stored: number | undefined
-    const add = (value: number) =>
+    const g1 = createDeferred()
+    const g2 = createDeferred()
+    const g3 = createDeferred()
+    const add = (value: number, gate: ReturnType<typeof createDeferred<void>>) =>
       runSerial(registry, "ses_a", async () => {
         const current = stored ?? 0
-        await delay(1)
+        await gate.promise
         stored = current + value
       })
 
-    await Promise.all([add(1), add(2), add(3)])
+    const tasks = [add(1, g1), add(2, g2), add(3, g3)]
+    g1.resolve()
+    g2.resolve()
+    g3.resolve()
+    await Promise.all(tasks)
 
     expect(stored).toBe(6)
   })

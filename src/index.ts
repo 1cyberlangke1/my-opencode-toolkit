@@ -28,7 +28,7 @@ export default Plugin.define({
 
   /**
    * 输入：OpenCode 注入的插件上下文。
-   * 输出：设置/面板 RPC、Goal、定时任务、通知，以及卸载回调。
+   * 输出：设置/面板 RPC、定时任务、通知，以及卸载回调。
    * 预期：统计 = 纯加法一本账。内存工作副本按会话合并刷盘，storage 仍是唯一共享账本；
    *       任何落盘累计先确认会话属于本实例 location（按实例缓存，moved/deleted 失效）。
    */
@@ -38,14 +38,12 @@ export default Plugin.define({
     // 子代理列表短缓存（1.5s）：面板连续刷新复用一页结果；只在会话生命周期事件（移动/删除/一轮终结）显式失效。
     const subagentCache = createSubagentListCache(ctx)
 
-    let emitPanelUpdated: (sessionID: string) => void = () => undefined
     // RPC 注册在后面；先用一个可替换的发射器，避免定时器回调早于 rpc 就绪。
     let emitToast: (kind: "cron" | "loop", sessionID: string) => void = () => undefined
     const scheduling = await registerScheduling(
       ctx,
       ctx.storage,
       roles,
-      () => Promise.resolve(false),
       (kind, sessionID) => {
         emitToast(kind, sessionID)
       },
@@ -60,19 +58,17 @@ export default Plugin.define({
 
     const directory = ctx.location.directory
     const configFiles = resolveConfigFiles(directory, undefined)
-    const selfSaveRef: { mark?: (filePath: string) => void } = {}
-    const sessionPrunerRef: {
-      runNow?: () => Promise<unknown>
-      nextRunAt?: () => number | undefined
-    } = {}
-    const pruneProgressRef: {
-      emit?: (progress: {
-        readonly done: number
-        readonly total: number
-        readonly deleted: number
-        readonly failed: number
-      }) => void
-    } = {}
+    let markSelfSaved: ((filePath: string) => void) | undefined = undefined
+    let sessionPrunerRunNow: (() => Promise<unknown>) | undefined = undefined
+    let sessionPrunerNextRunAt: (() => number | undefined) | undefined = undefined
+    let emitPruneProgress:
+      | ((progress: {
+          readonly done: number
+          readonly total: number
+          readonly deleted: number
+          readonly failed: number
+        }) => void)
+      | undefined = undefined
 
     const providerService = new ProviderService({
       listKnownModels: () => listKnownModels(ctx),
@@ -87,33 +83,29 @@ export default Plugin.define({
       subagents: subagentCache,
       providerService,
       onPruneProgress(progress) {
-        pruneProgressRef.emit?.(progress)
+        emitPruneProgress?.(progress)
       },
       getSessionPruneNextAt() {
-        return sessionPrunerRef.nextRunAt?.()
+        return sessionPrunerNextRunAt?.()
       },
       async onSettingsSaved(next, target) {
-        if (target !== undefined) selfSaveRef.mark?.(target)
+        if (target !== undefined) markSelfSaved?.(target)
         // 命令描述在注册时生成；语言变了必须重注册，否则 /cron /loop 一直显示旧语言。
         await scheduling.refreshCommands(next.lang).catch(() => undefined)
         // 在设置里开启自动清理后立即后台巡检一次，避免干等 6 小时周期。
         if (next.enabled && next.sessionCleanup.enabled) {
-          void sessionPrunerRef.runNow?.().catch(() => undefined)
+          void sessionPrunerRunNow?.().catch(() => undefined)
         }
       },
     })
-    pruneProgressRef.emit = (progress) => {
+    emitPruneProgress = (progress) => {
       void rpc.events.emit("sessionsPruneProgress", progress).catch(() => undefined)
     }
 
+    // 不再每次工具/步事件都作废子代理缓存——列表由 1.5s TTL 兜底，只在会话移动/删除/一轮终结（生命周期）时失效。
     const panelEmitter = createCoalescedPanelEmitter((sessionID) => {
       void rpc.events.emit("panelUpdated", { sessionID }).catch(() => undefined)
     })
-    emitPanelUpdated = (sessionID) => {
-      // 输入：会话 ID；输出：无。预期：不再每次工具/步事件都作废子代理缓存——
-      //       列表由 1.5s TTL 兜底，只在会话移动/删除/一轮终结（生命周期）时失效，见事件处理器。
-      panelEmitter.emit(sessionID)
-    }
     emitToast = (kind, sessionID) => {
       void rpc.events.emit("toast", { reason: "planSkipped", kind, sessionID }).catch(() => undefined)
     }
@@ -132,7 +124,7 @@ export default Plugin.define({
         }
       },
     })
-    selfSaveRef.mark = (filePath) => {
+    markSelfSaved = (filePath) => {
       watcher.markSelfSaved(filePath)
     }
 
@@ -161,8 +153,8 @@ export default Plugin.define({
       sessionApi: ctx.session,
       readSettings: () => loadSettings(ctx),
     })
-    sessionPrunerRef.runNow = () => sessionPruner.runNow()
-    sessionPrunerRef.nextRunAt = () => sessionPruner.nextRunAt()
+    sessionPrunerRunNow = () => sessionPruner.runNow()
+    sessionPrunerNextRunAt = () => sessionPruner.nextRunAt()
 
     // 提交共作者署名：自动识别当前模型与派出的子代理，在 OpenCode 执行 git commit 时注入 trailer。
     const commitAttribution = await createCommitAttribution({
@@ -180,17 +172,7 @@ export default Plugin.define({
     // 时间感知：step.ended 计数，满 N 步注入一条当前时间（resume:false 不触发新轮）。
     const timePulse = createTimePulse(ctx, roles, async () => {
       const settings = await loadSettings(ctx)
-      if (!settings.enabled) {
-        return {
-          enabled: false,
-          mode: "interval",
-          intervalSeconds: 300,
-          intervalSteps: 1,
-          format: "",
-          timezone: "",
-        }
-      }
-      return settings.time
+      return settings.enabled ? settings.time : { ...settings.time, enabled: false }
     })
 
     // 系统通知可能跑十几秒（PowerShell 探测）；必须在后台发，不能阻塞工具执行与事件分发。
@@ -210,9 +192,9 @@ export default Plugin.define({
       // 输入：刚执行的工具；输出：无。预期：只改内存工作副本，由 250ms 合并刷盘与回合终结/卸载刷盘落盘喵。
       await stats.recordTool(input.sessionID, input.tool)
       // 工具跑完、即将进入下一步处理工具结果时：触发时间检查（中途任务达标即注入）
-      await timePulse.trigger(input.sessionID)
+      await timePulse.trigger(input.sessionID).catch(() => undefined)
       // 工具刚执行完就通知侧栏刷新；合并窗口由 panelEmitter 控制，失败不影响工具结果。
-      emitPanelUpdated(input.sessionID)
+      panelEmitter.emit(input.sessionID)
     })
 
     // 新提问进来、即将启动新一轮时：触发时间检查（长聊天满步即在提问前注入）
@@ -221,7 +203,7 @@ export default Plugin.define({
       //       并行 stat 指纹未变时零重读，变了立刻重读，不必等短 TTL 硬过期。
       await loadSettingsFresh(ctx).catch(() => undefined)
       await subagentModelGuard.triggerPrompt(event.sessionID)
-      await timePulse.trigger(event.sessionID)
+      await timePulse.trigger(event.sessionID).catch(() => undefined)
     })
 
     const handlers: EventHandler[] = [
@@ -241,7 +223,7 @@ export default Plugin.define({
         // step 结束或失败后触发面板刷新，避免 TUI 读到旧状态。
         if (event.type === "session.step.ended" || event.type === "session.step.failed") {
           const sessionID = readEventSessionID(event)
-          if (sessionID !== undefined) emitPanelUpdated(sessionID)
+          if (sessionID !== undefined) panelEmitter.emit(sessionID)
         }
         return Promise.resolve()
       },
@@ -262,7 +244,7 @@ export default Plugin.define({
           // 长会话压缩后历史里的尾部白名单声明可能被摘要合并，重置追踪状态让下一轮 prompt 自动补发且不改写前缀缓存。
           subagentModelGuard.forget(sessionID)
           await stats.recordCompaction(sessionID)
-          emitPanelUpdated(sessionID)
+          panelEmitter.emit(sessionID)
           return
         }
         if (event.type === "session.deleted") {
@@ -270,6 +252,7 @@ export default Plugin.define({
           timePulse.forget(sessionID)
           roles.forget(sessionID)
           commitAttribution.forget(sessionID)
+          traceRecorder.forget(sessionID)
           forgetSessionOwnership(ctx, sessionID)
           panelEmitter.forget(sessionID)
           subagentCache.forget(sessionID)
@@ -295,7 +278,7 @@ export default Plugin.define({
     // 按会话串行、跨会话并行：每个 sessionID 一条链，后台排队分发，不再用全局单链把所有会话串成一队。
     // 输入：插件事件；输出：无。预期：同会话事件保序、异会话互不阻塞；单链失败不影响其他链（runSerial 语义）。
     const sessionChains = new Map<string, Promise<unknown>>()
-    void (async () => {
+    const eventLoop = (async () => {
       try {
         for await (const event of ctx.event.subscribe({
           signal: events.signal,
@@ -315,6 +298,7 @@ export default Plugin.define({
 
     return async () => {
       events.abort()
+      await eventLoop
       panelEmitter.dispose()
       await stats.dispose()
       subagentModelGuard.dispose()

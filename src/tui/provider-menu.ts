@@ -4,6 +4,7 @@
 
 import { defaultProviderIdFromName, defaultProviderNameFromUrl } from "../provider/matcher.ts"
 import type { CustomModelConfig, CustomProviderConfig } from "../provider/types.ts"
+import { errorMessage } from "../shared/json.ts"
 import { editProviderDialog } from "./provider-edit-dialog.ts"
 import type { ProviderMenuOptions } from "./provider-menu-types.ts"
 import { showUnifiedPrompt, showUnifiedSelect } from "./settings/sub-dialogs.tsx"
@@ -61,7 +62,7 @@ export async function openProviderMenu(opts: ProviderMenuOptions): Promise<void>
     }
   } catch (error) {
     context.ui.toast.show({
-      message: error instanceof Error ? error.message : String(error),
+      message: errorMessage(error),
       variant: "error",
     })
   }
@@ -87,31 +88,31 @@ export async function startAddProviderWizard(opts: ProviderMenuOptions): Promise
     placeholder: "sk-...",
     hint: text.menu.footerHintEditing,
   })
+  if (apiKey === undefined) return
 
   const derivedName = defaultProviderNameFromUrl(baseURL)
   const derivedID = defaultProviderIdFromName(derivedName)
 
   // 第一次创建自动从远端拉取并模糊匹配模型
   context.ui.toast.show({ message: text.provider.refetching, variant: "info" })
-  const fetchRes = await client.providerModelsFetch(
-    { baseURL, ...(apiKey && apiKey.trim().length > 0 ? { apiKey: apiKey.trim() } : {}) },
-    rpcOptions(),
-  )
-
   const modelsRecord: Record<string, CustomModelConfig> = {}
-  if (fetchRes.ok && fetchRes.models !== undefined) {
-    for (const m of fetchRes.models) {
-      modelsRecord[m.id] = m
+  try {
+    const fetchRes = await client.providerModelsFetch(
+      { baseURL, ...(apiKey && apiKey.trim().length > 0 ? { apiKey: apiKey.trim() } : {}) },
+      rpcOptions(),
+    )
+    if (fetchRes.ok && fetchRes.models !== undefined) {
+      for (const m of fetchRes.models) modelsRecord[m.id] = m
+      context.ui.toast.show({ message: text.provider.refetchSuccess(fetchRes.models.length), variant: "success" })
+    } else if (!fetchRes.ok) {
+      context.ui.toast.show({
+        message: `${text.provider.refetchFailed}: ${fetchRes.error ?? text.provider.unknownError}`,
+        variant: "warning",
+      })
     }
-    context.ui.toast.show({
-      message: text.provider.refetchSuccess(fetchRes.models.length),
-      variant: "success",
-    })
-  } else if (!fetchRes.ok && fetchRes.error !== undefined) {
-    context.ui.toast.show({
-      message: `${text.provider.refetchFailed}: ${fetchRes.error}`,
-      variant: "warning",
-    })
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : text.provider.unknownError
+    context.ui.toast.show({ message: `${text.provider.refetchFailed}: ${msg}`, variant: "warning" })
   }
 
   const draft: CustomProviderConfig = {
@@ -126,18 +127,25 @@ export async function startAddProviderWizard(opts: ProviderMenuOptions): Promise
   }
 
   // 首次添加拉取模型后立即自动保存入盘，保证数据即刻生效
-  const saveRes = await client.providerSave({ provider: draft }, rpcOptions())
-  if (saveRes.ok) {
-    context.ui.toast.show({
-      message: text.provider.saveSuccess(draft.name && draft.name.length > 0 ? draft.name : draft.id),
-      variant: "success",
-    })
-  } else {
-    context.ui.toast.show({
-      message: `${text.provider.saveFailed}: ${saveRes.error ?? text.provider.unknownError}`,
-      variant: "error",
-    })
+  let saved = false
+  try {
+    const saveRes = await client.providerSave({ provider: draft }, rpcOptions())
+    if (saveRes.ok) {
+      saved = true
+      context.ui.toast.show({
+        message: text.provider.saveSuccess(draft.name && draft.name.length > 0 ? draft.name : draft.id),
+        variant: "success",
+      })
+    } else {
+      context.ui.toast.show({
+        message: `${text.provider.saveFailed}: ${saveRes.error ?? text.provider.unknownError}`,
+        variant: "error",
+      })
+    }
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : text.provider.unknownError
+    context.ui.toast.show({ message: `${text.provider.saveFailed}: ${msg}`, variant: "error" })
   }
 
-  await editProviderDialog(opts, draft, true)
+  await editProviderDialog(opts, draft, !saved)
 }

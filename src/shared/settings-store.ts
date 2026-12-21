@@ -1,3 +1,4 @@
+import { setBounded } from "./bounded.ts"
 import { resolveConfigFiles } from "./config-paths.ts"
 import { isNotFound } from "./json.ts"
 import { diffConfig, nearestExistingConfig, readMergedConfig, writeConfigValues } from "./settings-file.ts"
@@ -5,7 +6,7 @@ import { statFingerprint } from "./settings-watcher.ts"
 import { normalizeSettings, type Settings } from "./settings.ts"
 
 /** 读取/写入设置需要的上下文。 */
-export type SettingsContext = {
+type SettingsContext = {
   readonly location?: { readonly directory?: string }
 }
 
@@ -67,28 +68,23 @@ function sameFingerprints(
   return true
 }
 
-/** 输入：缓存键 + 条目；输出：无。预期：刷新 LRU 顺序并维持容量上限。 */
-function setCacheEntry(key: string, entry: SettingsCacheEntry): void {
-  settingsCache.delete(key)
-  settingsCache.set(key, entry)
-  while (settingsCache.size > SETTINGS_CACHE_MAX) {
-    const oldest = settingsCache.keys().next().value
-    if (oldest === undefined) break
-    settingsCache.delete(oldest)
-  }
-}
+let cacheGeneration = 0
 
 /** 输入：无；输出：无；预期：测试或显式刷新时清空短缓存。 */
 export function clearSettingsCache(): void {
+  cacheGeneration += 1
   settingsCache.clear()
 }
 
 /** 输入：层路径 + 缓存键；输出：设置。预期：先取指纹再读文件，避免把新指纹配旧解析结果。 */
 async function readAndCache(paths: readonly string[], key: string): Promise<Settings> {
+  const generation = cacheGeneration
   const fingerprints = await fingerprintAll(paths)
   const merged = await readMergedConfig(paths)
   const value = normalizeSettings(merged.values)
-  setCacheEntry(key, { value, fingerprints, at: Date.now() })
+  if (generation === cacheGeneration) {
+    setBounded(settingsCache, key, { value, fingerprints, at: Date.now() }, SETTINGS_CACHE_MAX)
+  }
   return value
 }
 
@@ -150,11 +146,12 @@ export async function saveSettings(
   const target = await nearestExistingConfig(paths)
   if (target === undefined) throw new Error("no plugin config path")
   const merged = await readMergedConfig(paths)
+  const current = normalizeSettings(merged.values)
   const normalized = normalizeSettings(settings)
-  const patch = diffConfig(merged.values, { ...normalized })
-  if (patch === undefined) return target
+  const patch = diffConfig({ ...current }, { ...normalized })
+  if (patch === undefined) return undefined
   const result = await writeConfigValues(target, patch)
   if (!result.ok) throw new Error(result.error)
-  settingsCache.delete(cacheKey(paths))
+  clearSettingsCache()
   return target
 }

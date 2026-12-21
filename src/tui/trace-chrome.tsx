@@ -12,7 +12,7 @@ import { For, Show } from "solid-js"
 
 import type { Messages } from "../i18n/index.ts"
 import { fitSingleLine } from "../shared/display-width.ts"
-import { CloseButton, HoverButton, SearchBar } from "./settings/ui-primitives.tsx"
+import { CloseButton, HoverButton, keyedHoverProps, SearchBar } from "./settings/ui-primitives.tsx"
 import type { TraceTimelineMode } from "./trace-model.ts"
 import { padToWidth, PALETTE, type SwimlaneRun } from "./trace-theme.ts"
 
@@ -73,46 +73,45 @@ export function TraceToolbar(props: {
   readonly onSearchChange: (value: string) => void
 }) {
   const searchBoxWidth = () => Math.max(18, Math.min(34, Math.floor(props.innerWidth * 0.28)))
+  const toggleButtons = [
+    {
+      label: () => ` ${props.timelineMode === "duration" ? "[*]" : "[ ]"} ${props.copy.toolbarDuration} `,
+      active: () => props.timelineMode === "duration",
+      onPress: () => { props.onToggleTimelineMode() },
+    },
+    {
+      label: () => ` ${props.collapseTurns ? "[+]" : "[-]"} ${props.copy.toolbarTurns} `,
+      active: () => props.collapseTurns,
+      onPress: () => { props.onToggleTurns() },
+    },
+    {
+      label: () => ` ${props.collapseCalls ? "[+]" : "[-]"} ${props.copy.toolbarCalls} `,
+      active: () => props.collapseCalls,
+      onPress: () => { props.onToggleCalls() },
+    },
+    {
+      label: () => ` ${props.collapseSubCalls ? "[+]" : "[-]"} ${props.copy.toolbarSubCalls} `,
+      active: () => props.collapseSubCalls,
+      onPress: () => { props.onToggleSubCalls() },
+    },
+  ]
 
   return (
     <box flexDirection="row" justifyContent="space-between" height={1} width="100%" flexShrink={0}>
       <box flexDirection="row" gap={1} flexShrink={1}>
-        <HoverButton
-          context={props.context}
-          label={` ${props.timelineMode === "duration" ? "[*]" : "[ ]"} ${props.copy.toolbarDuration} `}
-          active={props.timelineMode === "duration"}
-          idleBg={PALETTE.panelBg}
-          hoverBg={PALETTE.hoverBg}
-          activeBg={PALETTE.accentBg}
-          onPress={props.onToggleTimelineMode}
-        />
-        <HoverButton
-          context={props.context}
-          label={` ${props.collapseTurns ? "[+]" : "[-]"} ${props.copy.toolbarTurns} `}
-          active={props.collapseTurns}
-          idleBg={PALETTE.panelBg}
-          hoverBg={PALETTE.hoverBg}
-          activeBg={PALETTE.accentBg}
-          onPress={props.onToggleTurns}
-        />
-        <HoverButton
-          context={props.context}
-          label={` ${props.collapseCalls ? "[+]" : "[-]"} ${props.copy.toolbarCalls} `}
-          active={props.collapseCalls}
-          idleBg={PALETTE.panelBg}
-          hoverBg={PALETTE.hoverBg}
-          activeBg={PALETTE.accentBg}
-          onPress={props.onToggleCalls}
-        />
-        <HoverButton
-          context={props.context}
-          label={` ${props.collapseSubCalls ? "[+]" : "[-]"} ${props.copy.toolbarSubCalls} `}
-          active={props.collapseSubCalls}
-          idleBg={PALETTE.panelBg}
-          hoverBg={PALETTE.hoverBg}
-          activeBg={PALETTE.accentBg}
-          onPress={props.onToggleSubCalls}
-        />
+        <For each={toggleButtons}>
+          {(btn) => (
+            <HoverButton
+              context={props.context}
+              label={btn.label()}
+              active={btn.active()}
+              idleBg={PALETTE.panelBg}
+              hoverBg={PALETTE.hoverBg}
+              activeBg={PALETTE.accentBg}
+              onPress={btn.onPress}
+            />
+          )}
+        </For>
         <Show when={props.canRefresh && props.innerWidth >= 84}>
           <HoverButton
             context={props.context}
@@ -173,14 +172,7 @@ export function TraceSwimlaneBar(props: {
                     selectable={false}
                     {...(run.entryIndex !== undefined
                       ? {
-                          onMouseOver: () => {
-                            props.onHoverEntry(run.entryIndex)
-                          },
-                          onMouseOut: () => {
-                            if (props.hoveredEntry === run.entryIndex) {
-                              props.onHoverEntry(undefined)
-                            }
-                          },
+                          ...keyedHoverProps(run.entryIndex, () => props.hoveredEntry, props.onHoverEntry),
                           onMouseUp: (event: MouseEvent) => {
                             event.stopPropagation()
                             if (run.entryIndex !== undefined) props.onSelectEntry(run.entryIndex)

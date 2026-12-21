@@ -49,7 +49,7 @@ describe("notifier", () => {
     const { sent, send } = makeSender()
     const notifier = createNotifier({ ctx: fakeCtx(), settings: makeStore(), roles: mainRoles, send })
 
-    await notifier.handle({ type: "session.idle", data: { sessionID: SESSION } })
+    await notifier.handle({ type: "session.execution.succeeded", data: { sessionID: SESSION } })
 
     expect(sent).toEqual([["OpenCode · My Session", "Task completed"]])
   })
@@ -59,13 +59,13 @@ describe("notifier", () => {
     let now = 1000
     const notifier = createNotifier({ ctx: fakeCtx(), settings: makeStore(), roles: mainRoles, send, now: () => now })
 
-    await notifier.handle({ type: "session.idle", data: { sessionID: SESSION } })
+    await notifier.handle({ type: "session.execution.succeeded", data: { sessionID: SESSION } })
     now += 500
-    await notifier.handle({ type: "session.idle", data: { sessionID: SESSION } })
+    await notifier.handle({ type: "session.execution.succeeded", data: { sessionID: SESSION } })
     expect(sent).toHaveLength(1)
 
     now += 1000
-    await notifier.handle({ type: "session.idle", data: { sessionID: SESSION } })
+    await notifier.handle({ type: "session.execution.succeeded", data: { sessionID: SESSION } })
     expect(sent).toHaveLength(2)
   })
 
@@ -100,7 +100,7 @@ describe("notifier", () => {
     const notifier = createNotifier({ ctx: fakeCtx(), settings: makeStore(), roles: mainRoles, send })
 
     await notifier.handle({ type: "session.execution.succeeded", data: { sessionID: SESSION } })
-    await notifier.handle({ type: "session.idle", data: { sessionID: SESSION } })
+    await notifier.handle({ type: "session.execution.succeeded", data: { sessionID: SESSION } })
     expect(sent).toHaveLength(1)
   })
 
@@ -120,8 +120,8 @@ describe("notifier", () => {
       send: second.send,
     })
 
-    await owner.handle({ type: "session.idle", data: { sessionID: SESSION } })
-    await other.handle({ type: "session.idle", data: { sessionID: SESSION } })
+    await owner.handle({ type: "session.execution.succeeded", data: { sessionID: SESSION } })
+    await other.handle({ type: "session.execution.succeeded", data: { sessionID: SESSION } })
 
     expect(first.sent).toHaveLength(1)
     expect(second.sent).toHaveLength(0)
@@ -135,7 +135,7 @@ describe("notifier", () => {
     ]
     const notifier = createNotifier({ ctx: fakeCtx("会话", messages), settings: makeStore(), roles: mainRoles, send })
 
-    await notifier.handle({ type: "session.idle", data: { sessionID: SESSION } })
+    await notifier.handle({ type: "session.execution.succeeded", data: { sessionID: SESSION } })
 
     const body = sent[0]?.[1] ?? ""
     expect(body).toContain("Task completed")
@@ -149,14 +149,14 @@ describe("notifier", () => {
       { type: "user", text: "真实问题" },
       { type: "assistant", content: [{ type: "text", text: "回答" }] },
       {
-        type: "user",
+        type: "synthetic",
         text: "Continue working toward the active thread goal.",
         metadata: { cronContinuation: true },
       },
     ]
     const notifier = createNotifier({ ctx: fakeCtx("会话", messages), settings: makeStore(), roles: mainRoles, send })
 
-    await notifier.handle({ type: "session.idle", data: { sessionID: SESSION } })
+    await notifier.handle({ type: "session.execution.succeeded", data: { sessionID: SESSION } })
 
     const body = sent[0]?.[1] ?? ""
     expect(body).toContain("User: 真实问题")
@@ -168,7 +168,7 @@ describe("notifier", () => {
     const settings: Settings = { ...DEFAULT_SETTINGS, notification: { ...DEFAULT_SETTINGS.notification, enabled: false } }
     const notifier = createNotifier({ ctx: fakeCtx(), settings: makeStore(settings), roles: mainRoles, send })
 
-    await notifier.handle({ type: "session.idle", data: { sessionID: SESSION } })
+    await notifier.handle({ type: "session.execution.succeeded", data: { sessionID: SESSION } })
     expect(sent).toHaveLength(0)
   })
 
@@ -177,7 +177,7 @@ describe("notifier", () => {
     const settings: Settings = { ...DEFAULT_SETTINGS, notification: { ...DEFAULT_SETTINGS.notification, onComplete: false } }
     const notifier = createNotifier({ ctx: fakeCtx(), settings: makeStore(settings), roles: mainRoles, send })
 
-    await notifier.handle({ type: "session.idle", data: { sessionID: SESSION } })
+    await notifier.handle({ type: "session.execution.succeeded", data: { sessionID: SESSION } })
     expect(sent).toHaveLength(0)
   })
 
@@ -190,7 +190,7 @@ describe("notifier", () => {
       send,
     })
 
-    await notifier.handle({ type: "session.idle", data: { sessionID: SESSION } })
+    await notifier.handle({ type: "session.execution.succeeded", data: { sessionID: SESSION } })
     expect(sent).toHaveLength(0)
   })
 
@@ -232,7 +232,7 @@ describe("notifier", () => {
     const settings: Settings = { ...DEFAULT_SETTINGS, lang: "zh" }
     const notifier = createNotifier({ ctx: fakeCtx("会话"), settings: makeStore(settings), roles: mainRoles, send })
 
-    await notifier.handle({ type: "session.idle", data: { sessionID: SESSION } })
+    await notifier.handle({ type: "session.execution.succeeded", data: { sessionID: SESSION } })
     expect(sent).toEqual([["OpenCode · 会话", "任务完成"]])
   })
 
@@ -244,7 +244,7 @@ describe("notifier", () => {
       send: () => Promise.reject(new Error("boom")),
     })
 
-    await expect(notifier.handle({ type: "session.idle", data: { sessionID: SESSION } })).resolves.toBeUndefined()
+    await expect(notifier.handle({ type: "session.execution.succeeded", data: { sessionID: SESSION } })).resolves.toBeUndefined()
   })
 
   it("读不到会话时不发通知，避免多实例重复弹窗", async () => {
@@ -258,7 +258,7 @@ describe("notifier", () => {
     } as unknown as Plugin.Context
     const notifier = createNotifier({ ctx, settings: makeStore(), roles: mainRoles, send })
 
-    await notifier.handle({ type: "session.idle", data: { sessionID: SESSION } })
+    await notifier.handle({ type: "session.execution.succeeded", data: { sessionID: SESSION } })
 
     expect(sent).toHaveLength(0)
   })

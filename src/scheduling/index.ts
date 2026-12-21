@@ -34,7 +34,6 @@ export async function registerScheduling(
   ctx: Plugin.Context,
   store: ScannableStore,
   roles: SessionRoles,
-  shouldDefer: (sessionID: string) => Promise<boolean>,
   notifySkipped?: (kind: "cron" | "loop", sessionID: string) => void,
 ): Promise<SchedulingHandle> {
   // durable 任务记录创建时的 location；读取时按目录 + workspaceID 过滤，
@@ -63,7 +62,6 @@ export async function registerScheduling(
   const scheduler = createLoopScheduler({
     ctx,
     roles,
-    shouldDefer,
     ...(notifySkipped === undefined ? {} : { notifySkipped }),
     enabled: isEnabled,
     locateSession: (sessionID) => locateSession(ctx, sessionID),
@@ -72,18 +70,15 @@ export async function registerScheduling(
     ctx,
     store: jobs,
     roles,
-    shouldDefer,
     ...(notifySkipped === undefined ? {} : { notifySkipped }),
     enabled: isEnabled,
     locateSession: (sessionID) => locateSession(ctx, sessionID),
   })
   continuation.armTimers()
 
-  const armTimersCallback = (): void => {
-    continuation.armTimers()
-  }
-  const tools = await registerSchedulingTools(ctx, jobs, scheduler, roles, armTimersCallback)
-  const commands = await registerSchedulingCommands(ctx, jobs, scheduler, roles, armTimersCallback)
+  const armTimers = (): void => { continuation.armTimers() }
+  const tools = await registerSchedulingTools(ctx, jobs, scheduler, roles, armTimers)
+  const commands = await registerSchedulingCommands(ctx, jobs, scheduler, roles, armTimers)
 
   return {
     jobs,

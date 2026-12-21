@@ -1,5 +1,5 @@
 import type { Context } from "@opencode/plugin/tui/context"
-import { Index, Show, createMemo, onCleanup } from "solid-js"
+import { Index, Show, createMemo } from "solid-js"
 
 import type { Messages } from "../i18n/index.ts"
 import type { PanelData } from "../shared/rpc.ts"
@@ -7,7 +7,7 @@ import type { Settings } from "../shared/settings.ts"
 import { useBillingFooterParts } from "./billing.tsx"
 import { hitRateColor } from "./color.ts"
 import { formatTokens } from "./format.ts"
-import { createTuiRuntime, type TuiRuntime } from "./panel-cache.ts"
+import { useOrCreateTuiRuntime, type TuiRuntime } from "./panel-cache.ts"
 
 /**
  * 输入：TUI 上下文 + 会话 ID + 设置访问器 + 文案访问器。
@@ -27,18 +27,7 @@ export function ContextStats(props: {
   /** 是否将计费守护底栏片段拼入同一段文本流（默认关，插件底栏槽开启）。 */
   readonly includeBilling?: boolean
 }) {
-  const runtime =
-    props.runtime ??
-    createTuiRuntime({
-      context: props.context,
-      sessionID: props.sessionID,
-      ...(props.readPanel === undefined ? {} : { readPanel: props.readPanel }),
-    })
-  if (props.runtime === undefined) {
-    onCleanup(() => {
-      runtime.dispose()
-    })
-  }
+  const runtime = useOrCreateTuiRuntime(props)
   const panel = runtime.panel
   const billingParts = props.includeBilling
     ? useBillingFooterParts({

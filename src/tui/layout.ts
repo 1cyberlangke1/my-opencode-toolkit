@@ -37,3 +37,26 @@ export function capList<T>(items: readonly T[], max: number): { readonly visible
 export function moreLabel(hidden: number, format: (count: number) => string = (count) => `+${String(count)} more`): string {
   return hidden > 0 ? format(hidden) : ""
 }
+
+/**
+ * 输入：目标光标、当前窗口偏移、列表总数与视口行数。
+ * 输出：保证光标落在可见窗口内的新偏移量。
+ */
+/** 输入：当前偏移、步长、总行数、视口行数；输出：夹紧后的新滚动偏移。 */
+export function stepScrollOffset(offset: number, delta: number, total: number, viewportSize: number): number {
+  const maxOffset = Math.max(0, total - viewportSize)
+  return Math.max(0, Math.min(maxOffset, offset + delta))
+}
+
+export function clampViewportOffset(
+  cursor: number,
+  offset: number,
+  total: number,
+  viewportSize: number,
+): number {
+  const maxOffset = Math.max(0, total - viewportSize)
+  let next = Math.max(0, Math.min(offset, maxOffset))
+  if (cursor < next) next = cursor
+  else if (cursor >= next + viewportSize) next = cursor - viewportSize + 1
+  return Math.max(0, Math.min(next, maxOffset))
+}

@@ -75,8 +75,14 @@ export function createStoreLoader(deps: StoreLoadDeps): StoreLoader {
             }
           } else if (instanceLocation !== undefined) {
             // 没有权威位置时按存档过滤；旧数据缺字段时放行，保证旧存档可读。
-            if (stored.directory !== undefined && stored.directory !== instanceLocation.directory) continue
-            if (stored.workspaceID !== undefined && stored.workspaceID !== instanceLocation.workspaceID) continue
+            // 别的 location 的条目只跳过内存加载，必须留在 kept 中以免写回误删。
+            if (
+              (stored.directory !== undefined && stored.directory !== instanceLocation.directory) ||
+              (stored.workspaceID !== undefined && stored.workspaceID !== instanceLocation.workspaceID)
+            ) {
+              kept.push(stored)
+              continue
+            }
           }
           // 算不出下一次的任务不会再触发；one-shot 过点也不补跑，避免重启后把同一次触发算成下一次。
           const job = toRuntime(stored, false)
@@ -84,8 +90,34 @@ export function createStoreLoader(deps: StoreLoadDeps): StoreLoader {
           jobs.set(job.id, job)
           kept.push(stored)
         }
-        // 过期/损坏/位置变化的条目必须写回：否则 key 只增不减，move 后仍绑定旧位置。
-        if (changed || kept.length !== rawJobs.length) await writeStored(store, sessionID, kept)
+        // 过期/损坏/位置变化的条目必须写回：在串行锁内重读最新列表再重算，避免复活已删任务或覆盖并发更新。
+        if (changed || kept.length !== rawJobs.length) {
+          await runSerial(writeChains, scheduleKey(sessionID), async () => {
+            const latest = await readStored(store, sessionID)
+            const next: StoredJob[] = []
+            for (const item of latest) {
+              let current = item
+              if (authoritative !== undefined) {
+                if (
+                  current.directory !== authoritative.directory ||
+                  current.workspaceID !== authoritative.workspaceID
+                ) {
+                  current = relocateStored(current, authoritative)
+                }
+              } else if (instanceLocation !== undefined) {
+                if (
+                  (current.directory !== undefined && current.directory !== instanceLocation.directory) ||
+                  (current.workspaceID !== undefined && current.workspaceID !== instanceLocation.workspaceID)
+                ) {
+                  next.push(current)
+                  continue
+                }
+              }
+              if (toRuntime(current, false) !== null) next.push(current)
+            }
+            await writeStored(store, sessionID, next)
+          })
+        }
       }, 100, LOAD_CONCURRENCY)
     },
 

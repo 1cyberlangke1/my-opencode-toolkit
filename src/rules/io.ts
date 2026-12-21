@@ -8,6 +8,7 @@
 
 import { spawn } from "node:child_process"
 import { existsSync } from "node:fs"
+import { readFile } from "node:fs/promises"
 import { basename, dirname, join, resolve } from "node:path"
 
 import { writeTextAtomic } from "../shared/atomic-write.ts"
@@ -38,24 +39,44 @@ const TERMINAL_EDITORS = new Set([
 ])
 
 /** 原子保存规则文件（允许创建不存在的父目录，自动校验路径安全边界）。 */
+function validateLocalRulePath(
+  workspaceDir: string,
+  targetPath: string,
+  remoteError: string,
+  env: NodeJS.ProcessEnv,
+): { readonly ok: true; readonly abs: string } | { readonly ok: false; readonly error: string } {
+  if (/^https?:\/\//i.test(targetPath.trim())) {
+    return { ok: false, error: remoteError }
+  }
+  const abs = resolve(targetPath)
+  if (!isAllowedRulePath(abs, workspaceDir, env)) {
+    return { ok: false, error: `Path outside allowed rule directories: ${abs}` }
+  }
+  return { ok: true, abs }
+}
+
 export async function saveRuleFile(
   workspaceDir: string,
   targetPath: string,
   content: string,
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<RuleSaveResult> {
-  if (/^https?:\/\//i.test(targetPath.trim())) {
-    return { ok: false, error: "Remote URL instructions are read-only." }
+  const checked = validateLocalRulePath(workspaceDir, targetPath, "Remote URL instructions are read-only.", env)
+  if (!checked.ok) return checked
+  const { abs } = checked
+  let unchanged = false
+  try {
+    unchanged = (await readFile(abs, "utf8")) === content
+  } catch {
+    // 文件不存在或不可读时继续走原子写入流程。
   }
-  const abs = resolve(targetPath)
-  if (!isAllowedRulePath(abs, workspaceDir, env)) {
-    return { ok: false, error: `Path outside allowed rule directories: ${abs}` }
+  if (!unchanged) {
+    const written = await writeTextAtomic(abs, content)
+    if (!written.ok) return { ok: false, error: written.error }
   }
-  const written = await writeTextAtomic(abs, content)
-  if (!written.ok) return { ok: false, error: written.error }
 
   const projectRoot = findProjectRoot(workspaceDir)
-  const globalDir = globalConfigDirectory()
+  const globalDir = globalConfigDirectory(env)
   const home = resolvedHome(env)
   const scope: RuleScope =
     isWithinDirectory(abs, globalDir) || isWithinDirectory(abs, join(home, ".claude"))
@@ -101,11 +122,6 @@ export function splitEditorCommand(raw: string): readonly string[] {
   return tokens
 }
 
-function editorBaseName(bin: string): string {
-  const base = basename(bin).toLowerCase()
-  return base.replace(/\.(exe|cmd|bat|com)$/i, "")
-}
-
 /** 解析应启动的外部编辑器命令及参数；拦截纯终端编辑器避免破坏 TUI。 */
 export function resolveExternalEditorCommand(
   configuredCommand?: string,
@@ -121,7 +137,7 @@ export function resolveExternalEditorCommand(
     const parts = splitEditorCommand(raw)
     const bin = parts[0]
     if (bin !== undefined && bin.length > 0) {
-      const base = editorBaseName(bin)
+      const base = basename(bin).toLowerCase().replace(/\.(exe|cmd|bat|com)$/i, "")
       if (TERMINAL_EDITORS.has(base)) {
         return {
           ok: false,
@@ -144,13 +160,14 @@ export async function openRuleInExternalEditor(
   configuredCommand?: string,
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<RuleOpenExternalResult> {
-  if (/^https?:\/\//i.test(targetPath.trim())) {
-    return { ok: false, error: "Remote URL instructions cannot be opened as local files." }
-  }
-  const abs = resolve(targetPath)
-  if (!isAllowedRulePath(abs, workspaceDir, env)) {
-    return { ok: false, error: `Path outside allowed rule directories: ${abs}` }
-  }
+  const checked = validateLocalRulePath(
+    workspaceDir,
+    targetPath,
+    "Remote URL instructions cannot be opened as local files.",
+    env,
+  )
+  if (!checked.ok) return checked
+  const { abs } = checked
   if (!existsSync(abs)) {
     return { ok: false, error: `File does not exist yet: ${abs}` }
   }
@@ -160,9 +177,14 @@ export async function openRuleInExternalEditor(
 
   return new Promise((resolvePromise) => {
     let settled = false
+    let timer: ReturnType<typeof setTimeout> | undefined
     const finish = (res: RuleOpenExternalResult): void => {
       if (settled) return
       settled = true
+      if (timer !== undefined) {
+        clearTimeout(timer)
+        timer = undefined
+      }
       resolvePromise(res)
     }
     try {
@@ -175,7 +197,7 @@ export async function openRuleInExternalEditor(
         finish({ ok: false, error: errorMessage(err) })
       })
       child.unref()
-      setTimeout(() => {
+      timer = setTimeout(() => {
         finish({ ok: true, editor: resolved.bin })
       }, 60)
     } catch (err) {

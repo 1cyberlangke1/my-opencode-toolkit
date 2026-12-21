@@ -322,6 +322,7 @@ describe("stats store", () => {
     const tracker = createStatsTracker(trackerCtx)
     await tracker.recordStep(SESSION, { input: 200_000, output: 500, cached: 50_000 })
     await tracker.recordCompaction(SESSION)
+    await tracker.flushAll()
     const saved = await loadStats(store, SESSION)
     expect(saved?.steps).toBe(1)
     expect(saved?.input).toBe(200_000)

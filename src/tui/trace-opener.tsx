@@ -9,7 +9,9 @@
 import type { Context } from "@opencode/plugin/tui/context"
 
 import type { Messages } from "../i18n/index.ts"
+import { errorMessage } from "../shared/json.ts"
 import type { ContextTraceData } from "../shared/rpc-trace.ts"
+import { openOverlayDialog } from "./settings/dialog-shell.tsx"
 import { TraceDialogView } from "./trace-dialog.tsx"
 import { PALETTE } from "./trace-theme.ts"
 
@@ -22,7 +24,16 @@ export async function openTraceDialog(args: {
   readonly copy: () => Messages
   readonly loadTrace: () => Promise<ContextTraceData | undefined>
 }): Promise<void> {
-  const data = await args.loadTrace()
+  let data: ContextTraceData | undefined
+  try {
+    data = await args.loadTrace()
+  } catch (error) {
+    args.context.ui.toast.show({
+      message: errorMessage(error),
+      variant: "error",
+    })
+    return
+  }
   if (data === undefined) {
     args.context.ui.toast.show({
       message: args.copy().trace.noSession,
@@ -31,59 +42,10 @@ export async function openTraceDialog(args: {
     return
   }
 
-  if (typeof args.context.ui.slot === "function") {
-    return new Promise<void>((resolve) => {
-      let settled = false
-      const close = (): void => {
-        if (settled) return
-        settled = true
-        setTimeout(() => {
-          dispose()
-          resolve()
-        }, 0)
-      }
-
-      const dispose = args.context.ui.slot({
-        append: "app",
-        render: () => (
-          <box
-            position="absolute"
-            top={0}
-            left={0}
-            width="100%"
-            height="100%"
-            zIndex={100}
-            justifyContent="center"
-            alignItems="center"
-            backgroundColor={PALETTE.backdropBg}
-            onMouseUp={close}
-          >
-            <TraceDialogView
-              context={args.context}
-              copy={args.copy()}
-              data={data}
-              onRefresh={args.loadTrace}
-              onClose={close}
-            />
-          </box>
-        ),
-      })
-    })
-  }
-
-  return new Promise<void>((resolve) => {
-    let settled = false
-    const close = (): void => {
-      if (settled) return
-      settled = true
-      setTimeout(() => {
-        args.context.ui.dialog.clear()
-        resolve()
-      }, 0)
-    }
-
-    args.context.ui.dialog.show(
-      () => (
+  return openOverlayDialog(
+    args.context,
+    (close, isSlot) => {
+      const view = (
         <TraceDialogView
           context={args.context}
           copy={args.copy()}
@@ -91,13 +53,25 @@ export async function openTraceDialog(args: {
           onRefresh={args.loadTrace}
           onClose={close}
         />
-      ),
-      () => {
-        if (settled) return
-        settled = true
-        resolve()
-      },
-    )
-    args.context.ui.dialog.set({ size: "xlarge", centered: true })
-  })
+      )
+      if (!isSlot) return view
+      return (
+        <box
+          position="absolute"
+          top={0}
+          left={0}
+          width="100%"
+          height="100%"
+          zIndex={100}
+          justifyContent="center"
+          alignItems="center"
+          backgroundColor={PALETTE.backdropBg}
+          onMouseUp={close}
+        >
+          {view}
+        </box>
+      )
+    },
+    { dialogSize: "xlarge", centered: true },
+  )
 }

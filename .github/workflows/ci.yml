@@ -25,6 +25,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -48,6 +49,7 @@ jobs:
   # 与 check 并行起跑：公开仓库并发免费，不再干等三平台 check 结束才验插件加载。
   plugin-load:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -97,6 +99,7 @@ jobs:
               bun scripts/e2e-time.mjs
               bun scripts/e2e-settings-sync.mjs
               bun scripts/e2e-sessions.mjs
+              bun scripts/e2e-commit-attribution.mjs
           - shard: subagent-guard
             run: |
               bun scripts/e2e-subagent-model-guard.mjs

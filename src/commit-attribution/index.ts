@@ -5,7 +5,10 @@ import {
   type CoauthorContext,
   type CommitAttributionSettings,
 } from "../shared/coauthor.ts"
-import { asRecord } from "../shared/json.ts"
+import { setBounded } from "../shared/bounded.ts"
+import { asRecord, firstNonEmptyString } from "../shared/json.ts"
+
+const MAX_PENDING_CALLS = 512
 import { rewriteGitCommitCommand } from "./git-command.ts"
 import { AttributionTracker, parseModelOverride, type SessionModel, type SubagentDispatch } from "./tracker.ts"
 
@@ -44,9 +47,6 @@ export type ToolAfterEvent = {
 /** 提交署名功能句柄。 */
 export type CommitAttribution = {
   readonly tracker: AttributionTracker
-  handleModelRequest(event: ModelRequestEvent): void
-  handleToolBefore(event: ToolBeforeEvent): Promise<void>
-  handleToolAfter(event: ToolAfterEvent): void
   /** 输入：会话 ID；输出：无。预期：清理该会话的模型与待署名子代理，不碰其他会话。 */
   forget(sessionID: string): void
   dispose(): Promise<void>
@@ -132,10 +132,15 @@ export async function createCommitAttribution(args: {
       ...(childSessionID === undefined ? {} : { childSessionID }),
       ...(modelOverride === undefined ? {} : { modelOverride }),
     })
-    pendingSubagentCalls.set(callKey(event.sessionID, event.id), {
-      parentSessionID: event.sessionID,
-      dispatchID,
-    })
+    setBounded(
+      pendingSubagentCalls,
+      callKey(event.sessionID, event.id),
+      {
+        parentSessionID: event.sessionID,
+        dispatchID,
+      },
+      MAX_PENDING_CALLS,
+    )
   }
 
   /** 输入：shell 工具调用前事件；输出：无。预期：识别 git commit 并注入共作者 trailer。 */
@@ -167,10 +172,12 @@ export async function createCommitAttribution(args: {
 
     const pending = tracker.pendingSubagents(event.sessionID)
     const subagentContexts: CoauthorContext[] = []
+    const attributedDispatchIDs: number[] = []
     if (settings.subagentEnabled) {
       for (const entry of pending) {
         const resolved = await resolveSubagentModel(ctx, tracker, entry, mainModel)
         if (resolved === undefined) continue
+        attributedDispatchIDs.push(entry.id)
         subagentContexts.push({
           modelID: resolved.modelID,
           providerID: resolved.providerID,
@@ -190,11 +197,16 @@ export async function createCommitAttribution(args: {
     if (!rewritten.changed) return
 
     replaceCommand(event, input, rewritten.command)
-    if (pending.length > 0) {
-      pendingCommits.set(callKey(event.sessionID, event.id), {
-        sessionID: event.sessionID,
-        dispatchIDs: pending.map((entry) => entry.id),
-      })
+    if (attributedDispatchIDs.length > 0) {
+      setBounded(
+        pendingCommits,
+        callKey(event.sessionID, event.id),
+        {
+          sessionID: event.sessionID,
+          dispatchIDs: attributedDispatchIDs,
+        },
+        MAX_PENDING_CALLS,
+      )
     }
   }
 
@@ -216,7 +228,7 @@ export async function createCommitAttribution(args: {
     if (subagentCall !== undefined) {
       pendingSubagentCalls.delete(key)
       if (event.status === "error") {
-        tracker.removeSubagent(subagentCall.parentSessionID, subagentCall.dispatchID)
+        tracker.removeSubagents(subagentCall.parentSessionID, [subagentCall.dispatchID])
       } else {
         const childSessionID = readChildSessionID(event.result)
         if (childSessionID !== undefined) {
@@ -255,9 +267,6 @@ export async function createCommitAttribution(args: {
 
   return {
     tracker,
-    handleModelRequest,
-    handleToolBefore,
-    handleToolAfter,
     forget,
     async dispose() {
       await Promise.all([modelRegistration.dispose(), beforeRegistration.dispose(), afterRegistration.dispose()])
@@ -275,16 +284,6 @@ function toolArgs(input: unknown): Record<string, unknown> | undefined {
   return nested !== undefined && TOP_LEVEL_TOOL_KEYS.every((key) => record[key] === undefined)
     ? nested
     : record
-}
-
-/** 输入：任意值列表；输出：第一个非空字符串（已 trim）。 */
-function firstNonEmptyString(...values: readonly unknown[]): string | undefined {
-  for (const value of values) {
-    if (typeof value !== "string") continue
-    const trimmed = value.trim()
-    if (trimmed.length > 0) return trimmed
-  }
-  return undefined
 }
 
 /** 输入：记录字段；输出：非空字符串或 undefined。 */

@@ -25,21 +25,13 @@ export function clearTimeFormatterCache(): void {
 }
 
 /**
- * 输入：IANA 时区（空串 = 宿主时区）。
- * 输出：缓存键。
- * 预期：宿主时区的键包含 `TZ` 环境变量，运行期改 `TZ` 时不会误用旧格式化器。
- */
-function formatterKey(timezone: string): string {
-  return timezone.length > 0 ? timezone : `\u0000host:${process.env["TZ"] ?? ""}`
-}
-
-/**
  * 输入：IANA 时区。
  * 输出：该时区对应的 `Intl.DateTimeFormat`。
  * 预期：同一步骤只构造一次并被缓存；非法时区仍抛 RangeError，且不缓存失败结果。
  */
 function formatterFor(timezone: string): Intl.DateTimeFormat {
-  const key = formatterKey(timezone)
+  // 宿主时区的键包含 `TZ` 环境变量，运行期改 `TZ` 时不会误用旧格式化器。
+  const key = timezone.length > 0 ? timezone : `\u0000host:${process.env["TZ"] ?? ""}`
   const cached = formatterCache.get(key)
   if (cached !== undefined) return cached
   const options: Intl.DateTimeFormatOptions = timezone.length > 0 ? { timeZone: timezone } : {}
@@ -63,44 +55,22 @@ function formatterFor(timezone: string): Intl.DateTimeFormat {
  * 预期：token 映射 YYYY→年 MM→月 DD→日 HH→时 mm→分 ss→秒，其余字符原样保留；
  *       无效时区直接抛 RangeError，由调用方决定是否回落（本函数不吞）。
  */
+const FORMAT_TOKEN_RE = /YYYY|MM|DD|HH|mm|ss/g
+
 export function formatTime(at: Date, format: string, timezone: string): string {
   const parts = formatterFor(timezone).formatToParts(at)
-  let year = ""
-  let month = ""
-  let day = ""
-  let hour = ""
-  let minute = ""
-  let second = ""
+  const map: Record<string, string> = {}
   for (const part of parts) {
-    switch (part.type) {
-      case "year":
-        year = part.value
-        break
-      case "month":
-        month = part.value
-        break
-      case "day":
-        day = part.value
-        break
-      case "hour":
-        // 12 小时制下 hour 可能是 "24"（某些 ICU 的午夜），统一映射成 "00"。
-        hour = part.value === "24" ? "00" : part.value
-        break
-      case "minute":
-        minute = part.value
-        break
-      case "second":
-        second = part.value
-        break
-    }
+    if (part.type === "hour") {
+      // 12 小时制下 hour 可能是 "24"（某些 ICU 的午夜），统一映射成 "00"。
+      map["HH"] = part.value === "24" ? "00" : part.value
+    } else if (part.type === "year") map["YYYY"] = part.value
+    else if (part.type === "month") map["MM"] = part.value
+    else if (part.type === "day") map["DD"] = part.value
+    else if (part.type === "minute") map["mm"] = part.value
+    else if (part.type === "second") map["ss"] = part.value
   }
-  return format
-    .replaceAll("YYYY", year)
-    .replaceAll("MM", month)
-    .replaceAll("DD", day)
-    .replaceAll("HH", hour)
-    .replaceAll("mm", minute)
-    .replaceAll("ss", second)
+  return format.replace(FORMAT_TOKEN_RE, (token) => map[token] ?? token)
 }
 
 /**
@@ -138,20 +108,6 @@ type TimeState = {
 /** 进程级状态键；Symbol.for 保证同进程内所有实例拿到同一个。 */
 const TIME_STATE_KEY = Symbol.for("my-opencode-toolkit.time-state")
 
-/**
- * 输入：无。
- * 输出：进程级共享状态。
- * 预期：热重载会重建插件实例并调用 dispose；若状态只在闭包里，dispose 清空后
- *       下一次工具调用就会立刻重新注入时间。挂到 globalThis 后，间隔状态跨重载保留。
- */
-function timeState(): TimeState {
-  return globalRegistry<TimeState>(TIME_STATE_KEY, () => ({
-    counts: new Map<string, number>(),
-    lastInjectedAt: new Map<string, number>(),
-    skipNextStep: new Set<string>(),
-  }))
-}
-
 /** 时间注入句柄。 */
 export type TimeHandle = {
   /** 输入：插件事件；输出：无。预期：只在 step.ended 累加步数，绝不在步骤结束时注入。 */
@@ -179,8 +135,14 @@ export function createTimePulse(
   >,
   nowProvider: () => number = () => Date.now(),
 ): TimeHandle {
-  const { counts, lastInjectedAt, skipNextStep } = timeState()
+  // 热重载会重建插件实例并调用 dispose；挂到 globalThis 后间隔状态跨重载保留。
+  const { counts, lastInjectedAt, skipNextStep } = globalRegistry<TimeState>(TIME_STATE_KEY, () => ({
+    counts: new Map<string, number>(),
+    lastInjectedAt: new Map<string, number>(),
+    skipNextStep: new Set<string>(),
+  }))
 
+  const touchedSessions = new Set<string>()
   const handle = async (event: PluginEvent): Promise<void> => {
     if (event.type !== "session.step.ended") return
     const sessionID = readEventSessionID(event)
@@ -196,6 +158,7 @@ export function createTimePulse(
       return
     }
 
+    addBounded(touchedSessions, sessionID, SESSION_STATE_MAX)
     setBounded(counts, sessionID, (counts.get(sessionID) ?? 0) + 1, SESSION_STATE_MAX)
   }
 
@@ -206,18 +169,25 @@ export function createTimePulse(
     if (await roles.isSubagent(sessionID)) return
 
     const now = nowProvider()
+    let prevCount: number | undefined
+    let hadPrevLast = false
+    let prevLast: number | undefined
     if (settings.mode === "steps") {
       const currentCount = counts.get(sessionID) ?? 0
       if (currentCount < settings.intervalSteps) return
+      prevCount = currentCount
       counts.delete(sessionID)
     } else {
       const last = lastInjectedAt.get(sessionID)
       // 若已有记录且流逝时间不足设定秒数，则静默跳过；首次记录或达标时注入
       if (last !== undefined && now - last < settings.intervalSeconds * 1000) return
+      hadPrevLast = lastInjectedAt.has(sessionID)
+      prevLast = last
       setBounded(lastInjectedAt, sessionID, now, SESSION_STATE_MAX)
     }
 
     // 标记：本次注入所触发的那一轮执行本身不算下次步数
+    addBounded(touchedSessions, sessionID, SESSION_STATE_MAX)
     addBounded(skipNextStep, sessionID, SESSION_STATE_MAX)
     const timeStr = formatTimeSafe(new Date(now), settings.format, settings.timezone)
     // 用方括号包裹时间串，形成不可误读的元数据锚点（与 [context-reminder] 同风格）。
@@ -225,30 +195,46 @@ export function createTimePulse(
     // TUI 的 description 同样带外壳，保持单行显示。
     const wrapped = `[${timeStr}]`
     const text = `${wrapped}\n`
-    await ctx.session.synthetic({
-      sessionID,
-      text,
-      description: wrapped,
-      delivery: "steer",
-      resume: false,
-      metadata: { timePulse: true },
-    })
+    try {
+      await ctx.session.synthetic({
+        sessionID,
+        text,
+        description: wrapped,
+        delivery: "steer",
+        resume: false,
+        metadata: { timePulse: true },
+      })
+    } catch (error) {
+      skipNextStep.delete(sessionID)
+      if (settings.mode === "steps") {
+        if (prevCount !== undefined) setBounded(counts, sessionID, prevCount, SESSION_STATE_MAX)
+      } else if (hadPrevLast && prevLast !== undefined) {
+        setBounded(lastInjectedAt, sessionID, prevLast, SESSION_STATE_MAX)
+      } else {
+        lastInjectedAt.delete(sessionID)
+      }
+      throw error
+    }
   }
 
   return {
     handle,
     trigger,
     forget(sessionID) {
+      touchedSessions.delete(sessionID)
       counts.delete(sessionID)
       lastInjectedAt.delete(sessionID)
       skipNextStep.delete(sessionID)
     },
     dispose() {
-      // 只清本实例的步数游标；保留 lastInjectedAt。
-      // 本地插件的热重载也会调用 dispose，清空它会让每次保存后立刻重复注入时间。
+      // 只清本实例触碰过的步数游标；保留 lastInjectedAt 与其他实例的计数。
+      // 本地插件的热重载也会调用 dispose，清空 lastInjectedAt 会让每次保存后立刻重复注入时间。
       // 进程退出时 globalThis 上的状态自然回收。
-      counts.clear()
-      skipNextStep.clear()
+      for (const sessionID of touchedSessions) {
+        counts.delete(sessionID)
+        skipNextStep.delete(sessionID)
+      }
+      touchedSessions.clear()
     },
   }
 }

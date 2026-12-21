@@ -11,10 +11,11 @@
 
 import type { Context } from "@opencode/plugin/tui/context"
 import type { MouseEvent, TextareaRenderable } from "@opentui/core"
-import { createEffect, createMemo, createSignal, onCleanup, onMount, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, Show } from "solid-js"
 
 import type { Messages } from "../i18n/index.ts"
 import { fitSingleLine } from "../shared/display-width.ts"
+import { clampViewportOffset, stepScrollOffset } from "./layout.ts"
 import type {
   RuleEntry,
   RuleOpenExternalResult,
@@ -34,11 +35,12 @@ import {
   blurFocusedRenderable,
   CloseButton,
   HoverButton,
-  pushModalKeymapMode,
+  installModalFocusTrap,
   SearchBar,
 } from "./settings/ui-primitives.tsx"
+import { PALETTE } from "./trace-theme.ts"
 
-export type RulesDialogProps = {
+type RulesDialogProps = {
   readonly context: Context
   readonly copy: () => Messages
   readonly initialData: RulesListData
@@ -69,17 +71,7 @@ export function RulesDialogView(props: RulesDialogProps) {
   const theme = () => props.context.theme
   const r = () => props.copy().rules
 
-  const popModalMode = pushModalKeymapMode(props.context)
-  onCleanup(() => {
-    popModalMode?.()
-  })
-
-  onMount(() => {
-    blurFocusedRenderable(props.context)
-    setTimeout(() => {
-      if (!searchFocused() && !editing()) blurFocusedRenderable(props.context)
-    }, 10)
-  })
+  installModalFocusTrap(props.context, () => searchFocused() || editing())
 
   const filtered = createMemo(() => filterRuleEntries(data().entries, query()))
 
@@ -121,13 +113,7 @@ export function RulesDialogView(props: RulesDialogProps) {
       setListScroll(0)
       return
     }
-    const maxOffset = Math.max(0, total - view)
-    setListScroll((prev) => {
-      let next = Math.max(0, Math.min(prev, maxOffset))
-      if (idx < next) next = idx
-      else if (idx >= next + view) next = idx - view + 1
-      return Math.max(0, Math.min(next, maxOffset))
-    })
+    setListScroll((prev) => clampViewportOffset(idx, prev, total, view))
   })
 
   const selectAt = (index: number): void => {
@@ -142,15 +128,13 @@ export function RulesDialogView(props: RulesDialogProps) {
   }
 
   const scrollPreviewBy = (delta: number): void => {
-    const maxOffset = Math.max(0, previewLines().length - previewViewportRows())
-    setPreviewScroll((prev) => Math.max(0, Math.min(maxOffset, prev + delta)))
+    setPreviewScroll((prev) => stepScrollOffset(prev, delta, previewLines().length, previewViewportRows()))
   }
 
   const scrollListBy = (delta: number): void => {
     const total = filtered().length
     if (total === 0) return
-    const maxOffset = Math.max(0, total - listViewportRows())
-    setListScroll((prev) => Math.max(0, Math.min(maxOffset, prev + delta)))
+    setListScroll((prev) => stepScrollOffset(prev, delta, total, listViewportRows()))
   }
 
   const startInlineEdit = (): void => {
@@ -171,105 +155,84 @@ export function RulesDialogView(props: RulesDialogProps) {
     blurFocusedRenderable(props.context)
   }
 
-  const commitInlineEdit = async (): Promise<void> => {
-    const entry = selectedEntry()
-    if (entry === undefined || busy()) return
+  const saveAndRefresh = async (path: string, content: string): Promise<boolean> => {
+    let res: { readonly ok: boolean; readonly error?: string }
+    try { res = await props.onSave(path, content) } catch (err) {
+      props.context.ui.toast.show({ message: err instanceof Error ? err.message : r().saveFailed, variant: "error" })
+      return false
+    }
+    if (!res.ok) { props.context.ui.toast.show({ message: res.error ?? r().saveFailed, variant: "error" }); return false }
+    try { setData(await props.onRefresh()) } catch { props.context.ui.toast.show({ message: r().saveFailed, variant: "warning" }) }
+    return true
+  }
+
+  const runBusy = async (task: () => Promise<void>): Promise<void> => {
+    if (busy()) return
     setBusy(true)
     try {
+      await task()
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const commitInlineEdit = async (): Promise<void> => {
+    const entry = selectedEntry()
+    if (entry === undefined) return
+    await runBusy(async () => {
       const content = editorRef !== undefined && !editorRef.isDestroyed ? editorRef.plainText : draft()
-      const res = await props.onSave(entry.path, content)
-      if (!res.ok) {
-        props.context.ui.toast.show({
-          message: res.error ?? r().saveFailed,
-          variant: "error",
-        })
-        return
-      }
-      const fresh = await props.onRefresh()
-      setData(fresh)
+      if (!(await saveAndRefresh(entry.path, content))) return
       setSelectedPath(entry.path)
       setEditing(false)
       setPreviewScroll(0)
       blurFocusedRenderable(props.context)
-      props.context.ui.toast.show({
-        message: r().savedToast(entry.displayPath),
-        variant: "success",
-      })
-    } finally {
-      setBusy(false)
-    }
+      props.context.ui.toast.show({ message: r().savedToast(entry.displayPath), variant: "success" })
+    })
   }
 
   const createFromTemplate = async (): Promise<void> => {
     const entry = selectedEntry()
-    if (entry === undefined || entry.exists || entry.status === "url" || busy()) return
-    setBusy(true)
-    try {
-      const content = defaultRuleTemplate(entry.scope, props.locale())
-      const res = await props.onSave(entry.path, content)
-      if (!res.ok) {
-        props.context.ui.toast.show({
-          message: res.error ?? r().saveFailed,
-          variant: "error",
-        })
-        return
-      }
-      const fresh = await props.onRefresh()
-      setData(fresh)
+    if (entry === undefined || entry.exists || entry.status === "url") return
+    await runBusy(async () => {
+      if (!(await saveAndRefresh(entry.path, defaultRuleTemplate(entry.scope, props.locale())))) return
       setSelectedPath(entry.path)
       setPreviewScroll(0)
-      props.context.ui.toast.show({
-        message: r().createdToast(entry.displayPath),
-        variant: "success",
-      })
-    } finally {
-      setBusy(false)
-    }
+      props.context.ui.toast.show({ message: r().createdToast(entry.displayPath), variant: "success" })
+    })
   }
 
   const triggerOpenExternal = async (): Promise<void> => {
     const entry = selectedEntry()
-    if (entry === undefined || entry.status === "url" || busy()) return
-    setBusy(true)
-    try {
-      if (!entry.exists) {
-        const created = await props.onSave(entry.path, defaultRuleTemplate(entry.scope, props.locale()))
-        if (!created.ok) {
-          props.context.ui.toast.show({
-            message: created.error ?? r().saveFailed,
-            variant: "error",
-          })
-          return
-        }
-        setData(await props.onRefresh())
-      }
-      const res = await props.onOpenExternal(entry.path)
-      if (!res.ok) {
-        props.context.ui.toast.show({
-          message: res.error ?? r().openExternalFailed,
-          variant: "warning",
-        })
-        return
-      }
-      props.context.ui.toast.show({
-        message: r().openedExternalToast(res.editor ?? "editor"),
-        variant: "info",
-      })
-    } finally {
-      setBusy(false)
-    }
+    if (entry === undefined || entry.status === "url") return
+    await runBusy(async () => {
+      if (!entry.exists && !(await saveAndRefresh(entry.path, defaultRuleTemplate(entry.scope, props.locale())))) return
+      try {
+        const res = await props.onOpenExternal(entry.path)
+        if (!res.ok) { props.context.ui.toast.show({ message: res.error ?? r().openExternalFailed, variant: "warning" }); return }
+        props.context.ui.toast.show({ message: r().openedExternalToast(res.editor ?? "editor"), variant: "info" })
+      } catch (err) { props.context.ui.toast.show({ message: err instanceof Error ? err.message : r().openExternalFailed, variant: "error" }) }
+    })
   }
 
   const refreshRules = async (): Promise<void> => {
-    if (busy()) return
-    setBusy(true)
-    try {
-      const fresh = await props.onRefresh()
-      setData(fresh)
-      props.context.ui.toast.show({ message: r().refreshedToast, variant: "info" })
-    } finally {
-      setBusy(false)
+    await runBusy(async () => {
+      try {
+        setData(await props.onRefresh())
+        props.context.ui.toast.show({ message: r().refreshedToast, variant: "info" })
+      } catch {
+        props.context.ui.toast.show({ message: r().saveFailed, variant: "warning" })
+      }
+    })
+  }
+
+  const exitSearch = (clearQuery = false): void => {
+    if (clearQuery) {
+      setQuery("")
+      setListScroll(0)
+      setPreviewScroll(0)
     }
+    setSearchFocused(false)
+    blurFocusedRenderable(props.context)
   }
 
   const handleEscape = (): void => {
@@ -278,8 +241,7 @@ export function RulesDialogView(props: RulesDialogProps) {
       return
     }
     if (searchFocused()) {
-      setSearchFocused(false)
-      blurFocusedRenderable(props.context)
+      exitSearch(true)
       return
     }
     if (!layout().wide && narrowPane() === "detail") {
@@ -289,72 +251,62 @@ export function RulesDialogView(props: RulesDialogProps) {
     props.onClose()
   }
 
+  const modalLayer = (
+    commands: Parameters<typeof bindKeys>[1],
+  ) => ({
+    mode: "modal" as const,
+    priority: 50,
+    commands: bindKeys(props.copy().dialog.groupDialog, commands),
+  })
+
   props.context.keymap.layer(() => {
-    const g = props.copy().dialog.groupDialog
+    const d = props.copy().dialog
     if (editing()) {
-      return {
-        mode: "modal",
-        priority: 50,
-        commands: bindKeys(g, [
-          ["ctrl+s", r().actionSave, () => { void commitInlineEdit() }],
-          ["escape", r().actionCancel, cancelInlineEdit],
-        ]),
-      }
+      return modalLayer([
+        ["ctrl+s", r().actionSave, () => { void commitInlineEdit() }],
+        ["escape", r().actionCancel, cancelInlineEdit],
+      ])
     }
     if (searchFocused()) {
-      return {
-        mode: "modal",
-        priority: 50,
-        commands: bindKeys(g, [
-          ["escape", props.copy().dialog.keyClose, () => {
-            setSearchFocused(false)
-            blurFocusedRenderable(props.context)
-          }],
-          ["return", props.copy().dialog.keySelect, () => {
-            setSearchFocused(false)
-            blurFocusedRenderable(props.context)
-          }],
-          ["up", props.copy().dialog.keyUp, () => { selectAt(selectedIndex() - 1) }],
-          ["down", props.copy().dialog.keyDown, () => { selectAt(selectedIndex() + 1) }],
-        ]),
-      }
+      return modalLayer([
+        ["escape", d.keyClose, () => { exitSearch(true) }],
+        ["return", d.keySelect, () => { exitSearch(false) }],
+        ["up", d.keyUp, () => { selectAt(selectedIndex() - 1) }],
+        ["down", d.keyDown, () => { selectAt(selectedIndex() + 1) }],
+      ])
     }
-    return {
-      mode: "modal",
-      priority: 50,
-      commands: bindKeys(g, [
-        ["up", props.copy().dialog.keyUp, () => { selectAt(selectedIndex() - 1) }],
-        ["down", props.copy().dialog.keyDown, () => { selectAt(selectedIndex() + 1) }],
-        ["pageup", props.copy().dialog.keyUp, () => { scrollPreviewBy(-Math.max(3, previewViewportRows() - 2)) }],
-        ["pagedown", props.copy().dialog.keyDown, () => { scrollPreviewBy(Math.max(3, previewViewportRows() - 2)) }],
-        ["ctrl+u", props.copy().dialog.keyUp, () => { scrollPreviewBy(-Math.max(3, Math.floor(previewViewportRows() / 2))) }],
-        ["ctrl+d", props.copy().dialog.keyDown, () => { scrollPreviewBy(Math.max(3, Math.floor(previewViewportRows() / 2))) }],
-        ["return", r().actionEdit, () => {
-          if (!layout().wide && narrowPane() === "list") {
-            setNarrowPane("detail")
-            return
-          }
-          startInlineEdit()
-        }],
-        ["e", r().actionEdit, startInlineEdit],
-        ["n", r().actionCreate, () => { void createFromTemplate() }],
-        ["o", r().actionOpenExternal, () => { void triggerOpenExternal() }],
-        ["r", r().actionRefresh, () => { void refreshRules() }],
-        ["/", r().searchPlaceholder, () => { setSearchFocused(true) }],
-        ["escape", props.copy().dialog.keyClose, handleEscape],
-      ]),
-    }
+    return modalLayer([
+      ["up", d.keyUp, () => { selectAt(selectedIndex() - 1) }],
+      ["down", d.keyDown, () => { selectAt(selectedIndex() + 1) }],
+      ["pageup", d.keyUp, () => { scrollPreviewBy(-Math.max(3, previewViewportRows() - 2)) }],
+      ["pagedown", d.keyDown, () => { scrollPreviewBy(Math.max(3, previewViewportRows() - 2)) }],
+      ["ctrl+u", d.keyUp, () => { scrollPreviewBy(-Math.max(3, Math.floor(previewViewportRows() / 2))) }],
+      ["ctrl+d", d.keyDown, () => { scrollPreviewBy(Math.max(3, Math.floor(previewViewportRows() / 2))) }],
+      ["return", r().actionEdit, () => {
+        if (!layout().wide && narrowPane() === "list") { setNarrowPane("detail"); return }
+        startInlineEdit()
+      }],
+      ["e", r().actionEdit, startInlineEdit],
+      ["n", r().actionCreate, () => { void createFromTemplate() }],
+      ["o", r().actionOpenExternal, () => { void triggerOpenExternal() }],
+      ["r", r().actionRefresh, () => { void refreshRules() }],
+      ["/", r().searchPlaceholder, () => { setSearchFocused(true) }],
+      ["escape", d.keyClose, handleEscape],
+    ])
   })
 
   const visibleList = createMemo(() => {
     const list = filtered()
-    const start = listScroll()
+    const start = Math.max(0, Math.min(listScroll(), Math.max(0, list.length - listViewportRows())))
     return list.slice(start, start + listViewportRows())
   })
 
+  const effectivePreviewScroll = () =>
+    Math.max(0, Math.min(previewScroll(), Math.max(0, previewLines().length - previewViewportRows())))
+
   const visiblePreview = createMemo(() => {
     const lines = previewLines()
-    const start = previewScroll()
+    const start = effectivePreviewScroll()
     return lines.slice(start, start + previewViewportRows())
   })
 
@@ -363,57 +315,25 @@ export function RulesDialogView(props: RulesDialogProps) {
 
   return (
     <box
-      position="absolute"
-      top={0}
-      left={0}
-      width="100%"
-      height="100%"
-      alignItems="center"
-      justifyContent="center"
-      zIndex={200}
-      onMouseUp={(event: MouseEvent) => {
-        event.stopPropagation()
-      }}
+      position="absolute" top={0} left={0} width="100%" height="100%"
+      alignItems="center" justifyContent="center" backgroundColor={PALETTE.backdropBg} zIndex={200}
+      onMouseUp={(event: MouseEvent) => { event.stopPropagation() }}
     >
       <box
-        flexDirection="column"
-        width={layout().width}
-        height={layout().height}
-        backgroundColor={theme().background.base}
-        border
-        borderColor={theme().border.base}
-        paddingLeft={1}
-        paddingRight={1}
-        gap={1}
+        flexDirection="column" width={layout().width} height={layout().height}
+        backgroundColor={theme().background.base} border borderColor={theme().border.base}
+        paddingLeft={1} paddingRight={1} gap={1}
       >
         {/* 顶栏 */}
-        <box
-          flexDirection="row"
-          justifyContent="space-between"
-          alignItems="center"
-          width="100%"
-          height={1}
-          flexShrink={0}
-          gap={2}
-        >
+        <box flexDirection="row" justifyContent="space-between" alignItems="center" width="100%" height={1} flexShrink={0} gap={2}>
           <box flexDirection="row" alignItems="center" gap={2} flexShrink={1}>
-            <text fg={theme().text.base} wrapMode="none" selectable={false}>
-              <b>{r().title}</b>
-            </text>
+            <text fg={theme().text.base} wrapMode="none" selectable={false}><b>{r().title}</b></text>
             <text fg={theme().text.muted} wrapMode="none" selectable={false}>
-              {r().summaryStats(
-                data().entries.filter((e) => e.exists).length,
-                data().totalLines,
-                formatRuleTokens(data().totalTokens),
-              )}
+              {r().summaryStats(data().entries.filter((e) => e.exists).length, data().totalLines, formatRuleTokens(data().totalTokens))}
             </text>
           </box>
           <box flexDirection="row" alignItems="center" gap={1} flexShrink={0}>
-            <HoverButton
-              context={props.context}
-              label={r().actionRefresh}
-              onPress={() => { void refreshRules() }}
-            />
+            <HoverButton context={props.context} label={r().actionRefresh} onPress={() => { void refreshRules() }} />
             <CloseButton context={props.context} onPress={handleEscape} />
           </box>
         </box>
@@ -450,10 +370,7 @@ export function RulesDialogView(props: RulesDialogProps) {
               hoveredPath={hoveredPath}
               onHoverPath={setHoveredPath}
               onSelectItem={(path) => {
-                if (searchFocused()) {
-                  setSearchFocused(false)
-                  blurFocusedRenderable(props.context)
-                }
+                if (searchFocused()) exitSearch()
                 const idx = filtered().findIndex((e) => e.path === path)
                 if (idx >= 0) selectAt(idx)
                 if (!layout().wide) setNarrowPane("detail")
@@ -476,7 +393,7 @@ export function RulesDialogView(props: RulesDialogProps) {
               draft={draft}
               previewLines={previewLines}
               visiblePreview={visiblePreview}
-              previewScroll={previewScroll}
+              previewScroll={effectivePreviewScroll}
               previewViewportRows={previewViewportRows}
               onBackToList={() => {
                 if (editing()) cancelInlineEdit()
@@ -498,7 +415,7 @@ export function RulesDialogView(props: RulesDialogProps) {
                 editorRef = node
               }}
               onDraftChange={() => {
-                if (editorRef !== undefined) setDraft(editorRef.plainText)
+                if (editorRef !== undefined && !editorRef.isDestroyed) setDraft(editorRef.plainText)
               }}
             />
           </Show>

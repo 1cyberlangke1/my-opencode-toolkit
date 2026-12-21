@@ -1,7 +1,7 @@
 import type { Plugin } from "@opencode/plugin"
 import { describe, expect, it, vi } from "vitest"
 
-import { listAvailableModels } from "../src/rpc-handlers.ts"
+import { extractModelVariants, listAvailableModels } from "../src/rpc-handlers.ts"
 import {
   DEFAULT_SETTINGS,
   normalizeSettings,
@@ -14,7 +14,6 @@ import {
   diffModelLists,
   formatAllowedModelsNotice,
   isModelAllowed,
-  pruneUnavailableAllowedModels,
 } from "../src/subagent-model-guard/index.ts"
 
 function createMockContext(opts?: {
@@ -73,20 +72,6 @@ describe("subagent-model-guard pure helpers", () => {
     expect(isModelAllowed("anthropic/claude-haiku-4-5", allowed)).toBe(false)
     expect(isModelAllowed("anthropic/claude-opus-4-6", allowed)).toBe(false)
     expect(isModelAllowed("", allowed)).toBe(false)
-  })
-
-  it("prunes unavailable models safely and skips pruning when available list is empty", () => {
-    const configured = ["openai/gpt-5.4-mini#high", "google/delisted-model"]
-    expect(pruneUnavailableAllowedModels(configured, [])).toEqual({
-      effective: configured,
-      pruned: [],
-    })
-    expect(
-      pruneUnavailableAllowedModels(configured, ["OpenAI/GPT-5.4-Mini", "anthropic/claude-haiku-4-5"]),
-    ).toEqual({
-      effective: ["openai/gpt-5.4-mini#high"],
-      pruned: ["google/delisted-model"],
-    })
   })
 
   it("diffs added and removed models and formats removal/update notices clearly", () => {
@@ -424,6 +409,58 @@ describe("createSubagentModelGuard", () => {
     expect(secondArg?.text).toContain("[Subagent Model Policy]")
     expect(secondArg?.text).not.toContain("[Subagent Model Policy Updated]")
   })
+
+  it("invalidateAvailableModels 期间在途的旧 RPC 结果不会回填缓存", async () => {
+    let call = 0
+    let resolveFirst!: (refs: readonly string[]) => void
+    let markFirstStarted!: () => void
+    const firstStarted = new Promise<void>((resolve) => {
+      markFirstStarted = resolve
+    })
+    const firstRefs = new Promise<readonly string[]>((resolve) => {
+      resolveFirst = resolve
+    })
+    const { ctx } = createMockContext({})
+    const guard = createSubagentModelGuard({
+      ctx,
+      roles: { isSubagent: () => Promise.resolve(false), forget: () => undefined },
+      readSettings: () =>
+        Promise.resolve({
+          enabled: true,
+          allowedModels: ["openai/gpt-5.4-mini", "anthropic/claude-haiku-4-5"],
+          pruneUnavailableModels: true,
+        }),
+      availableModelsTtlMs: 10_000,
+      listAvailableModelRefs: () => {
+        call += 1
+        if (call === 1) {
+          markFirstStarted()
+          return firstRefs
+        }
+        return Promise.resolve(["anthropic/claude-haiku-4-5"])
+      },
+    })
+
+    const first = guard.handleToolBefore({
+      tool: "subagent",
+      sessionID: "ses_race",
+      input: { model: "openai/gpt-5.4-mini" },
+    })
+    await firstStarted
+    guard.invalidateAvailableModels()
+    resolveFirst(["openai/gpt-5.4-mini"])
+    await first
+
+    // 第二次必须重新查询而不是命中被旧 RPC 回填的缓存
+    await expect(
+      guard.handleToolBefore({
+        tool: "subagent",
+        sessionID: "ses_race",
+        input: { model: "openai/gpt-5.4-mini" },
+      }),
+    ).rejects.toThrow("not in the allowed")
+    expect(call).toBe(2)
+  })
 })
 
 describe("listAvailableModels", () => {
@@ -442,6 +479,51 @@ describe("listAvailableModels", () => {
       { providerID: "anthropic", id: "claude-haiku-4-5", name: "Claude Haiku 4.5" },
       { providerID: "google", id: "gemini-2.5-flash", name: "gemini-2.5-flash" },
       { providerID: "openai", id: "gpt-5.4-mini", name: "GPT-5.4 Mini" },
+    ])
+  })
+
+  it("extracts reasoning effort variants from OpenCode v2 arrays, string arrays, and maps", async () => {
+    expect(
+      extractModelVariants([
+        { id: "low" },
+        { id: "medium" },
+        { id: "LOW" },
+        { id: "disabled-one", disabled: true },
+        { id: "bad#hash" },
+        { id: "high" },
+      ]),
+    ).toEqual(["low", "medium", "high"])
+    expect(extractModelVariants(["minimal", "max", "MAX"])).toEqual(["minimal", "max"])
+    expect(
+      extractModelVariants({
+        low: { reasoningEffort: "low" },
+        skip: { disabled: true },
+        high: { reasoningEffort: "high" },
+      }),
+    ).toEqual(["low", "high"])
+
+    const { ctx } = createMockContext({
+      listedModels: [
+        {
+          providerID: "openai",
+          id: "gpt-5.4",
+          name: "GPT-5.4",
+          enabled: true,
+          variants: [{ id: "low" }, { id: "medium" }, { id: "high" }],
+        },
+        {
+          providerID: "google",
+          id: "gemini-2.5-flash",
+          name: "Gemini Flash",
+          enabled: true,
+          variants: [],
+        },
+      ],
+    })
+    const models = await listAvailableModels(ctx)
+    expect(models).toEqual([
+      { providerID: "google", id: "gemini-2.5-flash", name: "Gemini Flash" },
+      { providerID: "openai", id: "gpt-5.4", name: "GPT-5.4", variants: ["low", "medium", "high"] },
     ])
   })
 })

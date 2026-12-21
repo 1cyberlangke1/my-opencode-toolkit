@@ -9,30 +9,25 @@
  */
 
 import { strict as assert } from "node:assert"
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import { randomBytes } from "node:crypto"
-import { Database } from "bun:sqlite"
 
+import {
+  createIsolatedEnv,
+  openAiTextResponse,
+  openAiToolCallResponse,
+  readPluginKv,
+  startIsolatedOpencodeServer,
+} from "./lib/real-server-e2e.mjs"
 
 const repo = process.cwd()
-const root = await mkdtemp(join(tmpdir(), "opencode-e2e-load-"))
-const configDir = join(root, "config")
-const dataDir = join(root, "data")
-for (const dir of [configDir, dataDir, join(root, "xdg-config"), join(root, "state"), join(root, "cache")]) {
-  await mkdir(dir, { recursive: true })
-}
-// goal 现在默认关闭；e2e 验证的就是 goal 工作流，显式打开。
+const dirs = await createIsolatedEnv("opencode-e2e-load-")
 // time 关掉：本脚本按请求数断言，周期时间注入会多出请求——功能测试互不干扰。
 await writeFile(
-  join(configDir, "my-opencode-toolkit.json"),
+  join(dirs.configDir, "my-opencode-toolkit.json"),
   `${JSON.stringify({ time: { enabled: false } }, null, 2)}\n`,
   "utf8",
 )
-
-const password = randomBytes(24).toString("base64url")
-const basic = `Basic ${Buffer.from(`opencode:${password}`).toString("base64")}`
 
 /** 已服务的请求数：0 创建目标，1 读取目标，2 收尾。 */
 let served = 0
@@ -41,58 +36,9 @@ let toolNames = []
 /** 最后一轮请求里看到的工具结果文本。 */
 let toolResultText = ""
 
-/** 输入：无；输出：SSE 分片构造器。预期：每个分片都是合法 chat.completion.chunk。 */
-function chunker() {
-  return (delta, finish, usage) =>
-    `data: ${JSON.stringify({
-      id: "chatcmpl-load",
-      object: "chat.completion.chunk",
-      created: 0,
-      model: "fake",
-      choices: [{ index: 0, delta, finish_reason: finish }],
-      ...(usage === undefined ? {} : { usage }),
-    })}\n\n`
-}
-
-/**
- * 输入：流式标记 + 工具名 + 参数。
- * 输出：一次工具调用的响应。
- * 预期：流式时先发名字、再发完整参数，避免参数被拼成 `{}{}`。
- */
-function toolCallResponse(stream, name, args, usage) {
-  const chunk = chunker()
-  if (stream) {
-    const sse =
-      chunk({ role: "assistant", tool_calls: [{ index: 0, id: `call_${String(served)}`, function: { name, arguments: "" } }] }, null) +
-      chunk({ tool_calls: [{ index: 0, function: { arguments: JSON.stringify(args) } }] }, null) +
-      chunk({}, "tool_calls") +
-      chunk({}, "stop", usage) +
-      "data: [DONE]\n\n"
-    return new Response(sse, { headers: { "content-type": "text/event-stream" }, status: 200 })
-  }
-  return Response.json({
-    id: "chatcmpl-load",
-    object: "chat.completion",
-    created: Math.floor(Date.now() / 1000),
-    model: "fake",
-    choices: [
-      {
-        index: 0,
-        message: {
-          role: "assistant",
-          content: null,
-          tool_calls: [{ id: `call_${String(served)}`, type: "function", function: { name, arguments: JSON.stringify(args) } }],
-        },
-        finish_reason: "tool_calls",
-      },
-    ],
-    usage,
-  })
-}
-
 /**
  * 输入：OpenAI chat 请求体。
- * 输出：流式响应。
+ * 输出：流式/非流式响应。
  * 预期：第 1 轮调用 cron_create，第 2 轮调用 cron_list，第 3 轮返回 done。
  */
 function handle(body) {
@@ -105,12 +51,28 @@ function handle(body) {
     toolNames = Array.isArray(body?.tools)
       ? body.tools.map((tool) => tool?.function?.name ?? tool?.name).filter((name) => typeof name === "string")
       : []
-    return toolCallResponse(stream, "cron_create", { cron: "*/5 * * * *", prompt: "e2e cron", durable: true }, usage)
+    return openAiToolCallResponse({
+      stream,
+      id: "chatcmpl-load",
+      name: "cron_create",
+      args: { cron: "*/5 * * * *", prompt: "e2e cron", durable: true },
+      callID: `call_${String(served)}`,
+      usage,
+      trailingStopChunk: true,
+    })
   }
 
   if (served === 1) {
     served = 2
-    return toolCallResponse(stream, "cron_list", {}, usage)
+    return openAiToolCallResponse({
+      stream,
+      id: "chatcmpl-load",
+      name: "cron_list",
+      args: {},
+      callID: `call_${String(served)}`,
+      usage,
+      trailingStopChunk: true,
+    })
   }
 
   served = 3
@@ -119,21 +81,7 @@ function handle(body) {
     .map((message) => (typeof message.content === "string" ? message.content : JSON.stringify(message.content)))
     .join("\n")
 
-  if (stream) {
-    const chunk = chunker()
-    return new Response(
-      `${chunk({ role: "assistant", content: "done" }, null)}${chunk({}, "stop", usage)}data: [DONE]\n\n`,
-      { headers: { "content-type": "text/event-stream" }, status: 200 },
-    )
-  }
-  return Response.json({
-    id: "chatcmpl-load",
-    object: "chat.completion",
-    created: Math.floor(Date.now() / 1000),
-    model: "fake",
-    choices: [{ index: 0, message: { role: "assistant", content: "done" }, finish_reason: "stop" }],
-    usage,
-  })
+  return openAiTextResponse({ stream, id: "chatcmpl-load", content: "done", usage })
 }
 
 const fake = Bun.serve({
@@ -160,8 +108,6 @@ const fake = Bun.serve({
 const config = {
   compaction: { auto: false },
   plugins: [process.env.E2E_PLUGIN ?? repo],
-  // e2e 验证的正是 goal 工作流，而 goal 现在默认关闭；这里显式打开。
-  // 写进插件 JSONC（OPENCODE_CONFIG_DIR 下的 my-opencode-toolkit.json）而不是 options。
   provider: {
     fake: {
       name: "Fake Load",
@@ -178,138 +124,62 @@ const config = {
   },
 }
 
-const env = {
-  ...process.env,
-  HOME: root,
-  USERPROFILE: root,
-  OPENCODE_CONFIG_DIR: configDir,
-  OPENCODE_CONFIG_CONTENT: JSON.stringify(config),
-  OPENCODE_DB: join(root, "opencode.db"),
-  OPENCODE_DISABLE_FILEWATCHER: "true",
-  OPENCODE_DISABLE_MODELS_FETCH: "true",
-  OPENCODE_PASSWORD: password,
-  XDG_CACHE_HOME: join(root, "cache"),
-  XDG_CONFIG_HOME: join(root, "xdg-config"),
-  XDG_DATA_HOME: dataDir,
-  XDG_STATE_HOME: join(root, "state"),
-}
-
-const opencode = process.env.OPENCODE_BIN ?? (process.platform === "win32" ? "opencode.cmd" : "opencode")
-// Windows 的 opencode 是 .cmd，必须经 cmd.exe 启动；其它平台直接 exec。
-const server = Bun.spawn(
-  process.platform === "win32"
-    ? ["cmd.exe", "/d", "/s", "/c", `${opencode} serve --stdio --port 0 --print-logs`]
-    : [opencode, "serve", "--stdio", "--port", "0", "--print-logs"],
-  {
-  env,
-  stdin: "pipe",
-  stdout: "pipe",
-  stderr: "pipe",
+const { port, apiJson, getLogs, cleanup } = await startIsolatedOpencodeServer({
+  dirs,
+  config,
+  cwd: repo,
+  fakeServer: fake,
 })
+console.log("isolated server:", port)
 
-const stdoutReader = server.stdout.getReader()
-const stdoutDecoder = new TextDecoder()
-let port
-{
-  let line = ""
-  while (!line.includes("\n")) {
-    const { value, done } = await stdoutReader.read()
-    if (done) break
-    line += stdoutDecoder.decode(value)
-  }
-  port = new URL(JSON.parse(line).url).port
-  console.log("isolated server:", port)
-}
-
-/** 收集服务端输出，插件加载失败时用来定位。 */
-let stdoutText = ""
-void (async () => {
-  for (;;) {
-    const { value, done } = await stdoutReader.read()
-    if (done) return
-    stdoutText += stdoutDecoder.decode(value)
-  }
-})()
-
-let stderrText = ""
-void (async () => {
-  const reader = server.stderr.getReader()
-  const decoder = new TextDecoder()
-  for (;;) {
-    const { value, done } = await reader.read()
-    if (done) return
-    stderrText += decoder.decode(value)
-  }
-})()
-
-const api = async (method, path, body) => {
-  const response = await fetch(`http://127.0.0.1:${port}${path}`, {
-    method,
-    headers: { authorization: basic, "content-type": "application/json" },
-    body: body === undefined ? undefined : JSON.stringify(body),
+try {
+  const created = await apiJson("POST", "/api/session", {
+    title: "e2e-load",
+    model: { providerID: "fake", id: "fake" },
   })
-  if (!response.ok) throw new Error(`${method} ${path} -> ${response.status}: ${await response.text()}`)
-  const text = await response.text()
-  const json = text.length === 0 ? undefined : JSON.parse(text)
-  return json?.data ?? json
+  const sessionID = created.id ?? created.sessionID
+  assert.ok(sessionID, "session id missing")
+
+  await apiJson("POST", `/api/session/${sessionID}/prompt`, { text: "create a cron then list it" })
+  await apiJson("POST", `/api/experimental/session/${sessionID}/wait`)
+
+  const readValue = (suffix) => readPluginKv(dirs.dbPath, "my-opencode-toolkit", suffix)
+  const settings = readValue("settings")
+  const schedule = readValue(`schedule:${sessionID}`)
+  // session.idle 触发异步 stats.flush(sessionID)；/wait 返回后等短暂刷盘窗口再读最终状态，避免与落盘竞态。
+  let status = readValue(`status:${sessionID}`)
+  const statusDeadline = Date.now() + 2_000
+  while (status?.lastTool !== "cron_list" && Date.now() < statusDeadline) {
+    await Bun.sleep(50)
+    status = readValue(`status:${sessionID}`)
+  }
+
+  if (!toolNames.includes("cron_create")) {
+    const logs = getLogs()
+    await Bun.write(join(dirs.root, "stdout.log"), logs.stdout)
+    await Bun.write(join(dirs.root, "stderr.log"), logs.stderr)
+    console.log("logs saved to:", dirs.root)
+  }
+
+  assert.equal(served, 3, "provider must serve three requests (cron_create, cron_list, finish)")
+  for (const name of ["cron_create", "cron_list", "cron_delete", "schedule_wakeup"]) {
+    assert.ok(toolNames.includes(name), `tool table must include ${name}, got ${toolNames.join(",")}`)
+  }
+  assert.ok(
+    toolResultText.includes("e2e cron") && toolResultText.includes("every 5 minutes"),
+    `cron_list result missing schedule summary, got ${toolResultText}`,
+  )
+  assert.equal(settings, undefined, "settings must not be written to plugin storage (JSONC only)")
+  assert.equal(schedule?.jobs?.length, 1, "durable cron job must be persisted")
+  assert.equal(schedule?.jobs?.[0]?.cron, "*/5 * * * *", "cron expression must round-trip")
+  assert.equal(status?.lastTool, "cron_list", "lastTool must record the most recently executed tool")
+  assert.equal(status?.tools?.cron_list, 1, "tool counts must persist per session")
+
+  console.log("tools:", toolNames.length)
+  console.log("schedule:", JSON.stringify(schedule))
+  console.log("status:", JSON.stringify(status))
+  console.log("case passed: plugin loads, tools execute, and cron persists")
+} finally {
+  await cleanup()
 }
-
-const created = await api("POST", "/api/session", {
-  title: "e2e-load",
-  model: { providerID: "fake", id: "fake" },
-})
-const sessionID = created.id ?? created.sessionID
-assert.ok(sessionID, "session id missing")
-
-await api("POST", `/api/session/${sessionID}/prompt`, { text: "create a cron then list it" })
-await api("POST", `/api/experimental/session/${sessionID}/wait`)
-
-const pluginHex = Array.from("my-opencode-toolkit")
-  .map((char) => (char.codePointAt(0) ?? 0).toString(16).padStart(4, "0"))
-  .join("")
-const db = new Database(join(root, "opencode.db"), { readonly: true })
-const readValue = (suffix) => {
-  const row = db.query("select value from kv where key = ?").get(`plugin:${pluginHex}:${suffix}`)
-  return typeof row?.value === "string" ? JSON.parse(row.value) : undefined
-}
-const settings = readValue("settings")
-const schedule = readValue(`schedule:${sessionID}`)
-// session.idle 触发异步 stats.flush(sessionID)；/wait 返回后等短暂刷盘窗口再读最终状态，避免与落盘竞态。
-let status = readValue(`status:${sessionID}`)
-const statusDeadline = Date.now() + 2_000
-while (status?.lastTool !== "cron_list" && Date.now() < statusDeadline) {
-  await Bun.sleep(50)
-  status = readValue(`status:${sessionID}`)
-}
-db.close()
-
-if (!toolNames.includes("cron_create")) {
-  await Bun.write(join(root, "stdout.log"), stdoutText)
-  await Bun.write(join(root, "stderr.log"), stderrText)
-  console.log("logs saved to:", root)
-}
-
-assert.equal(served, 3, "provider must serve three requests (cron_create, cron_list, finish)")
-for (const name of [
-  "cron_create",
-  "cron_list",
-  "cron_delete",
-  "schedule_wakeup",
-]) {
-  assert.ok(toolNames.includes(name), `tool table must include ${name}, got ${toolNames.join(",")}`)
-}
-assert.ok(toolResultText.includes("e2e cron") && toolResultText.includes("every 5 minutes"), `cron_list result missing schedule summary, got ${toolResultText}`)
-assert.equal(settings, undefined, "settings must not be written to plugin storage (JSONC only)")
-assert.equal(schedule?.jobs?.length, 1, "durable cron job must be persisted")
-assert.equal(schedule?.jobs?.[0]?.cron, "*/5 * * * *", "cron expression must round-trip")
-assert.equal(status?.lastTool, "cron_list", "lastTool must record the most recently executed tool")
-assert.equal(status?.tools?.cron_list, 1, "tool counts must persist per session")
-
-console.log("tools:", toolNames.length)
-console.log("schedule:", JSON.stringify(schedule))
-console.log("status:", JSON.stringify(status))
-console.log("case passed: plugin loads, tools execute, and cron persists")
-
-server.kill()
-await rm(root, { recursive: true, force: true }).catch(() => undefined)
 process.exit(0)

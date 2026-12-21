@@ -8,7 +8,7 @@
 
 import type { Context } from "@opencode/plugin/tui/context"
 import type { TextareaRenderable } from "@opentui/core"
-import { For, Show } from "solid-js"
+import { For, onCleanup, Show } from "solid-js"
 
 import type { Messages } from "../i18n/index.ts"
 import { displayWidth, fitSingleLine } from "../shared/display-width.ts"
@@ -19,46 +19,40 @@ import {
   type PreviewLine,
   type RulesLayout,
 } from "./rules-model.ts"
-import { HoverButton, wheelScrollHandler } from "./settings/ui-primitives.tsx"
+import { HoverButton, keyedHoverProps, wheelScrollHandler } from "./settings/ui-primitives.tsx"
 
 const SCOPE_BADGE_WIDTH = 9
 
-function scopeLabel(scope: RuleScope, r: Messages["rules"]): string {
-  if (scope === "global") return r.scopeGlobal
-  if (scope === "project") return r.scopeProject
-  if (scope === "nested") return r.scopeNested
-  return r.scopeInstruction
+const SCOPE_LABEL_KEYS: Readonly<Record<RuleScope, "scopeGlobal" | "scopeProject" | "scopeNested" | "scopeInstruction">> = {
+  global: "scopeGlobal",
+  project: "scopeProject",
+  nested: "scopeNested",
+  instruction: "scopeInstruction",
 }
 
-function statusLabel(status: RuleStatus, r: Messages["rules"]): string {
-  if (status === "active") return r.statusActive
-  if (status === "fallback") return r.statusFallback
-  if (status === "lazy") return r.statusLazy
-  if (status === "url") return r.statusUrl
-  return r.statusMissing
+const STATUS_LABEL_KEYS: Readonly<Record<RuleStatus, "statusActive" | "statusFallback" | "statusLazy" | "statusUrl" | "statusMissing">> = {
+  active: "statusActive",
+  fallback: "statusFallback",
+  lazy: "statusLazy",
+  url: "statusUrl",
+  missing: "statusMissing",
 }
 
 function scopeBadgeColors(
   scope: RuleScope,
   status: RuleStatus,
   theme: Context["theme"],
-): {
-  readonly fg: Context["theme"]["text"]["base"] | string
-  readonly bg: Context["theme"]["background"]["base"] | string
-} {
-  if (status === "missing") {
-    return { fg: theme.text.muted, bg: theme.background.raised.high }
+) {
+  const bg = theme.background.raised.high
+  if (status === "missing") return { fg: theme.text.muted, bg }
+  const fb = theme.text.feedback
+  const fgByScope = {
+    global: fb.info.base,
+    project: fb.success.base,
+    nested: fb.warning.base,
+    instruction: theme.text.base,
   }
-  if (scope === "global") {
-    return { fg: theme.text.feedback.info.base, bg: theme.background.raised.high }
-  }
-  if (scope === "project") {
-    return { fg: theme.text.feedback.success.base, bg: theme.background.raised.high }
-  }
-  if (scope === "nested") {
-    return { fg: theme.text.feedback.warning.base, bg: theme.background.raised.high }
-  }
-  return { fg: theme.text.base, bg: theme.background.raised.high }
+  return { fg: fgByScope[scope], bg }
 }
 
 /** 将层级标签按真实终端显示宽度居中补齐到固定列宽，保证列表每一行严格对齐。 */
@@ -71,7 +65,7 @@ function padScopeBadge(label: string): string {
   return `${" ".repeat(left)}${fitted}${" ".repeat(right)}`
 }
 
-export type RulesListPaneProps = {
+type RulesListPaneProps = {
   readonly context: Context
   readonly copy: () => Messages
   readonly layout: () => RulesLayout
@@ -132,12 +126,7 @@ export function RulesListPane(props: RulesListPaneProps) {
                 paddingLeft={1}
                 paddingRight={1}
                 backgroundColor={highlighted() ? theme().background.raised.high : theme().background.base}
-                onMouseOver={() => {
-                  props.onHoverPath(item.path)
-                }}
-                onMouseOut={() => {
-                  if (props.hoveredPath() === item.path) props.onHoverPath(undefined)
-                }}
+                {...keyedHoverProps(item.path, props.hoveredPath, props.onHoverPath)}
                 onMouseUp={() => {
                   props.onSelectItem(item.path)
                 }}
@@ -159,7 +148,7 @@ export function RulesListPane(props: RulesListPaneProps) {
                   wrapMode="none"
                   selectable={false}
                 >
-                  {padScopeBadge(scopeLabel(item.scope, r()))}
+                  {padScopeBadge(r()[SCOPE_LABEL_KEYS[item.scope]])}
                 </text>
                 <text
                   flexGrow={1}
@@ -187,7 +176,7 @@ export function RulesListPane(props: RulesListPaneProps) {
   )
 }
 
-export type RulesDetailPaneProps = {
+type RulesDetailPaneProps = {
   readonly context: Context
   readonly copy: () => Messages
   readonly layout: () => RulesLayout
@@ -206,12 +195,21 @@ export type RulesDetailPaneProps = {
   readonly onCancelEdit: () => void
   readonly onScrollPreviewBy: (delta: number) => void
   readonly onEditorRef: (node: TextareaRenderable) => void
-  readonly onDraftChange: (text: string) => void
+  readonly onDraftChange: () => void
 }
 
 export function RulesDetailPane(props: RulesDetailPaneProps) {
   const theme = () => props.context.theme
   const r = () => props.copy().rules
+  let editorFocusTimer: ReturnType<typeof setTimeout> | undefined
+  let disposed = false
+  onCleanup(() => {
+    disposed = true
+    if (editorFocusTimer !== undefined) {
+      clearTimeout(editorFocusTimer)
+      editorFocusTimer = undefined
+    }
+  })
 
   return (
     <box
@@ -261,7 +259,7 @@ export function RulesDetailPane(props: RulesDetailPaneProps) {
                   </b>
                 </text>
                 <text fg={theme().text.feedback.info.base} wrapMode="none" selectable={false}>
-                  {`[${statusLabel(entry().status, r())}]`}
+                  {`[${r()[STATUS_LABEL_KEYS[entry().status]]}]`}
                 </text>
               </box>
               <box flexDirection="row" alignItems="center" gap={1} flexShrink={0}>
@@ -408,8 +406,10 @@ export function RulesDetailPane(props: RulesDetailPaneProps) {
                 <textarea
                   ref={(node: TextareaRenderable) => {
                     props.onEditorRef(node)
-                    setTimeout(() => {
-                      if (!node.isDestroyed) node.focus()
+                    if (editorFocusTimer !== undefined) clearTimeout(editorFocusTimer)
+                    editorFocusTimer = setTimeout(() => {
+                      editorFocusTimer = undefined
+                      if (!disposed && !node.isDestroyed) node.focus()
                     }, 1)
                   }}
                   flexGrow={1}
@@ -419,9 +419,7 @@ export function RulesDetailPane(props: RulesDetailPaneProps) {
                   textColor={theme().text.formfield.base}
                   focusedTextColor={theme().text.formfield.base}
                   cursorColor={theme().text.base}
-                  onContentChange={() => {
-                    props.onDraftChange("")
-                  }}
+                  onContentChange={props.onDraftChange}
                 />
               </box>
             </Show>
