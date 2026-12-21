@@ -349,4 +349,40 @@ export type Messages = {
     readonly requestNumber: (num: number) => string
     readonly lineRange: (start: number, end: number, total: number) => string
   }
+  readonly rules: {
+    readonly commandTitle: string
+    readonly commandDescription: string
+    readonly title: string
+    readonly searchPlaceholder: string
+    readonly scopeGlobal: string
+    readonly scopeProject: string
+    readonly scopeNested: string
+    readonly scopeInstruction: string
+    readonly statusActive: string
+    readonly statusFallback: string
+    readonly statusLazy: string
+    readonly statusMissing: string
+    readonly statusUrl: string
+    readonly actionEdit: string
+    readonly actionCreate: string
+    readonly actionOpenExternal: string
+    readonly actionRefresh: string
+    readonly actionSave: string
+    readonly actionCancel: string
+    readonly actionBack: string
+    readonly emptySelection: string
+    readonly emptyFile: string
+    readonly missingFileHint: string
+    readonly remoteUrlHint: string
+    readonly loadFailed: string
+    readonly saveFailed: string
+    readonly openExternalFailed: string
+    readonly refreshedToast: string
+    readonly savedToast: (displayPath: string) => string
+    readonly createdToast: (displayPath: string) => string
+    readonly openedExternalToast: (editor: string) => string
+    readonly summaryStats: (files: number, lines: number, tokens: string) => string
+    readonly footerHint: string
+    readonly footerHintEditing: string
+  }
 }

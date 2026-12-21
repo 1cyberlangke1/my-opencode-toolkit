@@ -1,5 +1,6 @@
 import type { Settings } from "./settings.ts"
 import type { ContextTraceData } from "./rpc-trace.ts"
+import type { RuleOpenExternalResult, RuleSaveResult, RulesListData } from "./rpc-rules.ts"
 import type {
   CustomModelConfig,
   CustomProviderConfig,
@@ -149,6 +150,9 @@ export type ToolkitRpcClient = {
   sessionDelete(input: { readonly sessionID: string }, options?: RpcCallOptions): Promise<{ readonly ok: boolean; readonly error?: string }>
   sessionsPrune(input: { readonly retentionDays?: number; readonly dryRun?: boolean; readonly excludeSessionIDs?: readonly string[] }, options?: RpcCallOptions): Promise<SessionsPruneResult>
   contextTraceGet(input: { readonly sessionID: string }, options?: RpcCallOptions): Promise<ContextTraceData>
+  rulesList(input: Record<string, never>, options?: RpcCallOptions): Promise<RulesListData>
+  ruleSave(input: { readonly path: string; readonly content: string }, options?: RpcCallOptions): Promise<RuleSaveResult>
+  ruleOpenExternal(input: { readonly path: string; readonly editorCommand?: string }, options?: RpcCallOptions): Promise<RuleOpenExternalResult>
   events: {
     on(
       name: "toast",

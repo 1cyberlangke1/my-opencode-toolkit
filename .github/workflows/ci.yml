@@ -105,6 +105,7 @@ jobs:
               pnpm build:tui
               bun scripts/e2e-provider.mjs
               bun scripts/e2e-tui.mjs
+              bun scripts/e2e-rules.mjs
           - shard: update
             run: |
               pnpm build:tui

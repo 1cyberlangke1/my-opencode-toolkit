@@ -10,6 +10,13 @@ import {
 } from "./rpc-panel.ts"
 import { ContextTraceInputJson, ContextTraceOutputJson } from "./rpc-trace.ts"
 import {
+  RuleOpenExternalInputJson,
+  RuleOpenExternalOutputJson,
+  RuleSaveInputJson,
+  RuleSaveOutputJson,
+  RulesListOutputJson,
+} from "./rpc-rules.ts"
+import {
   AvailableModelsGetOutputJson,
   EmptyInputJson,
   OkResultJson,
@@ -69,6 +76,9 @@ export const ToolkitRpc: Rpc.PortableDefinition = {
     sessionDelete: { input: SessionDeleteInputJson, output: OkResultJson },
     sessionsPrune: { input: SessionsPruneInputJson, output: SessionsPruneOutputJson },
     contextTraceGet: { input: ContextTraceInputJson, output: ContextTraceOutputJson },
+    rulesList: { input: EmptyInputJson, output: RulesListOutputJson },
+    ruleSave: { input: RuleSaveInputJson, output: RuleSaveOutputJson },
+    ruleOpenExternal: { input: RuleOpenExternalInputJson, output: RuleOpenExternalOutputJson },
   },
   events: {
     toast: { schema: ToastEventJson },

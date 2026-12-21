@@ -53,6 +53,24 @@ export function hoverProps(setActive: (active: boolean) => void) {
   }
 }
 
+/** 主动清掉底层会话输入框等残余焦点，防止光标穿透弹窗并截走 ↑/↓ 按键。 */
+export function blurFocusedRenderable(context: Context): void {
+  const renderer = context.renderer as unknown as {
+    readonly currentFocusedRenderable?: { blur?: () => void } | null
+  }
+  renderer.currentFocusedRenderable?.blur?.()
+}
+
+/** 挂载至 `app` 槽位的全屏弹窗需显式推入 `modal` 输入模式，否则宿主的 `mode: "modal"` 快捷键层不会激活。 */
+export function pushModalKeymapMode(context: Context): (() => void) | undefined {
+  const mode = (
+    context.keymap as unknown as {
+      readonly mode?: { readonly push?: (name: string) => () => void }
+    }
+  ).mode
+  return typeof mode?.push === "function" ? mode.push("modal") : undefined
+}
+
 /** 统一鼠标滚轮处理器：屏蔽非上下滚动并阻止冒泡，默认每次滚动 3 行。 */
 export function wheelScrollHandler(onScroll: (delta: number) => void, step = 3) {
   return (event: MouseEvent): void => {

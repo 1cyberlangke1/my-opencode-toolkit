@@ -36,3 +36,9 @@ export const TRACE_COMMAND_ID = `${PLUGIN_ID}.trace`
 
 /** 上下文轨迹斜杠命令名（用户输入 `/trace`）。 */
 export const TRACE_SLASH_NAME = "trace"
+
+/** TUI 规则文件管理命令 id。 */
+export const RULES_COMMAND_ID = `${PLUGIN_ID}.rules`
+
+/** 规则文件管理斜杠命令名（用户输入 `/rules`）。 */
+export const RULES_SLASH_NAME = "rules"

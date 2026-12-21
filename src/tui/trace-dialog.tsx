@@ -11,14 +11,16 @@
 
 import type { Context } from "@opencode/plugin/tui/context"
 import type { MouseEvent } from "@opentui/core"
-import { createEffect, createMemo, createSignal, For, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from "solid-js"
 
 import type { Messages } from "../i18n/index.ts"
 import { displayWidth, fitSingleLine } from "../shared/display-width.ts"
 import type { ContextTraceData, TraceEntry, TraceEntryKind } from "../shared/rpc-trace.ts"
 import {
+  blurFocusedRenderable,
   CloseButton,
   HoverButton,
+  pushModalKeymapMode,
   SearchBar,
   wheelScrollHandler,
 } from "./settings/ui-primitives.tsx"
@@ -219,6 +221,17 @@ export function TraceDialogView(props: TraceDialogViewProps) {
   const [detailScroll, setDetailScroll] = createSignal(0)
   const [thinkingExpanded, setThinkingExpanded] = createSignal(false)
   const [refreshing, setRefreshing] = createSignal(false)
+
+  const popModalMode = pushModalKeymapMode(props.context)
+  onCleanup(() => {
+    popModalMode?.()
+  })
+  onMount(() => {
+    blurFocusedRenderable(props.context)
+    setTimeout(() => {
+      if (!searchFocused()) blurFocusedRenderable(props.context)
+    }, 10)
+  })
 
   // 泳道色块、列表行与概述可点击区块的悬停态（其余按钮均由 HoverButton/CloseButton/SearchBar 内置）
   const [hoveredLaneEntry, setHoveredLaneEntry] = createSignal<number | undefined>(undefined)
@@ -524,6 +537,7 @@ export function TraceDialogView(props: TraceDialogViewProps) {
         run() {
           if (searchFocused()) {
             setSearchFocused(false)
+            blurFocusedRenderable(props.context)
             return
           }
           if (detailOpen() && (layout().mode === "compact" || focusPane() === "detail")) {
@@ -595,6 +609,7 @@ export function TraceDialogView(props: TraceDialogViewProps) {
         run() {
           if (searchFocused()) {
             setSearchFocused(false)
+            blurFocusedRenderable(props.context)
             return
           }
           if (selectedEntry() !== undefined) {
@@ -610,6 +625,7 @@ export function TraceDialogView(props: TraceDialogViewProps) {
         run() {
           if (searchFocused()) {
             setSearchFocused(false)
+            blurFocusedRenderable(props.context)
             return
           }
           if (!detailOpen()) {

@@ -4,6 +4,7 @@ import type { ProviderService } from "./provider/service.ts"
 import type { CustomProviderConfig, KnownModelRef } from "./provider/types.ts"
 import type { SchedulingHandle } from "./scheduling/index.ts"
 import { DEFAULT_MAX_AGE_DAYS } from "./scheduling/types.ts"
+import { discoverRules, openRuleInExternalEditor, saveRuleFile } from "./rules/index.ts"
 import { deleteManagedSession, listManagedSessions, pruneExpiredSessions } from "./sessions/index.ts"
 import { asRecord } from "./shared/json.ts"
 import {
@@ -296,6 +297,21 @@ export async function registerToolkitRpc(args: ToolkitRpcArgs) {
         }
       }
       return args.traceRecorder.buildTrace(ctx, sessionID)
+    },
+    rulesList: async () => discoverRules(ctx.location.directory),
+    ruleSave: async (input) => {
+      const targetPath = readString(input, "path")
+      const content = readString(input, "content")
+      if (targetPath.length === 0) return { ok: false, error: "Missing path" }
+      return saveRuleFile(ctx.location.directory, targetPath, content)
+    },
+    ruleOpenExternal: async (input) => {
+      const targetPath = readString(input, "path")
+      if (targetPath.length === 0) return { ok: false, error: "Missing path" }
+      const explicit = readString(input, "editorCommand")
+      const settings = await loadSettings(ctx)
+      const editorCommand = explicit.length > 0 ? explicit : (settings.editor.enabled ? settings.editor.command : "")
+      return openRuleInExternalEditor(ctx.location.directory, targetPath, editorCommand)
     },
   })
 }

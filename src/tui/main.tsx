@@ -6,7 +6,7 @@ import { createSignal } from "solid-js"
 import { localeOf, resolveMessages, type Messages } from "../i18n/index.ts"
 import { CONFIG_FILE, fallbackConfigFiles, globalConfigDirectory } from "../shared/config-paths.ts"
 import { EditorHint } from "./editor-hint.tsx"
-import { PROVIDER_COMMAND_ID, PROVIDER_SLASH_NAME, SESSIONS_COMMAND_ID, SESSIONS_SLASH_NAME, SETTINGS_COMMAND_ID, SETTINGS_SLASH_NAME, TRACE_COMMAND_ID, TRACE_SLASH_NAME, TUI_PLUGIN_ID } from "../shared/identity.ts"
+import { PROVIDER_COMMAND_ID, PROVIDER_SLASH_NAME, RULES_COMMAND_ID, RULES_SLASH_NAME, SESSIONS_COMMAND_ID, SESSIONS_SLASH_NAME, SETTINGS_COMMAND_ID, SETTINGS_SLASH_NAME, TRACE_COMMAND_ID, TRACE_SLASH_NAME, TUI_PLUGIN_ID } from "../shared/identity.ts"
 import { openProviderMenu } from "./provider-menu.ts"
 import { openSessionMenu } from "./session-menu.ts"
 import { applyEditorEnvironment, DEFAULT_SETTINGS, type Settings } from "../shared/settings.ts"
@@ -17,6 +17,7 @@ import { ContextStats } from "./context-stats.tsx"
 import { Sidebar, type SidebarSection } from "./sidebar.tsx"
 import { registerSidebarItem, SIDEBAR_PRIORITY } from "./sidebar-hub.tsx"
 import { createSettingsMenu } from "./settings-menu.tsx"
+import { openRulesDialog } from "./rules-dialog.tsx"
 import { openTraceDialog } from "./trace-dialog.tsx"
 
 export { createUpdateMenu } from "./update-menu.tsx"
@@ -207,6 +208,33 @@ export default Plugin.define({
                 if (route.type !== "session") return undefined
                 return rpc.contextTraceGet({ sessionID: route.sessionID }, callOptions())
               },
+            })
+          },
+        },
+        {
+          id: RULES_COMMAND_ID,
+          title: copy().rules.commandTitle,
+          description: copy().rules.commandDescription,
+          group: copy().command.group,
+          slash: { name: RULES_SLASH_NAME },
+          palette: true,
+          run() {
+            void openRulesDialog({
+              context,
+              copy,
+              locale: () => (localeOf(settings().lang) === "zh" ? "zh" : "en"),
+              loadRules: () => rpc.rulesList({}, callOptions()),
+              saveRule: (path, content) => rpc.ruleSave({ path, content }, callOptions()),
+              openExternal: (path) =>
+                rpc.ruleOpenExternal(
+                  {
+                    path,
+                    ...(settings().editor.enabled && settings().editor.command.trim().length > 0
+                      ? { editorCommand: settings().editor.command }
+                      : {}),
+                  },
+                  callOptions(),
+                ),
             })
           },
         },

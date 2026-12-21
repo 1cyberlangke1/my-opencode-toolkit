@@ -69,6 +69,7 @@
     "test:e2e": "bun scripts/e2e-load.mjs && bun scripts/e2e-tool-visibility.mjs && bun scripts/e2e-commit-attribution.mjs && bun scripts/e2e-settings-sync.mjs && bun scripts/e2e-provider.mjs && bun scripts/e2e-update.mjs && bun scripts/e2e-subagent-model-guard.mjs",
     "test:e2e:coauthor": "bun scripts/e2e-commit-attribution.mjs",
     "test:e2e:provider": "bun scripts/e2e-provider.mjs",
+    "test:e2e:rules": "bun scripts/e2e-rules.mjs",
     "test:e2e:settings-sync": "bun scripts/e2e-settings-sync.mjs",
     "test:e2e:subagent-guard": "bun scripts/e2e-subagent-model-guard.mjs",
     "test:e2e:tui": "bun scripts/e2e-tui.mjs",
