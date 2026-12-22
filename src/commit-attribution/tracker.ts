@@ -10,6 +10,7 @@ import { setBounded } from "../shared/bounded.ts"
 
 const MAX_TRACKED_SESSIONS = 1024
 const MAX_MODEL_HISTORY_PER_SESSION = 32
+const MAX_SUBAGENTS_PER_SESSION = 128
 
 /** 计算会话模型历史去重键。 */
 export function modelHistoryKey(model: Pick<SessionModel, "providerID" | "modelID">): string {
@@ -121,8 +122,14 @@ export class AttributionTracker {
       ...(input.modelOverride === undefined ? {} : { modelOverride: input.modelOverride }),
     }
     const list = this.subagents.get(parentSessionID)
-    if (list === undefined) setBounded(this.subagents, parentSessionID, [dispatch], MAX_TRACKED_SESSIONS)
-    else list.push(dispatch)
+    if (list === undefined) {
+      setBounded(this.subagents, parentSessionID, [dispatch], MAX_TRACKED_SESSIONS)
+    } else {
+      list.push(dispatch)
+      if (list.length > MAX_SUBAGENTS_PER_SESSION) {
+        list.splice(0, list.length - MAX_SUBAGENTS_PER_SESSION)
+      }
+    }
     return id
   }
 

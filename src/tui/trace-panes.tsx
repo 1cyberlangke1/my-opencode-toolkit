@@ -121,15 +121,15 @@ export function TraceDetailPane(props: TraceDetailPaneProps) {
             {/* 概述页签（支持鼠标滚轮与键盘滚动） */}
             <Show when={props.activeTab() === "overview"}>
               {(() => {
-                const viewH = props.detailViewportHeight()
-                const rows = props.overviewRows()
-                const maxStart = Math.max(0, rows.length - viewH)
-                const start = Math.min(props.detailScroll(), maxStart)
-                const visibleRows = rows.slice(start, start + viewH)
+                const viewH = () => props.detailViewportHeight()
+                const rows = () => props.overviewRows()
+                const maxStart = () => Math.max(0, rows().length - viewH())
+                const start = () => Math.min(props.detailScroll(), maxStart())
+                const visibleRows = () => rows().slice(start(), start() + viewH())
                 return (
                   <>
                     <box flexDirection="column" flexGrow={1} overflow="hidden">
-                      <For each={visibleRows}>
+                      <For each={visibleRows()}>
                         {(row) =>
                           row.kind === "kv" ? (
                             <box flexDirection="row" justifyContent="space-between" height={1} flexShrink={0}>
@@ -178,16 +178,16 @@ export function TraceDetailPane(props: TraceDetailPaneProps) {
                     </box>
                     <box flexDirection="row" justifyContent="space-between" height={1} flexShrink={0}>
                       <text fg={PALETTE.dimText} wrapMode="none" selectable={false}>
-                        {rows.length > viewH
+                        {rows().length > viewH()
                           ? props.copy.lineRange(
-                              start + 1,
-                              Math.min(rows.length, start + viewH),
-                              rows.length,
+                              start() + 1,
+                              Math.min(rows().length, start() + viewH()),
+                              rows().length,
                             )
                           : ""}
                       </text>
                       <text fg={PALETTE.dimText} wrapMode="none" selectable={false}>
-                        {rows.length > viewH ? props.copy.scrollHint : ""}
+                        {rows().length > viewH() ? props.copy.scrollHint : ""}
                       </text>
                     </box>
                   </>

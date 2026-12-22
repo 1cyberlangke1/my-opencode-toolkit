@@ -268,7 +268,8 @@ export async function pruneExpiredSessions(
   const emitProgress = (force: boolean): void => {
     if (onProgress === undefined) return
     const now = Date.now()
-    if (!force && now - lastEmitAt < PROGRESS_EMIT_MIN_INTERVAL_MS) return
+    const elapsed = now - lastEmitAt
+    if (!force && elapsed >= 0 && elapsed < PROGRESS_EMIT_MIN_INTERVAL_MS) return
     lastEmitAt = now
     onProgress({
       done: doneCount,

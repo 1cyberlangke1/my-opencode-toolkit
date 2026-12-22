@@ -187,7 +187,11 @@ export async function saveCustomProvider(
     }
 
     for (const [modelID, m] of Object.entries(provider.models)) {
-      const existingModel = isRecord(existingModels[modelID]) ? existingModels[modelID] : undefined
+      if (modelID === "__proto__" || modelID === "constructor" || modelID === "prototype") continue
+      const existingModel =
+        Object.hasOwn(existingModels, modelID) && isRecord(existingModels[modelID])
+          ? existingModels[modelID]
+          : undefined
       const existingLimit = existingModel !== undefined && isRecord(existingModel["limit"]) ? existingModel["limit"] : {}
       const existingCaps =
         existingModel !== undefined && isRecord(existingModel["capabilities"]) ? existingModel["capabilities"] : {}
@@ -231,6 +235,7 @@ export async function saveCustomProvider(
     }
 
     for (const existingID of Object.keys(existingModels)) {
+      if (existingID === "__proto__" || existingID === "constructor" || existingID === "prototype") continue
       if (!Object.hasOwn(provider.models, existingID)) {
         next = applyEdits(next, modify(next, [...basePath, "models", existingID], undefined, JSONC_FORMAT))
       }

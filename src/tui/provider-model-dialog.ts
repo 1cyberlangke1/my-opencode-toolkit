@@ -104,11 +104,11 @@ export async function manageModelsDialog(
           await openModelEditor(cleanID, addedModel)
         } catch (err) {
           const msg = err instanceof Error ? err.message : text.provider.unknownError
-          context.ui.toast.show({ message: `${text.provider.refetchFailed}: ${msg}`, variant: "error" })
+          context.ui.toast.show({ message: `${text.provider.modelMatchFailed}: ${msg}`, variant: "error" })
         }
       }
     } else {
-      const selectedModel = draft.models[choice]
+      const selectedModel = Object.hasOwn(draft.models, choice) ? draft.models[choice] : undefined
       if (selectedModel !== undefined) {
         await openModelEditor(choice, selectedModel)
       }
@@ -184,7 +184,9 @@ async function editSingleModelDialog(
       })
       if (rawNum !== undefined && /^\d+$/.test(rawNum.trim())) {
         const num = Number.parseInt(rawNum.trim(), 10)
-        await apply({ limit: isContext ? { context: num, output: limit.output } : { context: limit.context, output: num } })
+        if (Number.isSafeInteger(num) && num > 0) {
+          await apply({ limit: isContext ? { context: num, output: limit.output } : { context: limit.context, output: num } })
+        }
       }
     } else if (choice === "tools" || choice === "vision" || choice === "audio" || choice === "video") {
       const prev = current.capabilities
@@ -202,7 +204,7 @@ async function editSingleModelDialog(
         }
       } catch (err) {
         const msg = err instanceof Error ? err.message : text.provider.unknownError
-        context.ui.toast.show({ message: `${text.provider.refetchFailed}: ${msg}`, variant: "error" })
+        context.ui.toast.show({ message: `${text.provider.modelMatchFailed}: ${msg}`, variant: "error" })
       }
     } else if (choice === "delete") {
       if (await onDelete()) return

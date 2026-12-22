@@ -48,7 +48,8 @@ export class ProviderService {
    */
   private async knownModels(): Promise<readonly KnownModelRef[]> {
     const cached = this.knownCache
-    if (cached !== undefined && Date.now() - cached.at < KNOWN_MODELS_TTL_MS) return cached.models
+    const age = cached !== undefined ? Date.now() - cached.at : -1
+    if (cached !== undefined && age >= 0 && age < KNOWN_MODELS_TTL_MS) return cached.models
     if (this.knownInflight !== undefined) return this.knownInflight
     this.knownInflight = this.listKnown()
       .then((models) => {

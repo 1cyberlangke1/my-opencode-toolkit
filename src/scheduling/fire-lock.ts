@@ -26,7 +26,8 @@ export function claimCronMessage(id: string, sessionID: string): boolean {
   const at = Date.now()
   const table = claims()
   for (const [key, claim] of table) {
-    if (at - claim.at > CLAIM_TTL_MS) table.delete(key)
+    const age = at - claim.at
+    if (age < 0 || age > CLAIM_TTL_MS) table.delete(key)
   }
   if (table.has(id)) return false
   table.set(id, { at, sessionID })

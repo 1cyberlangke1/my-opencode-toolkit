@@ -273,7 +273,8 @@ export function createSubagentModelGuard(deps: {
 
   const getAvailableBaseSet = async (): Promise<ReadonlySet<string> | undefined> => {
     const now = Date.now()
-    if (ttlMs > 0 && availableCache !== undefined && now - availableCache.at < ttlMs) {
+    const age = availableCache !== undefined ? now - availableCache.at : -1
+    if (ttlMs > 0 && availableCache !== undefined && age >= 0 && age < ttlMs) {
       return availableCache.baseSet
     }
     const epoch = cacheEpoch

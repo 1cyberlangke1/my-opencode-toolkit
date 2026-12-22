@@ -346,7 +346,10 @@ export function RulesDialogView(props: RulesDialogProps) {
           <box flexDirection="row" alignItems="center" gap={2} flexShrink={1}>
             <text fg={theme().text.base} wrapMode="none" selectable={false}><b>{r().title}</b></text>
             <text fg={theme().text.muted} wrapMode="none" selectable={false}>
-              {r().summaryStats(data().entries.filter((e) => e.exists).length, data().totalLines, formatRuleTokens(data().totalTokens))}
+              {fitSingleLine(
+                r().summaryStats(data().entries.filter((e) => e.exists).length, data().totalLines, formatRuleTokens(data().totalTokens)),
+                Math.max(8, layout().width - 28),
+              )}
             </text>
           </box>
           <box flexDirection="row" alignItems="center" gap={1} flexShrink={0}>

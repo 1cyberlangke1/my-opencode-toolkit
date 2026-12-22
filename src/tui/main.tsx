@@ -126,7 +126,13 @@ export default Plugin.define({
           applySettings(saved)
         }
       } catch {
-        if (seq === settingsSeq) applySettings(lastConfirmed)
+        if (seq === settingsSeq) {
+          applySettings(lastConfirmed)
+          context.ui.toast.show({
+            message: copy().rules.saveFailed,
+            variant: "error",
+          })
+        }
       }
     }
 

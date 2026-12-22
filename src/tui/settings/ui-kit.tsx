@@ -85,7 +85,15 @@ export function SettingsPanel(props: SettingsPanelProps) {
     subDialogTimer = setTimeout(() => {
       subDialogTimer = undefined
       if (disposed) { subDialogPending = false; return }
-      void Promise.resolve().then(task).catch(() => undefined).finally(() => { subDialogPending = false })
+      void Promise.resolve()
+        .then(task)
+        .catch((err: unknown) => {
+          if (!disposed) {
+            const msg = err instanceof Error ? err.message : String(err)
+            props.context.ui.toast.show({ message: msg, variant: "error" })
+          }
+        })
+        .finally(() => { subDialogPending = false })
     }, 0)
   }
 
@@ -258,7 +266,7 @@ export function SettingsPanel(props: SettingsPanelProps) {
             if (badge !== undefined) deferSubDialog(() => badge.onTrigger())
           },
         ],
-        ["escape", dk.keyClose, () => { props.context.ui.dialog.clear(); }],
+        ["escape", dk.keyClose, () => { setTimeout(() => { props.context.ui.dialog.clear() }, 0) }],
       ]),
     }
   })
@@ -334,7 +342,7 @@ export function SettingsPanel(props: SettingsPanelProps) {
         badgeHovered={badgeHovered}
         setBadgeHovered={setBadgeHovered}
         onTriggerBadge={(badge) => { deferSubDialog(() => badge.onTrigger()) }}
-        onClose={() => { props.context.ui.dialog.clear() }}
+        onClose={() => { setTimeout(() => { props.context.ui.dialog.clear() }, 0) }}
       />
 
       <Show when={picker()}>

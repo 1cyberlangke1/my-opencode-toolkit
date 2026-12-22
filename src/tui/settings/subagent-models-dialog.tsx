@@ -235,32 +235,58 @@ export function showSubagentModelsDialog(
               setScrollOffset(0)
             }}
             rightExtra={
-              <box flexDirection="row" gap={1} flexShrink={0}>
-                <HoverButton
-                  context={context}
-                  label={`[${onlySelected() ? copy.menu.subagentModelGuardFilterSelected : copy.menu.subagentModelGuardFilterAll}]`}
-                  active={onlySelected()}
-                  idleBg={theme().background.raised.high}
-                  onPress={toggleFilterMode}
-                />
-                <HoverButton
-                  context={context}
-                  label={`[${copy.menu.subagentModelGuardSelectAll}]`}
-                  active={allFilteredSelected()}
-                  idleBg={theme().background.raised.high}
-                  onPress={toggleAllFiltered}
-                />
-                <HoverButton
-                  context={context}
-                  label={`[${copy.menu.subagentModelGuardInvert}]`}
-                  idleBg={theme().background.raised.high}
-                  onPress={invertAllFiltered}
-                />
-              </box>
+              width() >= 56 ? (
+                <box flexDirection="row" gap={1} flexShrink={0}>
+                  <HoverButton
+                    context={context}
+                    label={`[${onlySelected() ? copy.menu.subagentModelGuardFilterSelected : copy.menu.subagentModelGuardFilterAll}]`}
+                    active={onlySelected()}
+                    idleBg={theme().background.raised.high}
+                    onPress={toggleFilterMode}
+                  />
+                  <HoverButton
+                    context={context}
+                    label={`[${copy.menu.subagentModelGuardSelectAll}]`}
+                    active={allFilteredSelected()}
+                    idleBg={theme().background.raised.high}
+                    onPress={toggleAllFiltered}
+                  />
+                  <HoverButton
+                    context={context}
+                    label={`[${copy.menu.subagentModelGuardInvert}]`}
+                    idleBg={theme().background.raised.high}
+                    onPress={invertAllFiltered}
+                  />
+                </box>
+              ) : undefined
             }
             countText={countSummary()}
             countEmpty={visibleRows().length === 0}
           />
+          <Show when={width() < 56}>
+            <box flexDirection="row" gap={1} flexShrink={0} flexWrap="wrap">
+              <HoverButton
+                context={context}
+                label={`[${onlySelected() ? copy.menu.subagentModelGuardFilterSelected : copy.menu.subagentModelGuardFilterAll}]`}
+                active={onlySelected()}
+                idleBg={theme().background.raised.high}
+                onPress={toggleFilterMode}
+              />
+              <HoverButton
+                context={context}
+                label={`[${copy.menu.subagentModelGuardSelectAll}]`}
+                active={allFilteredSelected()}
+                idleBg={theme().background.raised.high}
+                onPress={toggleAllFiltered}
+              />
+              <HoverButton
+                context={context}
+                label={`[${copy.menu.subagentModelGuardInvert}]`}
+                idleBg={theme().background.raised.high}
+                onPress={invertAllFiltered}
+              />
+            </box>
+          </Show>
           <box
             flexDirection="column"
             height={listHeight()}

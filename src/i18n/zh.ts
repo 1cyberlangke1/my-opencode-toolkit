@@ -194,6 +194,7 @@ export const zh: Messages = {
     refetching: "正在拉取模型并匹配能力...",
     refetchSuccess: (count) => `已成功拉取并匹配 ${count.toString()} 个模型`,
     refetchFailed: "拉取远端模型失败",
+    modelMatchFailed: "匹配模型能力失败",
     manageModels: "管理模型",
     modelsTitle: "模型列表",
     addModelManual: "➕ 手动添加模型...",

@@ -59,7 +59,7 @@ export function SettingsRowItem(props: {
   const prefix = treePrefix(row)
   const isAdd = row.kind === "action" && isAddLabel(row.label)
   const labelCols = 2 + displayWidth(prefix) + displayWidth(row.label)
-  const maxValueCols = () => Math.max(12, props.listWidth() - labelCols - 4)
+  const maxValueCols = () => Math.max(0, props.listWidth() - labelCols - 4)
   const labelFg = () => {
     if (isAdd) return hovered() || active() ? theme().text.feedback.success.base : theme().text.feedback.info.base
     return muted ? theme().text.muted : theme().text.base

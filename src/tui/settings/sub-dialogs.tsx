@@ -165,7 +165,7 @@ export function showUnifiedSelect<V extends string>(
                   const highlighted = () => active() || hovered()
                   const isAdd = item.tone === "add" || item.title.trimStart().startsWith("+")
                   const isDanger = item.tone === "danger"
-                  const maxDetailCols = () => Math.max(8, width() - 2 - displayWidth(item.title) - 8)
+                  const maxDetailCols = () => Math.max(0, width() - 2 - displayWidth(item.title) - 8)
                   const titleFg = () => {
                     if (isDanger) return highlighted() ? theme().text.feedback.error.base : theme().text.feedback.warning.base
                     if (isAdd) return highlighted() ? theme().text.feedback.success.base : theme().text.feedback.info.base

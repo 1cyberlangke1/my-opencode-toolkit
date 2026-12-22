@@ -48,7 +48,7 @@ export async function openTraceDialog(args: {
       const view = (
         <TraceDialogView
           context={args.context}
-          copy={args.copy()}
+          copy={args.copy}
           data={data}
           onRefresh={args.loadTrace}
           onClose={close}

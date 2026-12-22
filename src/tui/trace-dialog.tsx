@@ -31,7 +31,7 @@ import { compressLaneRuns, PALETTE, type OverviewActionId, type OverviewRow } fr
 
 type TraceDialogViewProps = {
   readonly context: Context
-  readonly copy: Messages
+  readonly copy: Messages | (() => Messages)
   readonly data: ContextTraceData
   readonly onRefresh?: () => Promise<ContextTraceData | undefined>
   readonly onClose: () => void
@@ -45,7 +45,8 @@ type TraceDialogViewProps = {
  * 可独立挂载测试的 DeepSeek Harness 风格轨迹弹窗主体组件。
  */
 export function TraceDialogView(props: TraceDialogViewProps) {
-  const t = () => props.copy.trace
+  const resolveCopy = (): Messages => (typeof props.copy === "function" ? props.copy() : props.copy)
+  const t = () => resolveCopy().trace
   const [traceData, setTraceData] = createSignal<ContextTraceData>(props.data)
   const [timelineMode, setTimelineMode] = createSignal<TraceTimelineMode>("sequence")
   const [collapseTurns, setCollapseTurns] = createSignal(false)
@@ -158,7 +159,7 @@ export function TraceDialogView(props: TraceDialogViewProps) {
       neededBodyRows(),
     ),
   )
-  const innerWidth = createMemo(() => Math.max(40, layout().dialogWidth - 4))
+  const innerWidth = createMemo(() => Math.max(8, layout().dialogWidth - 4))
   const detailViewportHeight = createMemo(() => Math.max(4, layout().detailHeight - 5))
 
   const syncListOffset = (nextIdx: number): void => {
@@ -246,7 +247,7 @@ export function TraceDialogView(props: TraceDialogViewProps) {
     }
   }
 
-  const dk = () => props.copy.dialog
+  const dk = () => resolveCopy().dialog
   const exitSearch = () => {
     setSearchFocused(false)
     blurFocusedRenderable(props.context)
@@ -340,7 +341,7 @@ export function TraceDialogView(props: TraceDialogViewProps) {
 
   const renderListPane = () => (
     <TraceListPane
-      copy={props.copy}
+      copy={resolveCopy()}
       layout={layout}
       visibleEntries={() => filtered().visible}
       hasSearch={() => filtered().hasSearch}

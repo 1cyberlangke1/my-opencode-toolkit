@@ -211,6 +211,7 @@ export type Messages = {
     readonly refetching: string
     readonly refetchSuccess: (count: number) => string
     readonly refetchFailed: string
+    readonly modelMatchFailed: string
     readonly manageModels: string
     readonly modelsTitle: string
     readonly addModelManual: string
