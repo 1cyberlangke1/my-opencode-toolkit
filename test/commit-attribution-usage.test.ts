@@ -8,6 +8,13 @@ import {
   resolveExchangeRate,
 } from "../src/commit-attribution/currency.ts"
 import { createCommitAttribution } from "../src/commit-attribution/index.ts"
+import {
+  calculateCostFromPricing,
+  extractPricedModelCatalog,
+  matchModelPricing,
+  scoreModelPricingMatch,
+  type PricedModelEntry,
+} from "../src/commit-attribution/pricing.ts"
 import { AttributionTracker } from "../src/commit-attribution/tracker.ts"
 import {
   buildUsageTrailer,
@@ -65,6 +72,7 @@ async function makeUsageHarness(options?: {
   readonly lang?: Lang
   readonly sessions?: Record<string, SessionRecord>
   readonly rateMap?: Record<string, number>
+  readonly pricedModels?: readonly PricedModelEntry[]
 }) {
   const beforeHooks: ((event: ToolBeforeEvent) => void | Promise<void>)[] = []
   const afterHooks: ((event: ToolAfterEvent) => void | Promise<void>)[] = []
@@ -105,6 +113,9 @@ async function makeUsageHarness(options?: {
       if (rate !== undefined) return Promise.resolve({ currency: code, rate, fallbackToUsd: false })
       return Promise.resolve({ currency: "USD", rate: 1, fallbackToUsd: true })
     },
+    ...(options?.pricedModels !== undefined
+      ? { readPricedModels: () => Promise.resolve(options.pricedModels ?? []) }
+      : {}),
   })
 
   return {
@@ -555,5 +566,167 @@ describe("提交钩子端到端：主代理 + 子代理用量统计与提交后�
       input: { command: 'git commit -m "second"' },
     })
     expect((c2.input as { command: string }).command).toContain("AI-Usage: 2K tokens (in 1.5K, out 500), $0.01")
+  })
+})
+
+describe("模型价格模糊匹配、已知免费 0 元与未知价格隐藏", () => {
+  const sampleCatalog = extractPricedModelCatalog([
+    {
+      providerID: "google",
+      id: "gemini-neon",
+      name: "Gemini Neon",
+      cost: [{ input: 2, output: 10, cache: { read: 0.5, write: 0 } }],
+    },
+    {
+      providerID: "google",
+      id: "gemini-4-pro",
+      name: "Gemini 4 Pro",
+      cost: [{ input: 3, output: 15, cache: { read: 0.75, write: 0 } }],
+    },
+    {
+      providerID: "deepseek",
+      id: "deepseek-v4",
+      name: "DeepSeek V4",
+      cost: [{ input: 0.5, output: 2, cache: { read: 0.1, write: 0 } }],
+    },
+    {
+      providerID: "local",
+      id: "ollama-free-model",
+      name: "Local Free",
+      cost: [{ input: 0, output: 0, cache: { read: 0, write: 0 } }],
+    },
+  ])
+
+  it("支持 gemini 4 neon ↔ gemini neon 双向模糊匹配，且代际护栏阻止跨代误匹配", () => {
+    expect(scoreModelPricingMatch("gemini 4 neon", "gemini-neon")).toBeGreaterThanOrEqual(0.9)
+    expect(scoreModelPricingMatch("gemini neon", "gemini-4-neon")).toBeGreaterThanOrEqual(0.9)
+    expect(scoreModelPricingMatch("my-relay/gemini-4-neon-preview", "google/gemini-neon")).toBeGreaterThanOrEqual(0.9)
+    // 跨代必须被护栏拦截
+    expect(scoreModelPricingMatch("gemini-3-pro", "gemini-4-pro")).toBe(0)
+    expect(scoreModelPricingMatch("deepseek-v3", "deepseek-v4")).toBe(0)
+
+    const matched = matchModelPricing({ providerID: "my-relay", modelID: "gemini 4 neon" }, sampleCatalog)
+    expect(matched?.matchedBy).toBe("fuzzy")
+    expect(matched?.matchedModelID).toBe("gemini-neon")
+
+    // 按命中单价计算花费（含缓存读与推理按 output 计价）
+    const usd = calculateCostFromPricing(
+      { input: 100_000, output: 10_000, reasoning: 10_000, cacheRead: 200_000, cacheWrite: 0 },
+      matched?.tiers ?? [],
+    )
+    // 0.1M * 2 + 0.02M * 10 + 0.2M * 0.5 = 0.2 + 0.2 + 0.1 = 0.5 USD
+    expect(usd).toBeCloseTo(0.5, 6)
+
+    // 跨代不命中，返回 undefined（价格未知）
+    expect(matchModelPricing({ providerID: "my-relay", modelID: "gemini-3-pro" }, sampleCatalog)).toBeUndefined()
+  })
+
+  it("未知价格直接不显示花费；仅开花费开关且未知价格时不注入空 trailer", async () => {
+    const h = await makeUsageHarness({
+      lang: "zh",
+      settings: { costCurrency: "CNY" },
+      rateMap: { CNY: 7.2 },
+      pricedModels: sampleCatalog,
+    })
+    h.emitModel({
+      sessionID: "ses_unknown",
+      agent: "build",
+      kind: "primary",
+      model: { id: "my-custom-mystery-model", providerID: "custom" },
+    })
+    h.attribution.recordUsage("ses_unknown", { input: 2000, output: 500, costUsd: 0, steps: 1 })
+
+    const ev = await h.emitBefore({
+      tool: "shell",
+      sessionID: "ses_unknown",
+      agent: "build",
+      id: "c_unk",
+      input: { command: 'git commit -m "unknown price"' },
+    })
+    const cmd = (ev.input as { command: string }).command
+    // 只展示 token，不出现 0.00 或费用字段
+    expect(cmd).toContain("AI-Tokens: 2.5K tokens（输入 2K、输出 500）")
+    expect(cmd).not.toContain("0.00")
+
+    // 只开花费开关时，未知价格应彻底不注入用量 trailer
+    h.settings.current = { ...h.settings.current, showTokenUsage: false, showCost: true }
+    const evCostOnly = await h.emitBefore({
+      tool: "shell",
+      sessionID: "ses_unknown",
+      agent: "build",
+      id: "c_unk_cost_only",
+      input: { command: 'git commit -m "unknown cost only"' },
+    })
+    const cmdCostOnly = (evCostOnly.input as { command: string }).command
+    expect(cmdCostOnly).not.toContain("AI-Cost")
+    expect(cmdCostOnly).not.toContain("AI-Usage")
+  })
+
+  it("已知免费模型（显式 0 单价或 :free 标签）显示 0 元，且 :free 不会被误匹配到付费版", async () => {
+    const h = await makeUsageHarness({
+      lang: "zh",
+      settings: { costCurrency: "CNY" },
+      rateMap: { CNY: 7.2 },
+      pricedModels: sampleCatalog,
+    })
+
+    // 1. 显式 0 单价目录模型
+    h.emitModel({
+      sessionID: "ses_free_catalog",
+      agent: "build",
+      kind: "primary",
+      model: { id: "ollama-free-model", providerID: "local" },
+    })
+    h.attribution.recordUsage("ses_free_catalog", { input: 1000, output: 500, costUsd: 0, steps: 1 })
+    const ev1 = await h.emitBefore({
+      tool: "shell",
+      sessionID: "ses_free_catalog",
+      agent: "build",
+      id: "c_free1",
+      input: { command: 'git commit -m "free catalog"' },
+    })
+    expect((ev1.input as { command: string }).command).toContain("AI-Usage: 1.5K tokens（输入 1K、输出 500），¥0.00")
+
+    // 2. 带 :free 后缀的免费渠道模型（即使目录里有付费 gemini-neon，也必须判为免费 0 元）
+    h.emitModel({
+      sessionID: "ses_free_tag",
+      agent: "build",
+      kind: "primary",
+      model: { id: "google/gemini-4-neon:free", providerID: "openrouter" },
+    })
+    h.attribution.recordUsage("ses_free_tag", { input: 100_000, output: 10_000, costUsd: 0, steps: 1 })
+    const ev2 = await h.emitBefore({
+      tool: "shell",
+      sessionID: "ses_free_tag",
+      agent: "build",
+      id: "c_free2",
+      input: { command: 'git commit -m "free tag"' },
+    })
+    expect((ev2.input as { command: string }).command).toContain("AI-Usage: 110K tokens（输入 100K、输出 10K），¥0.00")
+  })
+
+  it("中转站模型无原生 cost 时，通过模糊匹配（gemini 4 neon → gemini-neon）自动计算多币种花费", async () => {
+    const h = await makeUsageHarness({
+      lang: "zh",
+      settings: { costCurrency: "CNY" },
+      rateMap: { CNY: 7.2 },
+      pricedModels: sampleCatalog,
+    })
+    h.emitModel({
+      sessionID: "ses_fuzzy",
+      agent: "build",
+      kind: "primary",
+      model: { id: "gemini 4 neon", providerID: "my-relay" },
+    })
+    // 100K input ($0.20) + 10K output ($0.10) = $0.30 * 7.2 = ¥2.16
+    h.attribution.recordUsage("ses_fuzzy", { input: 100_000, output: 10_000, costUsd: 0, steps: 1 })
+    const ev = await h.emitBefore({
+      tool: "shell",
+      sessionID: "ses_fuzzy",
+      agent: "build",
+      id: "c_fuzzy",
+      input: { command: 'git commit -m "fuzzy price"' },
+    })
+    expect((ev.input as { command: string }).command).toContain("AI-Usage: 110K tokens（输入 100K、输出 10K），¥2.16")
   })
 })

@@ -60,6 +60,11 @@ export type CommitUsageSummary = UsageLedger & {
   readonly subagentCostUsd: number
   /** 参与本次提交的模型列表（已去重，便于自定义模板使用）。 */
   readonly models: readonly string[]
+  /**
+   * 本次花费价格是否已知（true 包含已知免费 0 元；false 表示未知价格，不展示花费）。
+   * 未显式传入时，默认仅 `costUsd > 0` 视为已知价格。
+   */
+  readonly costKnown?: boolean
 }
 
 const VALID_TRAILER_KEY_RE = /^([A-Za-z0-9-]+):\s*(.+)$/
@@ -159,6 +164,7 @@ function buildTemplateVariables(
   const totalCache = summary.cacheRead + summary.cacheWrite
   const convertedCost = summary.costUsd * exchange.rate
   const convertedSubagentCost = summary.subagentCostUsd * exchange.rate
+  const costKnown = summary.costKnown ?? summary.costUsd > 0
   const numberLocale = locale?.toLowerCase().startsWith("zh") ? "zh-CN" : "en-US"
 
   return {
@@ -170,12 +176,12 @@ function buildTemplateVariables(
     cache_read_tokens: formatTokens(summary.cacheRead),
     cache_write_tokens: formatTokens(summary.cacheWrite),
     cache_tokens: formatTokens(totalCache),
-    cost: formatCurrencyAmount(convertedCost, exchange.currency, numberLocale),
-    cost_usd: formatCurrencyAmount(summary.costUsd, "USD", "en-US"),
+    cost: costKnown ? formatCurrencyAmount(convertedCost, exchange.currency, numberLocale) : "",
+    cost_usd: costKnown ? formatCurrencyAmount(summary.costUsd, "USD", "en-US") : "",
     currency: exchange.currency,
     subagent_count: String(summary.subagentCount),
     subagent_tokens: formatTokens(summary.subagentTokens),
-    subagent_cost: formatCurrencyAmount(convertedSubagentCost, exchange.currency, numberLocale),
+    subagent_cost: costKnown ? formatCurrencyAmount(convertedSubagentCost, exchange.currency, numberLocale) : "",
     models: summary.models.join(", "),
     steps: String(summary.steps),
   }
@@ -235,14 +241,17 @@ export function buildUsageTrailer(args: {
 
   const total = totalTokenCount(summary)
   const hasTokens = total > 0
-  // 只开 token 开关但没有任何 token 数据时跳过，避免输出无意义的 0 tokens
-  if (settings.showTokenUsage && !settings.showCost && !hasTokens) return undefined
+  const costKnown = summary.costKnown ?? summary.costUsd > 0
+  const showTokensPart = settings.showTokenUsage && hasTokens
+  const showCostPart = settings.showCost && costKnown
+  // 既没有可展示的 token 也没有已知价格时跳过，避免输出无意义的空行或未知 0 元
+  if (!showTokensPart && !showCostPart) return undefined
 
   const locale = localeOf(lang)
   const defaultKey =
-    settings.showTokenUsage && settings.showCost
+    showTokensPart && showCostPart
       ? "AI-Usage"
-      : settings.showTokenUsage
+      : showTokensPart
         ? "AI-Tokens"
         : "AI-Cost"
 
@@ -261,9 +270,6 @@ export function buildUsageTrailer(args: {
     exchange.currency,
     numberLocale,
   )
-
-  const showTokensPart = settings.showTokenUsage && hasTokens
-  const showCostPart = settings.showCost
 
   const body = messages.commitUsage.format({
     showTokens: showTokensPart,

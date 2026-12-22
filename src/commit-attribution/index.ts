@@ -9,8 +9,15 @@ import { setBounded } from "../shared/bounded.ts"
 import { asRecord, firstNonEmptyString } from "../shared/json.ts"
 import type { Lang } from "../shared/settings.ts"
 import { resolveExchangeRate, type ExchangeRateResolution } from "./currency.ts"
+import {
+  calculateCostFromPricing,
+  extractPricedModelCatalog,
+  matchModelPricing,
+  type PricedModelEntry,
+} from "./pricing.ts"
 
 const MAX_PENDING_CALLS = 512
+const PRICING_CATALOG_TTL_MS = 60_000
 import { rewriteGitCommitCommand } from "./git-command.ts"
 import {
   AttributionTracker,
@@ -111,6 +118,7 @@ export async function createCommitAttribution(args: {
   readonly readSettings: () => Promise<CommitAttributionSettings>
   readonly readLang?: () => Promise<Lang>
   readonly resolveRate?: (currency: string) => Promise<ExchangeRateResolution>
+  readonly readPricedModels?: () => Promise<readonly PricedModelEntry[]>
   readonly tracker?: AttributionTracker
 }): Promise<CommitAttribution> {
   const { ctx } = args
@@ -118,6 +126,38 @@ export async function createCommitAttribution(args: {
   const resolveRate = args.resolveRate ?? ((currency: string) => resolveExchangeRate(currency))
   const pendingSubagentCalls = new Map<string, PendingSubagentCall>()
   const pendingCommits = new Map<string, PendingCommitCall>()
+  let cachedCatalog: { readonly entries: readonly PricedModelEntry[]; readonly fetchedAt: number } | undefined
+
+  /** 输入：无；输出：当前 OpenCode 模型目录中带有效价格的条目（短时缓存，失败降级为空）。 */
+  const readPricedModelsSafe = async (): Promise<readonly PricedModelEntry[]> => {
+    if (args.readPricedModels !== undefined) {
+      try {
+        return await args.readPricedModels()
+      } catch {
+        return []
+      }
+    }
+    const now = Date.now()
+    if (cachedCatalog !== undefined && now - cachedCatalog.fetchedAt < PRICING_CATALOG_TTL_MS) {
+      return cachedCatalog.entries
+    }
+    try {
+      const listRes: unknown = await ctx.model.list()
+      const rawData = Array.isArray(listRes) ? listRes : asRecord(listRes)?.["data"]
+      const records: Record<string, unknown>[] = []
+      if (Array.isArray(rawData)) {
+        for (const item of rawData) {
+          const rec = asRecord(item)
+          if (rec !== undefined) records.push(rec)
+        }
+      }
+      const entries = extractPricedModelCatalog(records)
+      cachedCatalog = { entries, fetchedAt: now }
+      return entries
+    } catch {
+      return cachedCatalog?.entries ?? []
+    }
+  }
 
   /** 输入：无；输出：当前语言设置，读取失败回落 auto。 */
   const readLangSafe = async (): Promise<Lang> => {
@@ -265,19 +305,23 @@ export async function createCommitAttribution(args: {
     let usageTrailer: string | undefined
     if (settings.showTokenUsage || settings.showCost) {
       const collected = await collectCommitUsage({
+        ctx,
         tracker,
         sessionID: event.sessionID,
         sessionInfo,
+        mainModel,
         pendingSubagents: pending,
         getChildInfo,
         models: collectDistinctModelNames(mainContext, switchedMainContexts, subagentContexts),
+        ...(settings.showCost ? { resolvePricing: readPricedModelsSafe } : {}),
       })
       usageConsumptions.push(...collected.consumptions)
       usageDispatchIDs.push(...collected.dispatchIDs)
       if (!isEmptyUsage(collected.summary)) {
+        const shouldFetchRate = settings.showCost && collected.summary.costKnown === true
         const [lang, exchange] = await Promise.all([
           readLangSafe(),
-          settings.showCost
+          shouldFetchRate
             ? resolveRate(settings.costCurrency).catch(
                 (): ExchangeRateResolution => ({ currency: "USD", rate: 1, fallbackToUsd: true }),
               )
@@ -505,37 +549,74 @@ function collectDistinctModelNames(
 /**
  * 汇总主会话与所有待署名子代理自上次成功提交以来的 token 消耗与美元花费。
  * 预期：优先使用 tracker 实时增量；未收到实时事件时以 `session.get` 扣除已提交基线兜底；
+ *       当 OpenCode 上报花费为 0 时，通过模型目录精确/模糊匹配单价（区分「已知免费 0 元」与「未知价格」）；
  *       同一 childSessionID 只统计一次，避免重复累加。
  */
 async function collectCommitUsage(args: {
+  readonly ctx: Plugin.Context
   readonly tracker: AttributionTracker
   readonly sessionID: string
   readonly sessionInfo: SessionInfo | undefined
+  readonly mainModel: SessionModel | undefined
   readonly pendingSubagents: readonly SubagentDispatch[]
   readonly getChildInfo: (childSessionID: string) => Promise<SessionInfo | undefined>
   readonly models: readonly string[]
+  readonly resolvePricing?: () => Promise<readonly PricedModelEntry[]>
 }): Promise<{
   readonly summary: CommitUsageSummary
   readonly consumptions: readonly UsageConsumptionEntry[]
   readonly dispatchIDs: readonly number[]
 }> {
-  const { tracker, sessionID, sessionInfo, pendingSubagents, getChildInfo, models } = args
+  const { ctx, tracker, sessionID, sessionInfo, mainModel, pendingSubagents, getChildInfo, models, resolvePricing } =
+    args
   const consumptions: UsageConsumptionEntry[] = []
   const dispatchIDs: number[] = []
+  let catalogPromise: Promise<readonly PricedModelEntry[]> | undefined
+  const getCatalog = (): Promise<readonly PricedModelEntry[]> => {
+    catalogPromise ??= resolvePricing !== undefined ? resolvePricing() : Promise.resolve([])
+    return catalogPromise
+  }
+
+  /** 对单会话用量解析真实花费与价格可知性：优先 OpenCode 原生 cost > 0，否则查表/模糊匹配单价。 */
+  const resolveSessionCost = async (
+    ledger: UsageLedger,
+    model: SessionModel | undefined,
+  ): Promise<{ readonly costUsd: number; readonly known: boolean }> => {
+    if (ledger.costUsd > 0) return { costUsd: ledger.costUsd, known: true }
+    if (totalTokenCount(ledger) === 0 || model === undefined || resolvePricing === undefined) {
+      return { costUsd: 0, known: false }
+    }
+    const catalog = await getCatalog()
+    const matched = matchModelPricing({ providerID: model.providerID, modelID: model.modelID }, catalog)
+    if (matched === undefined) return { costUsd: 0, known: false }
+    return { costUsd: calculateCostFromPricing(ledger, matched.tiers), known: true }
+  }
 
   let total: UsageLedger = EMPTY_USAGE_LEDGER
+  let anyWithTokens = false
+  let allWithTokensKnown = true
+
   const mainTracked = tracker.getUsage(sessionID)
+  let mainUsage: UsageLedger | undefined
+  let mainFromFallback = false
   if (tracker.hasRecordedUsage(sessionID)) {
-    if (!isEmptyUsage(mainTracked)) {
-      total = addUsageLedgers(total, mainTracked)
-      consumptions.push({ sessionID, consumed: mainTracked, fromFallback: false })
-    }
+    if (!isEmptyUsage(mainTracked)) mainUsage = mainTracked
   } else if (sessionInfo?.usage !== undefined) {
     const delta = tracker.computeFallbackUsage(sessionID, sessionInfo.usage)
     if (!isEmptyUsage(delta)) {
-      total = addUsageLedgers(total, delta)
-      consumptions.push({ sessionID, consumed: delta, fromFallback: true })
+      mainUsage = delta
+      mainFromFallback = true
     }
+  }
+
+  if (mainUsage !== undefined) {
+    const resolved = await resolveSessionCost(mainUsage, mainModel)
+    if (totalTokenCount(mainUsage) > 0) {
+      anyWithTokens = true
+      if (!resolved.known) allWithTokensKnown = false
+    }
+    total = addUsageLedgers(total, { ...mainUsage, costUsd: resolved.costUsd })
+    consumptions.push({ sessionID, consumed: mainUsage, fromFallback: mainFromFallback })
   }
 
   let subagentCount = 0
@@ -561,13 +642,22 @@ async function collectCommitUsage(args: {
     }
 
     if (isEmptyUsage(childUsage)) continue
+    const childModel = await resolveSubagentModel(ctx, tracker, entry, mainModel, getChildInfo)
+    const resolved = await resolveSessionCost(childUsage, childModel)
+    const childTokens = totalTokenCount(childUsage)
+    if (childTokens > 0) {
+      anyWithTokens = true
+      if (!resolved.known) allWithTokensKnown = false
+    }
     subagentCount += 1
-    subagentTokens += totalTokenCount(childUsage)
-    subagentCostUsd += childUsage.costUsd
-    total = addUsageLedgers(total, childUsage)
+    subagentTokens += childTokens
+    subagentCostUsd += resolved.costUsd
+    total = addUsageLedgers(total, { ...childUsage, costUsd: resolved.costUsd })
     consumptions.push({ sessionID: childID, consumed: childUsage, fromFallback })
     dispatchIDs.push(entry.id)
   }
+
+  const costKnown = total.costUsd > 0 || (anyWithTokens && allWithTokensKnown)
 
   return {
     summary: {
@@ -576,6 +666,7 @@ async function collectCommitUsage(args: {
       subagentTokens,
       subagentCostUsd,
       models,
+      costKnown,
     },
     consumptions,
     dispatchIDs,

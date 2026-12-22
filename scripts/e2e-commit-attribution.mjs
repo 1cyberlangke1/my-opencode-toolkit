@@ -48,7 +48,7 @@ git(["add", "a.txt"])
 
 await writeFile(
   join(dirs.configDir, "my-opencode-toolkit.json"),
-  `${JSON.stringify({ notification: { enabled: false }, scheduling: { enabled: false }, time: { enabled: false } }, null, 2)}\n`,
+  `${JSON.stringify({ lang: "en", notification: { enabled: false }, scheduling: { enabled: false }, time: { enabled: false } }, null, 2)}\n`,
   "utf8",
 )
 
@@ -183,18 +183,20 @@ try {
     "",
     "Co-authored-by: opencode-DeepSeek-V4.1-Flash <370757360+deepseek-moe[bot]@users.noreply.github.com>",
     "Co-authored-by: opencode-subagent-HUNYUAN-T1 <370988466+hunyuan-moe[bot]@users.noreply.github.com>",
+    "AI-Tokens: 33 tokens (in 30, out 3; incl. 1 subagent: 11)",
   ].join("\n")
-  assert.equal(messageA, expectedA, "session A commit trailers must be main then subagent with matching emails")
+  assert.equal(messageA, expectedA, "session A commit trailers must be main then subagent with token trailer (unknown price hidden)")
 
-  // 同一会话第二次提交：上次成功提交已清空子代理，只应保留主代理一行。
+  // 同一会话第二次提交：上次成功提交已清空子代理与已归属用量，只应保留主代理与本次增量 token。
   await waitForCommitCount(2)
   const messageA2 = commitMessageAt(1)
   const expectedA2 = [
     "feat: second message",
     "",
     "Co-authored-by: opencode-DeepSeek-V4.1-Flash <370757360+deepseek-moe[bot]@users.noreply.github.com>",
+    "AI-Tokens: 11 tokens (in 10, out 1)",
   ].join("\n")
-  assert.equal(messageA2, expectedA2, "second commit in session A must not repeat the already-cleared subagent")
+  assert.equal(messageA2, expectedA2, "second commit in session A must not repeat the already-cleared subagent or prior usage")
 
   // 会话 B：不派发子代理，且模型 ID 用 doubao 别名（大小写混合）验证别名与大小写不敏感，同时验证不继承会话 A 的子代理。
   git(["add", "b.txt"])
