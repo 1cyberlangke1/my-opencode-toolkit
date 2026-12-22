@@ -199,8 +199,19 @@ export function createStatsTracker(ctx: Plugin.Context): StatsTracker {
       }
       const fallbackLastCachedAt = existing?.stats.lastCachedAt ?? stored?.lastCachedAt
       const fallbackLastTool = existing?.stats.lastTool ?? stored?.lastTool
+      const mergedTools = Object.create(null) as Record<string, number>
+      for (const [k, v] of Object.entries(rebuiltStats.tools)) {
+        mergedTools[k] = v
+      }
+      if (existing !== undefined) {
+        for (const [k, v] of Object.entries(existing.stats.tools)) {
+          const prev = Object.hasOwn(mergedTools, k) ? (mergedTools[k] ?? 0) : 0
+          mergedTools[k] = Math.max(prev, v)
+        }
+      }
       const merged: SessionStats = {
         ...rebuiltStats,
+        tools: mergedTools,
         ...(fallbackLastCachedAt !== undefined ? { lastCachedAt: fallbackLastCachedAt } : {}),
         ...(rebuiltStats.lastTool === undefined && fallbackLastTool !== undefined
           ? { lastTool: fallbackLastTool }

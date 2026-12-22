@@ -1,3 +1,5 @@
+import { capTimerDelay, unrefTimer } from "./timer.ts"
+
 /** 面板刷新合并窗口：连续 step/tool 事件只向 TUI 发一次 `panelUpdated`。 */
 const PANEL_EMIT_DELAY_MS = 50
 
@@ -26,7 +28,9 @@ export function createCoalescedPanelEmitter(
 ): CoalescedPanelEmitter {
   const rawDelay = options?.delayMs
   const delayMs =
-    rawDelay !== undefined && Number.isFinite(rawDelay) && rawDelay >= 0 ? rawDelay : PANEL_EMIT_DELAY_MS
+    rawDelay !== undefined && Number.isFinite(rawDelay) && rawDelay >= 0
+      ? capTimerDelay(rawDelay)
+      : PANEL_EMIT_DELAY_MS
   const rawMax = options?.maxSessions
   const maxSessions =
     rawMax !== undefined && Number.isFinite(rawMax) && rawMax >= 1 ? Math.floor(rawMax) : PANEL_EMIT_MAX_SESSIONS
@@ -53,7 +57,7 @@ export function createCoalescedPanelEmitter(
         timers.delete(sessionID)
         send(sessionID)
       }, delayMs)
-      timer.unref()
+      unrefTimer(timer)
       timers.set(sessionID, timer)
     },
     forget(sessionID) {

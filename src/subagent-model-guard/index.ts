@@ -348,7 +348,8 @@ export function createSubagentModelGuard(deps: {
     readonly sessionID: string
     readonly input: unknown
   }): Promise<void> => {
-    if (event.tool !== "subagent" && event.tool !== "task") return
+    const normalizedTool = event.tool.trim().toLowerCase()
+    if (normalizedTool !== "subagent" && normalizedTool !== "task") return
     const settings = await readSettings()
     if (!settings.enabled || settings.allowedModels.length === 0) return
 
@@ -356,18 +357,9 @@ export function createSubagentModelGuard(deps: {
 
     const rawInput = asRecord(event.input) ?? {}
     const nestedArgs = asRecord(rawInput["args"])
-    const input =
-      nestedArgs !== undefined &&
-      rawInput["model"] === undefined &&
-      rawInput["sessionID"] === undefined &&
-      rawInput["session_id"] === undefined &&
-      rawInput["agent"] === undefined &&
-      rawInput["subagent_type"] === undefined &&
-      rawInput["subagent"] === undefined &&
-      rawInput["agentID"] === undefined
-        ? nestedArgs
-        : rawInput
-    const explicitModel = readInputString(input, "model")
+    const readField = (...keys: readonly string[]): string =>
+      readInputString(rawInput, ...keys) || (nestedArgs !== undefined ? readInputString(nestedArgs, ...keys) : "")
+    const explicitModel = readField("model")
     if (explicitModel.length > 0) {
       if (!isModelAllowed(explicitModel, effective)) {
         throw new Error(buildDisallowedModelError(explicitModel, effective, pruned))
@@ -376,11 +368,11 @@ export function createSubagentModelGuard(deps: {
     }
 
     // 续跑已有子代理会话且未显式覆盖模型时放行，避免打断既有子会话。
-    const resumedSessionID = readInputString(input, "sessionID", "session_id")
+    const resumedSessionID = readField("sessionID", "session_id")
     if (resumedSessionID.length > 0) return
 
     // 未显式传 model：按 OpenCode 优先级依次解析 agent.model -> 父会话模型。
-    const agentID = readInputString(input, "agent", "subagent_type", "subagent", "agentID")
+    const agentID = readField("agent", "subagent_type", "subagent", "agentID")
     const inherited =
       (agentID.length > 0 ? await readEntityModel(() => ctx.agent.get({ agentID })) : undefined) ??
       (await readEntityModel(() => ctx.session.get({ sessionID: event.sessionID })))

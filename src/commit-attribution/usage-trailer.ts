@@ -253,8 +253,21 @@ export function buildUsageTrailer(args: {
 
   const customTemplate = settings.usageTemplate.trim()
   if (customTemplate.length > 0) {
+    const rawKeyMatch = VALID_TRAILER_KEY_RE.exec(customTemplate)
+    if (rawKeyMatch !== null) {
+      const explicitKey = rawKeyMatch[1]?.trim() ?? ""
+      const valueTemplate = rawKeyMatch[2]?.trim() ?? ""
+      if (explicitKey.length > 0 && valueTemplate.length > 0) {
+        const renderedVal = renderUsageTemplate(valueTemplate, entry, exchange, locale)
+          .replace(/[\r\n\0]+/g, " ")
+          .trim()
+        return renderedVal.length === 0 ? undefined : `${explicitKey}: ${renderedVal}`
+      }
+    }
     const rendered = renderUsageTemplate(customTemplate, entry, exchange, locale)
-    return formatUsageTrailerLine(rendered, defaultKey)
+      .replace(/[\r\n\0]+/g, " ")
+      .trim()
+    return rendered.length === 0 ? undefined : `${defaultKey}: ${rendered}`
   }
 
   const messages = resolveMessages(locale)

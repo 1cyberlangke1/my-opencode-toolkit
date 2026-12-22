@@ -14,7 +14,7 @@ import { parse as parseJsonc, type ParseError } from "jsonc-parser"
 import { globalConfigDirectory } from "../shared/config-paths.ts"
 import { asRecord } from "../shared/json.ts"
 import type { RuleEntry, RulesListData } from "../shared/rpc-rules.ts"
-import { emptyRuleEntry, findProjectRoot, readRuleFileEntry, resolvedHome } from "./entry.ts"
+import { emptyRuleEntry, findProjectRoot, isAllowedRulePath, readRuleFileEntry, resolvedHome } from "./entry.ts"
 
 const MAX_NESTED_DEPTH = 3
 const MAX_NESTED_FILES = 20
@@ -262,6 +262,7 @@ export async function discoverRules(
       entries.push(emptyRuleEntry(item.path, item.path, "instruction", "url", true))
       continue
     }
+    if (!isAllowedRulePath(item.path, normWork, env)) continue
     if (seenPaths.has(item.path)) continue
     seenPaths.add(item.path)
     entries.push(

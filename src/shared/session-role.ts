@@ -21,23 +21,28 @@ export type SessionRoles = {
  */
 export function createSessionRoles(ctx: Plugin.Context): SessionRoles {
   const cache = new Map<string, boolean>()
+  const epochs = new Map<string, number>()
 
   return {
     async isSubagent(sessionID) {
       const cached = cache.get(sessionID)
       if (cached !== undefined) return cached
 
+      const startEpoch = epochs.get(sessionID) ?? 0
       const session = await ctx.session.get({ sessionID }).catch(() => undefined)
       if (session === undefined) return true
 
       const parentID = session.parentID
       const value = typeof parentID === "string" && parentID.length > 0
-      setBounded(cache, sessionID, value, SESSION_ROLE_CACHE_MAX)
+      if ((epochs.get(sessionID) ?? 0) === startEpoch) {
+        setBounded(cache, sessionID, value, SESSION_ROLE_CACHE_MAX)
+      }
       return value
     },
 
     forget(sessionID) {
       cache.delete(sessionID)
+      setBounded(epochs, sessionID, (epochs.get(sessionID) ?? 0) + 1, SESSION_ROLE_CACHE_MAX)
     },
   }
 }

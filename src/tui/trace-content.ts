@@ -150,7 +150,10 @@ export function buildDetailLines(args: {
     return wrapTextLines((entry.inputRaw ?? entry.rawContent) || t.emptyContent, contentW)
   }
   if (tab === "output") {
-    return wrapTextLines(entry.outputRaw ?? t.emptyContent, contentW)
+    return wrapTextLines(
+      entry.outputRaw !== undefined && entry.outputRaw.length > 0 ? entry.outputRaw : t.emptyContent,
+      contentW,
+    )
   }
   if (tab === "tools") {
     if (tools.length === 0) return [t.emptyTools]

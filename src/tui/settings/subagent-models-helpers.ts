@@ -154,12 +154,14 @@ export function buildSubagentModelPickerItems(
 }
 
 function removeModelEntries(current: readonly string[], ref: string, includeVariants: boolean): string[] {
-  const targetLower = ref.toLowerCase()
-  const prefix = `${targetLower}#`
+  const targetLower = ref.trim().toLowerCase()
   return current.filter((item) => {
     const lower = item.trim().toLowerCase()
     if (lower === targetLower) return false
-    if (includeVariants && lower.startsWith(prefix)) return false
+    if (includeVariants) {
+      const { base, variant } = splitModelVariant(item)
+      if (variant !== undefined && base.toLowerCase() === targetLower) return false
+    }
     return true
   })
 }

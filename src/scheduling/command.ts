@@ -30,19 +30,25 @@ export function parseIntervalSeconds(value: string): number | undefined {
   if (match === null) return undefined
   const amount = Number.parseInt(match[1] ?? "", 10)
   const unit = match[2]
-  if (!Number.isFinite(amount) || amount <= 0) return undefined
+  if (!Number.isSafeInteger(amount) || amount <= 0) return undefined
+  let seconds: number
   switch (unit) {
     case "s":
-      return Math.max(60, Math.ceil(amount / 60) * 60)
+      seconds = Math.max(60, Math.ceil(amount / 60) * 60)
+      break
     case "m":
-      return amount * 60
+      seconds = amount * 60
+      break
     case "h":
-      return amount * 3600
+      seconds = amount * 3600
+      break
     case "d":
-      return amount * 86400
+      seconds = amount * 86400
+      break
     default:
       return undefined
   }
+  return Number.isSafeInteger(seconds) ? seconds : undefined
 }
 
 /**

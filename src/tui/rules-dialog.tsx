@@ -145,6 +145,7 @@ export function RulesDialogView(props: RulesDialogProps) {
   const startInlineEdit = (): void => {
     const entry = selectedEntry()
     if (entry === undefined || entry.status === "url") return
+    setSelectedPath(entry.path)
     const initialText = entry.exists
       ? entry.content
       : defaultRuleTemplate(entry.scope, props.locale())

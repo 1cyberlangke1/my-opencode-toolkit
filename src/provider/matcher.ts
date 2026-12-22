@@ -83,9 +83,14 @@ export function matchModelCapabilities(
     bestScore = 1.0
   } else {
     const extractGenTokens = (lower: string): string => {
-      const noDate = lower.replace(/(?:^|[-_])20\d{6}(?=$|[-_])/g, "")
-      const tokens = noDate.match(/\b(?:v|r)\d+(?:\.\d+)*\b|\b\d+(?:[.-]\d+)*[a-z]?\b/g)
-      return tokens === null ? "" : tokens.map((t) => t.replaceAll("-", ".")).join("|")
+      const noDate = lower.replace(/(?:^|[-_])20\d{6}(?=$|[^a-z0-9])/g, "")
+      const tokens: string[] = []
+      const re = /(?:^|[^a-z0-9])((?:v|r)\d+(?:\.\d+)*|\d+(?:[.-]\d+)*[a-z]?)(?=$|[^a-z0-9])|[a-z](\d+(?:\.\d+)*)(?=$|[^a-z0-9])/g
+      for (const m of noDate.matchAll(re)) {
+        const tok = m[1] ?? m[2]
+        if (tok !== undefined) tokens.push(tok.replaceAll("-", "."))
+      }
+      return tokens.join("|")
     }
     const queryGen = extractGenTokens(queryLower)
     const queryStrip = queryLower.replace(/[^a-z0-9]/g, "")
@@ -241,6 +246,6 @@ export function defaultProviderIdFromName(name: string): string {
     .replace(/-+/g, "-")
     .replace(/^-|-$/g, "")
 
-  if (slug.length > 0) return slug
+  if (slug.length > 0 && slug !== "__proto__" && slug !== "constructor" && slug !== "prototype") return slug
   return `provider-${Date.now().toString(36)}`
 }

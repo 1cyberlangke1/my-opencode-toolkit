@@ -230,7 +230,7 @@ export async function registerSchedulingTools(
             summary: `cron job '${input.id}' is owned by another session`,
             at: "input.id",
             expected: "a job belonging to this session",
-            got: `job owned by session ${job.sessionID}`,
+            got: "job owned by another session",
             fix: "call cron_list in this session and delete one of its own jobs",
           })
         }

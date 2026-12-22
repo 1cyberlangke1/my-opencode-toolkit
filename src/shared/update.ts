@@ -153,7 +153,7 @@ async function runUpdateCheck(input: {
   readonly fetcher: FetchLike
   readonly url: string
   readonly currentVersion: string
-  readonly current: readonly number[]
+  readonly current: ParsedVersion
   readonly timeoutMs?: number
 }): Promise<UpdateCheckResult> {
   const { currentVersion, current } = input
@@ -210,25 +210,54 @@ async function runUpdateCheck(input: {
   }
 }
 
+type ParsedVersion = {
+  readonly numbers: readonly number[]
+  readonly prerelease: readonly string[]
+}
+
 /**
  * 输入：版本字符串。
- * 输出：数字段数组；不是 `x.y.z` 形态时返回 undefined。
- * 预期：忽略 `v` 前缀与 `-pre`/`+build` 后缀；只做数字比较，不引入 semver 依赖。
+ * 输出：数字段数组与可选预发布段；不是 `x.y.z` 形态时返回 undefined。
+ * 预期：按 SemVer 2.0.0 规则忽略 `+build`、保留 `-pre` 参与比较，不引入 semver 依赖。
  */
-function parseVersion(value: string): readonly number[] | undefined {
-  const core = value.trim().replace(/^v/i, "").split(/[-+]/, 1)[0] ?? ""
+function parseVersion(value: string): ParsedVersion | undefined {
+  const withoutBuild = value.trim().replace(/^v/i, "").split("+", 1)[0] ?? ""
+  const dash = withoutBuild.indexOf("-")
+  const core = dash >= 0 ? withoutBuild.slice(0, dash) : withoutBuild
+  const preRaw = dash >= 0 ? withoutBuild.slice(dash + 1) : ""
   const parts = core.split(".")
   if (parts.length !== 3 || !parts.every((part) => /^\d+$/.test(part))) return undefined
   const numbers = parts.map((part) => Number.parseInt(part, 10))
-  return numbers.every(Number.isSafeInteger) ? numbers : undefined
+  if (!numbers.every(Number.isSafeInteger)) return undefined
+  const prerelease = preRaw.length > 0 ? preRaw.split(".").filter((p) => p.length > 0) : []
+  return { numbers, prerelease }
 }
 
-/** 输入：两个数字段版本；输出：正数表示 a 更新。预期：缺段按 0 补齐。 */
-function compareVersions(a: readonly number[], b: readonly number[]): number {
-  const length = Math.max(a.length, b.length)
+/** 输入：两个已解析版本；输出：正数表示 a 更新。预期：遵循 SemVer 2.0.0，正式版高于同号预发布版。 */
+function compareVersions(a: ParsedVersion, b: ParsedVersion): number {
+  const length = Math.max(a.numbers.length, b.numbers.length)
   for (let index = 0; index < length; index += 1) {
-    const diff = (a[index] ?? 0) - (b[index] ?? 0)
+    const diff = (a.numbers[index] ?? 0) - (b.numbers[index] ?? 0)
     if (diff !== 0) return diff
+  }
+  const aPre = a.prerelease
+  const bPre = b.prerelease
+  if (aPre.length === 0 && bPre.length === 0) return 0
+  if (aPre.length === 0) return 1
+  if (bPre.length === 0) return -1
+  const preLen = Math.max(aPre.length, bPre.length)
+  for (let i = 0; i < preLen; i += 1) {
+    const left = aPre[i]
+    const right = bPre[i]
+    if (left === undefined) return -1
+    if (right === undefined) return 1
+    if (left === right) continue
+    const leftNum = /^\d+$/.test(left)
+    const rightNum = /^\d+$/.test(right)
+    if (leftNum && rightNum) return Number.parseInt(left, 10) - Number.parseInt(right, 10)
+    if (leftNum) return -1
+    if (rightNum) return 1
+    return left < right ? -1 : 1
   }
   return 0
 }

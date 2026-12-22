@@ -24,6 +24,7 @@ export function createSchedulingStore(
   options: SchedulingStoreOptions = {},
 ): SchedulingStore {
   const jobs = new Map<string, ScheduledJob>()
+  const pendingAdds = new Map<string, number>()
   const directory = options.directory
   const sessionLocation = options.sessionLocation
   const instanceLocation: SessionIdentity | undefined =
@@ -52,51 +53,58 @@ export function createSchedulingStore(
       if (parseCronExpression(cron) === null) {
         return { ok: false, error: `Invalid cron expression '${cron}'. Expected 5 fields: M H DoM Mon DoW.` }
       }
-      if (listJobs(sessionID).length >= MAX_JOBS) {
+      const inFlight = pendingAdds.get(sessionID) ?? 0
+      if (listJobs(sessionID).length + inFlight >= MAX_JOBS) {
         return { ok: false, error: `Too many scheduled jobs (max ${String(MAX_JOBS)} per session). Cancel one first.` }
       }
-
-      const now = Date.now()
-      // 8 位 hex 理论上会碰撞；撞了就换一个，避免静默覆盖已有任务。
-      let id = randomUUID().slice(0, JOB_ID_LENGTH)
-      while (jobs.has(id)) id = randomUUID().slice(0, JOB_ID_LENGTH)
-      const job: ScheduledJob = {
-        id,
-        sessionID,
-        cron,
-        prompt,
-        createdAt: now,
-        ...(recurring ? { recurring: true } : {}),
-        ...(permanent ? { permanent: true } : {}),
-        durable,
-      }
-      const next = computeNext(job, now)
-      if (next === null) {
-        return { ok: false, error: `Cron expression '${cron}' does not match any calendar date in the next 4 years.` }
-      }
-      if (!recurring) {
-        // 跨年本身不是「已过期」的证据：12-29 建 1 月 1 日的任务完全合法。
-        if (next - now > DEFAULT_MAX_AGE_DAYS * MS_PER_DAY) {
-          const days = Math.round((next - now) / MS_PER_DAY)
-          return {
-            ok: false,
-            error: `One-shot task cannot be scheduled more than ${String(DEFAULT_MAX_AGE_DAYS)} days in advance (calculated ${String(days)} days away).`,
-          }
+      pendingAdds.set(sessionID, inFlight + 1)
+      try {
+        const now = Date.now()
+        // 8 位 hex 理论上会碰撞；撞了就换一个，避免静默覆盖已有任务。
+        let id = randomUUID().slice(0, JOB_ID_LENGTH)
+        while (jobs.has(id)) id = randomUUID().slice(0, JOB_ID_LENGTH)
+        const job: ScheduledJob = {
+          id,
+          sessionID,
+          cron,
+          prompt,
+          createdAt: now,
+          ...(recurring ? { recurring: true } : {}),
+          ...(permanent ? { permanent: true } : {}),
+          durable,
         }
-        job.fireAt = next
-        // 展示用：用户请求的准点时刻，提前量只影响实际 fireAt。
-        job.requestedAt = nextCronRunMs(cron, now) ?? next
+        const next = computeNext(job, now)
+        if (next === null) {
+          return { ok: false, error: `Cron expression '${cron}' does not match any calendar date in the next 4 years.` }
+        }
+        if (!recurring) {
+          // 跨年本身不是「已过期」的证据：12-29 建 1 月 1 日的任务完全合法。
+          if (next - now > DEFAULT_MAX_AGE_DAYS * MS_PER_DAY) {
+            const days = Math.round((next - now) / MS_PER_DAY)
+            return {
+              ok: false,
+              error: `One-shot task cannot be scheduled more than ${String(DEFAULT_MAX_AGE_DAYS)} days in advance (calculated ${String(days)} days away).`,
+            }
+          }
+          job.fireAt = next
+          // 展示用：用户请求的准点时刻，提前量只影响实际 fireAt。
+          job.requestedAt = nextCronRunMs(cron, now) ?? next
+        }
+        job.nextRunAt = next
+        if (durable) {
+          // 读最新存档再追加：别的实例可能刚给同一会话加了任务；进程级串行队列避免并发写丢任务。
+          await updateStored(sessionID, (stored) => [
+            ...stored.filter((item) => item.id !== job.id),
+            toStored(job, directory, options.workspaceID),
+          ])
+        }
+        jobs.set(job.id, job)
+        return { ok: true, job }
+      } finally {
+        const remaining = (pendingAdds.get(sessionID) ?? 1) - 1
+        if (remaining <= 0) pendingAdds.delete(sessionID)
+        else pendingAdds.set(sessionID, remaining)
       }
-      job.nextRunAt = next
-      if (durable) {
-        // 读最新存档再追加：别的实例可能刚给同一会话加了任务；进程级串行队列避免并发写丢任务。
-        await updateStored(sessionID, (stored) => [
-          ...stored.filter((item) => item.id !== job.id),
-          toStored(job, directory, options.workspaceID),
-        ])
-      }
-      jobs.set(job.id, job)
-      return { ok: true, job }
     },
 
     listJobs,
@@ -135,6 +143,7 @@ export function createSchedulingStore(
 
     /** 投递前先落盘 lastAttemptAt；崩溃重启后据此跳过同一次触发，避免重复注入。 */
     async markAttempted(id, at) {
+      if (!Number.isFinite(at)) return
       const job = jobs.get(id)
       if (job === undefined) return
       job.lastAttemptAt = at
@@ -149,6 +158,7 @@ export function createSchedulingStore(
     },
 
     async markFired(ids, firedAt) {
+      if (!Number.isFinite(firedAt)) return
       const fired = new Set<string>()
       const removed = new Set<string>()
       const touched = new Set<string>()

@@ -106,7 +106,7 @@ const DEDUPE_CONFIG_PREFIX = "-c trailer.ifExists=addIfDifferentNeighbor "
  *       跳过 --amend/--help/子 shell/反引号/无法解析的命令。
  */
 export function rewriteGitCommitCommand(command: string, trailers: readonly string[]): RewriteResult {
-  if (trailers.length === 0 || !command.includes("git")) return { command, changed: false }
+  if (trailers.length === 0 || !/git/i.test(command)) return { command, changed: false }
 
   let wanted: string[] | undefined
   for (const trailer of trailers) {

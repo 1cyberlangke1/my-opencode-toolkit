@@ -124,7 +124,15 @@ function parseCronFields(
   }
   return {
     ok: true,
-    fields: { minute, hour, dayOfMonth, month, dayOfWeek, domWild: parts[2] === "*", dowWild: parts[4] === "*" },
+    fields: {
+      minute,
+      hour,
+      dayOfMonth,
+      month,
+      dayOfWeek,
+      domWild: parts[2] === "*",
+      dowWild: parts[4] === "*",
+    },
   }
 }
 

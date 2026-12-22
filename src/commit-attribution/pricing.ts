@@ -49,6 +49,24 @@ export const FREE_PRICING_TIER: ModelPricingTier = Object.freeze({
 const EXPLICIT_FREE_SUFFIX_RE = /(?:^|[:/._-])free$/i
 const DATE_TOKEN_RE = /^(?:20\d{6}|\d{4})$/
 const IGNORED_DESCRIPTOR_TOKENS = new Set(["preview", "latest", "exp", "experimental", "beta", "alpha", "free"])
+const TIER_QUALIFIER_WORDS = new Set([
+  "pro",
+  "mini",
+  "lite",
+  "nano",
+  "turbo",
+  "plus",
+  "max",
+  "ultra",
+  "flash",
+  "air",
+  "haiku",
+  "sonnet",
+  "opus",
+  "coder",
+  "reasoner",
+  "thinking",
+])
 const VERSION_TOKEN_RE = /^(?:v|r)?(\d+(?:\.\d+)*)$/
 
 function nonNegativeFinite(value: unknown): number | undefined {
@@ -149,7 +167,17 @@ function normalizeModelParts(raw: string): NormalizedModelParts {
       if (num !== undefined) versions.push(num)
       continue
     }
-    // 处理紧贴数字的词，如 "v4.1" 已在上面命中；"gpt4" / "t1" 保留在 words 并提取数字
+    // 处理紧贴数字的词，如 "o3" / "qwen2.5" / "llama3.1" / "gpt4"：拆出语义前缀与代际版本号
+    const embeddedMatch = /^([a-z]+)(\d+(?:\.\d+)*)$/.exec(token)
+    if (embeddedMatch !== null) {
+      const wordPart = embeddedMatch[1]
+      const numPart = embeddedMatch[2]
+      if (wordPart !== undefined && numPart !== undefined) {
+        words.push(wordPart)
+        versions.push(numPart)
+        continue
+      }
+    }
     words.push(token)
   }
 
@@ -198,6 +226,14 @@ export function scoreModelPricingMatch(queryRaw: string, candidateRaw: string): 
 
   // 3. 双方都无版本号或版本号一致：语义词完全一致直接高分
   if (stringArraysEqual(q.words, c.words)) return 0.96
+
+  // 若一侧包含另一侧缺失的档位/型号限定词（如 pro/mini/lite/flash/max），禁止跨档位误套价格
+  const qWordSet = new Set(q.words)
+  const cWordSet = new Set(c.words)
+  const hasTierMismatch =
+    q.words.some((w) => !cWordSet.has(w) && TIER_QUALIFIER_WORDS.has(w)) ||
+    c.words.some((w) => !qWordSet.has(w) && TIER_QUALIFIER_WORDS.has(w))
+  if (hasTierMismatch) return 0
 
   // 4. 复用共用模糊引擎 + 相似度打分兜底（高阈值 0.8 避免错误套价）
   if (matchesAnyCanonicalModel([qTail], [cTail]) || matchesAnyCanonicalModel([cTail], [qTail])) {

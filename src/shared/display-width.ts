@@ -37,7 +37,9 @@ export function charDisplayWidth(code: number): number {
     (code >= 0xff00 && code <= 0xff60) ||
     (code >= 0xffe0 && code <= 0xffe6) ||
     (code >= 0x1f300 && code <= 0x1f64f) ||
+    (code >= 0x1f680 && code <= 0x1f6ff) ||
     (code >= 0x1f900 && code <= 0x1f9ff) ||
+    (code >= 0x1fa70 && code <= 0x1faff) ||
     (code >= 0x20000 && code <= 0x3fffd)
   ) {
     return 2
@@ -60,8 +62,24 @@ export function displayWidth(text: string): number {
   return width
 }
 
-function stepCodePointWidth(text: string, index: number): readonly [width: number, step: 1 | 2] {
+function ansiCsiLength(text: string, index: number): number {
+  if (text.charCodeAt(index) !== 0x1b || text.charCodeAt(index + 1) !== 0x5b) return 0
+  let i = index + 2
+  const len = text.length
+  while (i < len && text.charCodeAt(i) >= 0x30 && text.charCodeAt(i) <= 0x3f) i += 1
+  while (i < len && text.charCodeAt(i) >= 0x20 && text.charCodeAt(i) <= 0x2f) i += 1
+  if (i < len && text.charCodeAt(i) >= 0x40 && text.charCodeAt(i) <= 0x7e) {
+    return i - index + 1
+  }
+  return 0
+}
+
+function stepCodePointWidth(text: string, index: number): readonly [width: number, step: number] {
   const code = text.charCodeAt(index)
+  if (code === 0x1b) {
+    const seqLen = ansiCsiLength(text, index)
+    if (seqLen > 0) return [0, seqLen]
+  }
   if (code >= 0x20 && code < 0x7f) return [1, 1]
   const cp = text.codePointAt(index) ?? 0
   return [charDisplayWidth(cp), cp > 0xffff ? 2 : 1]
@@ -81,9 +99,9 @@ export function truncateDisplayWidth(text: string, maxWidth: number): string {
   const contentLimit = limit - 1
   let width = 0
   let cutIndex = -1
-  for (let i = 0; i < len; i += 1) {
+  for (let i = 0; i < len; ) {
     const [charWidth, step] = stepCodePointWidth(text, i)
-    if (cutIndex === -1 && width + charWidth > contentLimit) {
+    if (cutIndex === -1 && charWidth > 0 && width + charWidth > contentLimit) {
       cutIndex = i
     }
     width += charWidth
@@ -91,7 +109,7 @@ export function truncateDisplayWidth(text: string, maxWidth: number): string {
       if (limit === 1) return "…"
       return `${text.slice(0, cutIndex)}…`
     }
-    if (step === 2) i += 1
+    i += step
   }
   return text
 }
@@ -112,12 +130,12 @@ function takeHead(text: string, maxCols: number): string {
   const len = text.length
   let width = 0
   let cut = 0
-  for (let i = 0; i < len; i += 1) {
+  for (let i = 0; i < len; ) {
     const [w, step] = stepCodePointWidth(text, i)
     if (width + w > maxCols) break
     width += w
     cut = i + step
-    if (step === 2) i += 1
+    i += step
   }
   return text.slice(0, cut)
 }
@@ -148,6 +166,14 @@ function takeTail(text: string, maxCols: number): string {
     width += w
     start = i - step + 1
     if (step === 2) i -= 1
+  }
+  while (start < len) {
+    const cp = text.codePointAt(start) ?? 0
+    if (cp >= 0x0300 && cp <= 0x036f) {
+      start += 1
+      continue
+    }
+    break
   }
   return text.slice(start)
 }

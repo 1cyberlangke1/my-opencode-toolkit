@@ -149,6 +149,7 @@ function parseTimeWindow(value: unknown): BillingTimeWindow | undefined {
   if (start === undefined || end === undefined || start === end) return undefined
   if (label !== "off-peak" && label !== "peak") return undefined
   const daysOfWeek = readDaysOfWeek(value["daysOfWeek"])
+  if (value["daysOfWeek"] !== undefined && daysOfWeek === undefined) return undefined
   return {
     startMinuteUtc: start,
     endMinuteUtc: end,
@@ -173,7 +174,9 @@ function parseBillingRule(value: unknown): BillingRule | undefined {
   const provider = readShortString(value["provider"], 128)
   const modelPattern = readShortString(value["modelPattern"], 256)
   const fuzzyModels = readKeywordList(value["fuzzyModels"])
+  if (value["fuzzyModels"] !== undefined && fuzzyModels === undefined) return undefined
   const modelKeywords = readKeywordList(value["modelKeywords"])
+  if (value["modelKeywords"] !== undefined && modelKeywords === undefined) return undefined
   const enabled = typeof value["enabled"] === "boolean" ? value["enabled"] : undefined
   const base: {
     readonly id: string

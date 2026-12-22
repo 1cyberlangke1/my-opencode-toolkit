@@ -237,7 +237,7 @@ export async function createCommitAttribution(args: {
     if (input === undefined) return
     const command = input["command"]
     if (typeof command !== "string") return
-    if (!command.includes("git") || !command.includes("commit")) return
+    if (!/git/i.test(command) || !command.includes("commit")) return
 
     const settings = await readSettingsSafe()
     if (!settings?.enabled) return
@@ -623,7 +623,7 @@ async function collectCommitUsageEntries(args: {
       return
     }
     const combined = addUsageLedgers(prev, entry)
-    const combinedKnown = combined.costUsd > 0 || (prev.costKnown === true && entry.costKnown === true)
+    const combinedKnown = prev.costKnown === true && entry.costKnown === true
     mergedByActor.set(mergeKey, {
       ...combined,
       actor: prev.actor,
