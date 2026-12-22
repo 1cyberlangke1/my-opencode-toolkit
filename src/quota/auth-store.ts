@@ -1,6 +1,6 @@
-import { readFile } from "node:fs/promises"
+import { access, readFile } from "node:fs/promises"
 import { homedir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 
 import { asRecord } from "../shared/json.ts"
 
@@ -40,17 +40,143 @@ function readToken(record: Record<string, unknown>): string {
   return ""
 }
 
+/** OpenCode v2 `opencode.db` `credential` 表的最小行投影。 */
+export type CredentialRow = {
+  readonly integration_id: string
+  readonly value: string
+  readonly active: number | null
+  readonly time_updated?: number | null
+}
+
 function readAccountId(record: Record<string, unknown>): string | undefined {
   for (const key of ["accountId", "account_id", "chatgptAccountId"]) {
     const value = record[key]
     if (typeof value === "string" && value.trim().length > 0) return value.trim()
   }
+  const metadata = asRecord(record["metadata"])
+  if (metadata !== undefined) {
+    for (const key of ["accountId", "account_id", "chatgptAccountId"]) {
+      const value = metadata[key]
+      if (typeof value === "string" && value.trim().length > 0) return value.trim()
+    }
+  }
   return undefined
 }
 
 function normalizeCredType(raw: unknown): StoredProviderCredential["type"] {
-  if (raw === "oauth" || raw === "api" || raw === "wellknown") return raw
+  if (raw === "key" || raw === "api") return "api"
+  if (raw === "oauth" || raw === "wellknown") return raw
   return "unknown"
+}
+
+/**
+ * 输入：OpenCode v2 `opencode.db` `credential` 表查询行。
+ * 输出：按 `integration_id` 归一化后的活跃凭证映射。
+ * 预期：跳过 `active === 0` 的停用凭证；同一提供商优先取 `active === 1`，其次 `active === null`，同级按 `time_updated` 降序。
+ */
+export function parseCredentialRows(
+  rows: readonly CredentialRow[],
+): ReadonlyMap<string, StoredProviderCredential> {
+  const best = new Map<
+    string,
+    { readonly cred: StoredProviderCredential; readonly priority: number; readonly updatedAt: number }
+  >()
+
+  for (const row of rows) {
+    if (row.active === 0) continue
+    const providerID = row.integration_id.trim().toLowerCase()
+    if (providerID.length === 0) continue
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(row.value)
+    } catch {
+      continue
+    }
+    const rec = asRecord(parsed)
+    if (rec === undefined) continue
+    const token = readToken(rec)
+    if (token.length === 0) continue
+    const priority = row.active === 1 ? 2 : 1
+    const updatedAt = typeof row.time_updated === "number" && Number.isFinite(row.time_updated) ? row.time_updated : 0
+    const prev = best.get(providerID)
+    if (prev !== undefined && (prev.priority > priority || (prev.priority === priority && prev.updatedAt >= updatedAt))) {
+      continue
+    }
+    const accountId = readAccountId(rec)
+    best.set(providerID, {
+      priority,
+      updatedAt,
+      cred: {
+        providerID,
+        type: normalizeCredType(rec["type"]),
+        token,
+        ...(accountId === undefined ? {} : { accountId }),
+      },
+    })
+  }
+
+  const map = new Map<string, StoredProviderCredential>()
+  for (const [key, entry] of best) {
+    map.set(key, entry.cred)
+  }
+  return map
+}
+
+type BunSqliteLike = {
+  readonly Database: new (
+    path: string,
+    options?: { readonly readonly?: boolean },
+  ) => {
+    query(sql: string): { all(): unknown[] }
+    close(): void
+  }
+}
+
+async function readSqliteCredentials(dbPath: string): Promise<ReadonlyMap<string, StoredProviderCredential>> {
+  try {
+    await access(dbPath)
+  } catch {
+    return new Map()
+  }
+  let mod: BunSqliteLike
+  try {
+    const specifier = "bun:sqlite"
+    mod = (await import(specifier)) as BunSqliteLike
+  } catch {
+    return new Map()
+  }
+  let db: InstanceType<BunSqliteLike["Database"]> | undefined
+  try {
+    db = new mod.Database(dbPath, { readonly: true })
+    const rawRows = db
+      .query("SELECT integration_id, value, active, time_updated FROM credential")
+      .all()
+    const rows: CredentialRow[] = []
+    for (const item of rawRows) {
+      const rec = asRecord(item)
+      if (rec === undefined) continue
+      const integrationId = rec["integration_id"]
+      const value = rec["value"]
+      const active = rec["active"]
+      const timeUpdated = rec["time_updated"]
+      if (typeof integrationId !== "string" || typeof value !== "string") continue
+      rows.push({
+        integration_id: integrationId,
+        value,
+        active: typeof active === "number" ? active : null,
+        time_updated: typeof timeUpdated === "number" ? timeUpdated : null,
+      })
+    }
+    return parseCredentialRows(rows)
+  } catch {
+    return new Map()
+  } finally {
+    try {
+      db?.close()
+    } catch {
+      // 忽略关闭异常
+    }
+  }
 }
 
 /**
@@ -88,13 +214,19 @@ export function parseAuthJson(content: string): ReadonlyMap<string, StoredProvid
 }
 
 /**
- * 输入：可选自定义路径列表。
- * 输出：合并后的已登录凭证表（靠前路径优先）。
+ * 输入：可选自定义 `auth.json` 路径列表。
+ * 输出：合并后的已登录凭证表（同目录 `opencode.db` 活跃凭证优先，`auth.json` 兜底，靠前路径优先）。
  */
 export async function readLocalAuthStore(
   paths: readonly string[] = defaultAuthFilePaths(),
 ): Promise<ReadonlyMap<string, StoredProviderCredential>> {
   const merged = new Map<string, StoredProviderCredential>()
+  const dbPaths = [...new Set(paths.map((filePath) => join(dirname(filePath), "opencode.db")))]
+  for (const dbPath of dbPaths) {
+    for (const [key, cred] of await readSqliteCredentials(dbPath)) {
+      if (!merged.has(key)) merged.set(key, cred)
+    }
+  }
   for (const filePath of paths) {
     let text: string
     try {

@@ -166,10 +166,11 @@ describe("quota sidebar section", () => {
       { width: 60, height: 12 },
     )
 
-    const visibleFrame = await app.waitForFrame((text) => text.includes("Claude") && text.includes("███████░░░"))
+    const visibleFrame = await app.waitForFrame((text) => text.includes("Claude") && text.includes("████░░"))
     expect(visibleFrame).toContain("▼")
-    expect(visibleFrame).toContain("套餐配额")
+    expect(visibleFrame).toContain("套餐配额 · Claude")
     expect(visibleFrame).toContain("70%")
+    expect(visibleFrame).toContain("1h")
 
     // 清掉所有子代理并派发 session.deleted：配额栏应立即消失
     currentPanel = EMPTY_PANEL
@@ -221,7 +222,7 @@ describe("quota sidebar section", () => {
     )
 
     const expanded = await app.waitForFrame(
-      (text) => text.includes("OpenCode Go") && text.includes("Claude") && text.includes("████░░░░░░"),
+      (text) => text.includes("OpenCode Go") && text.includes("Claude") && text.includes("██░░░░"),
     )
     expect(expanded).toContain("▼")
     expect(expanded).toContain("Plan quota")
@@ -229,7 +230,7 @@ describe("quota sidebar section", () => {
 
     // 点击标题行折叠
     await app.mockMouse.click(1, 0)
-    const collapsed = await app.waitForFrame((text) => text.includes("▶") && !text.includes("████░░░░░░"))
+    const collapsed = await app.waitForFrame((text) => text.includes("▶") && !text.includes("██░░░░"))
     expect(collapsed).toContain("Plan quota")
     expect(collapsed).toContain("(70%)")
 

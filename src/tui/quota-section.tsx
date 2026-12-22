@@ -3,6 +3,7 @@ import { For, Show, createEffect, createMemo, createSignal, onCleanup } from "so
 
 import {
   filterVisibleQuotaPlans,
+  formatQuotaReset,
   mergeQuotaPlans,
   normalizeUsageLimitsToPlans,
   renderProgressBar,
@@ -15,7 +16,7 @@ import {
 } from "../shared/quota.ts"
 import { toolkitRpc } from "../shared/rpc.ts"
 import { unrefTimer } from "../shared/timer.ts"
-import { formatCountdown, padRight } from "./format.ts"
+import { padRight } from "./format.ts"
 import { panelRpcOptions } from "./panel-cache.ts"
 import type { SidebarSectionView } from "./sidebar-sections.tsx"
 
@@ -191,51 +192,77 @@ export function QuotaSection(props: {
     return success()
   }
 
-  const renderWindowRow = (win: QuotaWindow) => {
-    const bar = renderProgressBar(win.percent, 10)
+  const renderWindowRow = (win: QuotaWindow, prefix?: string) => {
+    const bar = renderProgressBar(win.percent, 6)
     const color = meterColor(win)
-    const label = padRight(win.label, 6)
-    const pctText = `${String(Math.round(win.percent))}%`
+    const label = prefix ?? padRight(win.label, 3)
+    const pctText = `${String(Math.round(win.percent)).padStart(2, " ")}%`
     const remaining = win.resetsAt !== undefined ? win.resetsAt - now() : undefined
+    const resetText = !win.limited && remaining !== undefined && remaining > 0 ? formatQuotaReset(remaining) : ""
     return (
       <text>
-        <span style={{ fg: muted() }}>{label} </span>
+        <Show when={prefix !== undefined} fallback={<span style={{ fg: muted() }}>{label} </span>}>
+          <span style={{ fg: base() }}>
+            <b>{label}</b>{" "}
+          </span>
+        </Show>
         <span style={{ fg: color }}>{bar}</span>
         <span style={{ fg: color }}>{` ${pctText}`}</span>
         <Show when={win.limited}>
           <span style={{ fg: error() }}>{` ${copy().panel.quotaLimited}`}</span>
         </Show>
-        <Show when={!win.limited && remaining !== undefined && remaining > 0}>
-          <span style={{ fg: muted() }}>{` · ${formatCountdown(remaining ?? 0)}`}</span>
+        <Show when={resetText.length > 0}>
+          <span style={{ fg: muted() }}>{` ${resetText}`}</span>
         </Show>
         <Show when={win.detail !== undefined}>
-          <span style={{ fg: muted() }}>{` (${win.detail ?? ""})`}</span>
+          <span style={{ fg: muted() }}>{` ${win.detail ?? ""}`}</span>
         </Show>
       </text>
     )
   }
 
+  const singlePlan = createMemo(() => (visiblePlans().length === 1 ? visiblePlans()[0] : undefined))
+
+  const headerTitle = createMemo(() => {
+    const only = singlePlan()
+    return only === undefined ? copy().panel.quota : `${copy().panel.quota} · ${only.label}`
+  })
+
   return (
     <Show when={visiblePlans().length > 0}>
       <box flexDirection="column" gap={0}>
         {sectionHeader(
-          copy().panel.quota,
+          headerTitle(),
           quotaOpen(),
           toggleQuota,
           <text fg={meterColor(peak())}>{`(${String(Math.round(peak().percent))}%)`}</text>,
         )}
         <Show when={quotaOpen()}>
           <box paddingLeft={2} flexDirection="column" gap={0}>
-            <For each={visiblePlans()}>
-              {(plan) => (
-                <box flexDirection="column" gap={0}>
-                  <text fg={base()}>
-                    <b>{plan.label}</b>
-                  </text>
-                  <For each={plan.windows}>{(win) => renderWindowRow(win)}</For>
-                </box>
-              )}
-            </For>
+            <Show
+              when={singlePlan()}
+              fallback={
+                <For each={visiblePlans()}>
+                  {(plan) => (
+                    <Show
+                      when={plan.windows.length === 1 ? plan.windows[0] : undefined}
+                      fallback={
+                        <box flexDirection="column" gap={0}>
+                          <text fg={base()}>
+                            <b>{plan.label}</b>
+                          </text>
+                          <For each={plan.windows}>{(win) => renderWindowRow(win)}</For>
+                        </box>
+                      }
+                    >
+                      {(onlyWin) => renderWindowRow(onlyWin(), plan.label)}
+                    </Show>
+                  )}
+                </For>
+              }
+            >
+              {(only) => <For each={only().windows}>{(win) => renderWindowRow(win)}</For>}
+            </Show>
           </box>
         </Show>
       </box>

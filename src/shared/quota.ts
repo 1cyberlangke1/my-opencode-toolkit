@@ -279,6 +279,20 @@ export function renderProgressBar(percent: number, width = 10): string {
   return `${"█".repeat(filled)}${"░".repeat(safeWidth - filled)}`
 }
 
+/**
+ * 输入：距重置剩余毫秒数。
+ * 输出：单单位紧凑倒计时（如 `45m`、`4h`、`5d`）；无效或已过期返回空串。
+ */
+export function formatQuotaReset(remainingMs: number): string {
+  if (!Number.isFinite(remainingMs) || remainingMs <= 0) return ""
+  const totalMinutes = Math.ceil(remainingMs / 60_000)
+  if (totalMinutes < 60) return `${String(totalMinutes)}m`
+  const totalHours = Math.round(remainingMs / 3_600_000)
+  if (totalHours < 24) return `${String(totalHours)}h`
+  const totalDays = Math.round(remainingMs / 86_400_000)
+  return `${String(totalDays)}d`
+}
+
 /** 输入：一个或多个套餐；输出：所有窗口中的最高占用百分比与是否触发限流。 */
 export function summarizeQuotaPeak(
   plans: readonly QuotaPlanSnapshot[],

@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest"
 
 import { DEFAULT_QUOTA_ADAPTERS, type QuotaFetch } from "../src/quota/adapters.ts"
-import { parseAuthJson, type StoredProviderCredential } from "../src/quota/auth-store.ts"
+import { parseAuthJson, parseCredentialRows, type StoredProviderCredential } from "../src/quota/auth-store.ts"
 import { createQuotaService } from "../src/quota/index.ts"
 import {
   collectActiveModelRefs,
   filterVisibleQuotaPlans,
+  formatQuotaReset,
   mergeQuotaPlans,
   normalizeUsageLimitsToPlans,
   renderProgressBar,
@@ -237,6 +238,36 @@ describe("auth-store & third-party adapters & quotaService", () => {
     expect(map.has("broken")).toBe(false)
   })
 
+  it("parseCredentialRows 优先取 active=1、跳过 active=0，并把 type=key 归一化为 api", () => {
+    const map = parseCredentialRows([
+      {
+        integration_id: "opencode",
+        value: JSON.stringify({ type: "oauth", access: "stale-oauth", metadata: { accountId: "acct_old" } }),
+        active: 0,
+        time_updated: 200,
+      },
+      {
+        integration_id: "opencode",
+        value: JSON.stringify({ type: "key", key: "active-go-key" }),
+        active: 1,
+        time_updated: 100,
+      },
+      {
+        integration_id: "openai",
+        value: JSON.stringify({ type: "oauth", access: "oai-tok", metadata: { accountId: "acct_meta" } }),
+        active: null,
+        time_updated: 50,
+      },
+    ])
+    expect(map.get("opencode")).toEqual({ providerID: "opencode", type: "api", token: "active-go-key" })
+    expect(map.get("openai")).toEqual({
+      providerID: "openai",
+      type: "oauth",
+      token: "oai-tok",
+      accountId: "acct_meta",
+    })
+  })
+
   it("createQuotaService 并发查询四个已登录适配器并隔离单点失败、支持 TTL 缓存与失效", async () => {
     const calls: string[] = []
     let nowValue = 1_700_000_000_000
@@ -252,8 +283,10 @@ describe("auth-store & third-party adapters & quotaService", () => {
       if (url.includes("opencode.ai")) {
         return Promise.resolve(
           mockResponse({
-            rolling: { percent: 20, limited: false, resetsAt: 1_700_003_600 },
-            weekly: { percent: 45, limited: false, resetsAt: 1_700_500_000 },
+            usage: {
+              rolling: { status: "ok", percent: 20, resetsAt: "2026-12-22T18:19:41.000Z" },
+              weekly: { status: "limited", percent: 45, resetsAt: "2026-12-28T00:00:00.000Z" },
+            },
           }),
         )
       }
@@ -300,6 +333,8 @@ describe("auth-store & third-party adapters & quotaService", () => {
     expect(r1).toEqual(r2)
     expect(calls).toHaveLength(4)
     expect(r1.plans.map((p) => p.id)).toEqual(["opencode-go", "anthropic-oauth", "github-copilot"])
+    expect(r1.plans[0]?.windows[0]?.percent).toBe(20)
+    expect(r1.plans[0]?.windows[1]?.limited).toBe(true)
     expect(r1.plans[1]?.windows[0]?.percent).toBe(62.5)
     expect(r1.plans[2]?.windows[0]?.percent).toBe(50)
     expect(r1.plans[2]?.windows[0]?.detail).toBe("150/300")
@@ -323,6 +358,14 @@ describe("renderProgressBar & summarizeQuotaPeak", () => {
     expect(renderProgressBar(100, 10)).toBe("██████████")
     expect(renderProgressBar(140, 10)).toBe("██████████")
     expect(renderProgressBar(-5, 10)).toBe("░░░░░░░░░░")
+  })
+
+  it("formatQuotaReset 格式化紧凑重置倒计时", () => {
+    expect(formatQuotaReset(0)).toBe("")
+    expect(formatQuotaReset(-1000)).toBe("")
+    expect(formatQuotaReset(45 * 60_000)).toBe("45m")
+    expect(formatQuotaReset(4 * 3_600_000)).toBe("4h")
+    expect(formatQuotaReset(5 * 86_400_000)).toBe("5d")
   })
 
   it("计算多套餐中的最高占用率与限流标志", () => {

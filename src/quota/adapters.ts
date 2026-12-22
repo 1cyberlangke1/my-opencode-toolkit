@@ -63,6 +63,7 @@ const openCodeGoAdapter: QuotaAdapter = {
       signal,
     )
     if (data === undefined) return undefined
+    const usage = asRecord(data["usage"]) ?? data
     const windows: QuotaWindow[] = []
     const specs: readonly (readonly [string, string])[] = [
       ["rolling", "5h"],
@@ -70,7 +71,7 @@ const openCodeGoAdapter: QuotaAdapter = {
       ["monthly", "30d"],
     ]
     for (const [key, label] of specs) {
-      const meter = asRecord(data[key])
+      const meter = asRecord(usage[key])
       const percent = readFiniteNumber(meter, "percent", "usedPercent", "used_percent")
       if (meter === undefined || percent === undefined) continue
       const resetsAt = normalizeEpochMs(meter["resetsAt"] ?? meter["resets_at"])
@@ -79,7 +80,7 @@ const openCodeGoAdapter: QuotaAdapter = {
         id: key,
         label,
         percent: clampPercent(percent),
-        limited: meter["limited"] === true || status === "rate-limited" || percent >= 100,
+        limited: meter["limited"] === true || status === "limited" || status === "rate-limited" || percent >= 100,
         ...(resetsAt === undefined ? {} : { resetsAt }),
       })
     }
