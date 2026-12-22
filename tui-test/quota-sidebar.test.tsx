@@ -318,4 +318,175 @@ describe("quota sidebar section", () => {
 
     await app.dispose()
   })
+
+  test("二波子代理回归：老子代理全部注销后，新子代理创建时无 model、执行首步后带回 providerID 应重新显示配额", async () => {
+    const goQuota: QuotaSnapshotResponse = {
+      ok: true,
+      fetchedAt: Date.now(),
+      plans: [
+        {
+          id: "opencode-go",
+          providerIDs: ["opencode-go"],
+          label: "OpenCode Go",
+          source: "api",
+          fetchedAt: Date.now(),
+          windows: [
+            { id: "rolling", label: "5h", percent: 32, limited: false, resetsAt: Date.now() + 7_200_000 },
+          ],
+        },
+      ],
+    }
+    let currentPanel: PanelData = {
+      ...EMPTY_PANEL,
+      subagents: [
+        {
+          id: "sub_wave1",
+          title: "wave1",
+          providerID: "opencode-go",
+          modelID: "deepseek-v4.1-flash",
+          updatedAt: Date.now(),
+          input: 100,
+          output: 20,
+          cached: 0,
+        },
+      ],
+    }
+    const listenHandlers: ListenHandler[] = []
+    const ctx = makeQuotaContext({
+      activeModel: () => ({ providerID: "magpie", modelID: "anyrouter/gemini-4-neon-cc-format" }),
+      readPanel: () => Promise.resolve(currentPanel),
+      quota: goQuota,
+      onListen: (handler) => {
+        listenHandlers.push(handler)
+      },
+    })
+
+    const [settings] = createSignal<Settings>({ ...DEFAULT_SETTINGS, lang: "zh" })
+    const app = await testRender(
+      () => (
+        <Sidebar
+          context={ctx}
+          sessionID="ses_main_waves"
+          settings={settings}
+          copy={() => resolveMessages("zh")}
+          section="quota"
+          readQuota={() => Promise.resolve(goQuota)}
+        />
+      ),
+      { width: 60, height: 12 },
+    )
+
+    // 第一波子代理正常显示
+    await app.waitForFrame((text) => text.includes("OpenCode Go") && text.includes("32%"))
+
+    // 老子代理全部注销（真实 OpenCode session.deleted 不带 parentID）
+    currentPanel = EMPTY_PANEL
+    for (const handler of listenHandlers) {
+      handler({ details: { type: "session.deleted", data: { sessionID: "sub_wave1" } } })
+    }
+    await Bun.sleep(90)
+    await app.waitForFrame((text) => !text.includes("OpenCode Go"))
+
+    // 第二波子代理刚创建时 model 尚未落库（providerID 为 undefined）
+    currentPanel = {
+      ...EMPTY_PANEL,
+      subagents: [
+        {
+          id: "sub_wave2",
+          title: "wave2",
+          updatedAt: Date.now(),
+          input: 0,
+          output: 0,
+          cached: 0,
+        },
+      ],
+    }
+    for (const handler of listenHandlers) {
+      handler({
+        details: { type: "session.created", data: { sessionID: "sub_wave2", parentID: "ses_main_waves" } },
+      })
+    }
+    await Bun.sleep(90)
+
+    // 子代理启动执行（带出 providerID: "opencode-go"），但主会话尚未结束本轮，只收到子代理事件
+    currentPanel = {
+      ...EMPTY_PANEL,
+      subagents: [
+        {
+          id: "sub_wave2",
+          title: "wave2",
+          providerID: "opencode-go",
+          modelID: "deepseek-v4.1-flash",
+          updatedAt: Date.now(),
+          input: 50,
+          output: 10,
+          cached: 0,
+        },
+      ],
+    }
+    for (const handler of listenHandlers) {
+      handler({
+        details: {
+          type: "session.status",
+          data: { sessionID: "sub_wave2", status: { type: "busy" } },
+        },
+      })
+    }
+    await Bun.sleep(90)
+
+    const wave2Frame = await app.waitForFrame((text) => text.includes("OpenCode Go") && text.includes("32%"), {
+      timeoutMs: 800,
+    })
+    expect(wave2Frame).toContain("套餐配额 · OpenCode Go")
+
+    await app.dispose()
+  })
+
+  test("热重载或首帧 quotaGet 瞬时报错时自动短退避重试，不必苦等 60 秒", async () => {
+    let calls = 0
+    const goQuota: QuotaSnapshotResponse = {
+      ok: true,
+      fetchedAt: Date.now(),
+      plans: [
+        {
+          id: "opencode-go",
+          providerIDs: ["opencode-go"],
+          label: "OpenCode Go",
+          source: "api",
+          fetchedAt: Date.now(),
+          windows: [{ id: "rolling", label: "5h", percent: 28, limited: false }],
+        },
+      ],
+    }
+    const ctx = makeQuotaContext({
+      activeModel: () => ({ providerID: "opencode-go", modelID: "deepseek-v4.1-flash" }),
+    })
+    const [settings] = createSignal<Settings>({ ...DEFAULT_SETTINGS, lang: "zh" })
+    const app = await testRender(
+      () => (
+        <Sidebar
+          context={ctx}
+          sessionID="ses_retry"
+          settings={settings}
+          copy={() => resolveMessages("zh")}
+          section="quota"
+          readQuota={() => {
+            calls += 1
+            if (calls === 1) return Promise.reject(new Error("400 rpc.unavailable"))
+            return Promise.resolve(goQuota)
+          }}
+        />
+      ),
+      { width: 60, height: 12 },
+    )
+
+    await Bun.sleep(600)
+    const recovered = await app.waitForFrame((text) => text.includes("OpenCode Go") && text.includes("28%"), {
+      timeoutMs: 3000,
+    })
+    expect(recovered).toContain("套餐配额 · OpenCode Go")
+    expect(calls).toBeGreaterThanOrEqual(2)
+
+    await app.dispose()
+  })
 })

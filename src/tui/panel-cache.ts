@@ -65,6 +65,22 @@ const OWN_SESSION_EVENTS = new Set([
   "session.usage.updated",
 ])
 
+const SUBAGENT_TERMINAL_EVENTS = new Set([
+  "session.execution.succeeded",
+  "session.execution.failed",
+  "session.execution.interrupted",
+])
+
+const SUBAGENT_ACTIVITY_EVENTS = new Set([
+  "session.status",
+  "session.step.ended",
+  "session.step.failed",
+  "session.usage.updated",
+  "session.execution.succeeded",
+  "session.execution.failed",
+  "session.execution.interrupted",
+])
+
 /** 输入：事件 + 当前会话；输出：是否该刷新当前会话的面板。预期：别的会话/子代理的事件一律忽略。 */
 export function isOwnSessionEvent(
   event: { readonly type: string; readonly data: unknown },
@@ -187,6 +203,22 @@ export function createTuiRuntime(input: {
         if (
           eventSessionID !== undefined &&
           (panel()?.subagents.some((sub) => sub.id === eventSessionID) ?? false)
+        ) {
+          schedule()
+        }
+        return
+      }
+      // 子代理创建瞬间 model 往往尚未写入；首步状态/用量事件或结束事件到达时补刷父面板，
+      // 确保 providerID（套餐配额匹配）与运行状态灯及时更新，同时避免对已有 model 的子代理每步刷屏。
+      if (SUBAGENT_ACTIVITY_EVENTS.has(details.type)) {
+        const eventSessionID = readEventSessionID(details)
+        if (eventSessionID === undefined) return
+        const matched = panel()?.subagents.find((sub) => sub.id === eventSessionID)
+        if (
+          matched !== undefined &&
+          (SUBAGENT_TERMINAL_EVENTS.has(details.type) ||
+            matched.providerID === undefined ||
+            matched.outcome !== undefined)
         ) {
           schedule()
         }

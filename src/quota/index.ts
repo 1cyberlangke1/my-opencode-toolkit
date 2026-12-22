@@ -40,6 +40,7 @@ export function createQuotaService(options?: {
 
   let cached: { readonly expiresAt: number; readonly value: QuotaSnapshotResponse } | undefined
   let inFlight: Promise<QuotaSnapshotResponse> | undefined
+  const lastGoodByAdapter = new Map<string, QuotaPlanSnapshot>()
   let generation = 0
 
   const runFetch = async (gen: number): Promise<QuotaSnapshotResponse> => {
@@ -48,43 +49,57 @@ export function createQuotaService(options?: {
     try {
       authStore = await readAuth()
     } catch {
-      return { ok: true, plans: [], fetchedAt: startedAt }
+      return { ok: true, plans: [...lastGoodByAdapter.values()], fetchedAt: startedAt }
     }
 
-    const tasks = adapters.map(async (adapter): Promise<QuotaPlanSnapshot | undefined> => {
-      let credential: StoredProviderCredential | undefined
-      for (const key of adapter.authKeys) {
-        const hit = authStore.get(key.toLowerCase())
-        if (hit !== undefined) {
-          credential = hit
-          break
+    const tasks = adapters.map(
+      async (adapter): Promise<{ readonly plan: QuotaPlanSnapshot | undefined; readonly failed: boolean }> => {
+        let credential: StoredProviderCredential | undefined
+        for (const key of adapter.authKeys) {
+          const hit = authStore.get(key.toLowerCase())
+          if (hit !== undefined) {
+            credential = hit
+            break
+          }
         }
-      }
-      if (credential === undefined) return undefined
+        if (credential === undefined) {
+          if (gen === generation) lastGoodByAdapter.delete(adapter.id)
+          return { plan: undefined, failed: false }
+        }
 
-      const controller = new AbortController()
-      const timer = setTimeout(() => {
-        controller.abort()
-      }, timeoutMs)
-      unrefTimer(timer)
-      try {
-        return await adapter.fetch({
-          credential,
-          fetchImpl,
-          signal: controller.signal,
-          now: startedAt,
-        })
-      } catch {
-        return undefined
-      } finally {
-        clearTimeout(timer)
-      }
-    })
+        const controller = new AbortController()
+        const timer = setTimeout(() => {
+          controller.abort()
+        }, timeoutMs)
+        unrefTimer(timer)
+        try {
+          const fresh = await adapter.fetch({
+            credential,
+            fetchImpl,
+            signal: controller.signal,
+            now: startedAt,
+          })
+          if (fresh !== undefined) {
+            if (gen === generation) lastGoodByAdapter.set(adapter.id, fresh)
+            return { plan: fresh, failed: false }
+          }
+          return { plan: lastGoodByAdapter.get(adapter.id), failed: true }
+        } catch {
+          return { plan: lastGoodByAdapter.get(adapter.id), failed: true }
+        } finally {
+          clearTimeout(timer)
+        }
+      },
+    )
 
     const settled = await Promise.all(tasks)
-    const plans = settled.filter((item): item is QuotaPlanSnapshot => item !== undefined)
+    const hadTransientFailure = settled.some((item) => item.failed)
+    const plans = settled
+      .map((item) => item.plan)
+      .filter((item): item is QuotaPlanSnapshot => item !== undefined)
     const result: QuotaSnapshotResponse = { ok: true, plans, fetchedAt: now() }
-    if (gen === generation) {
+    // 全空瞬时失败不得写入 TTL 缓存，避免网络抖动后 30 秒内无法立即重试恢复。
+    if (gen === generation && !(hadTransientFailure && plans.length === 0)) {
       cached = { expiresAt: result.fetchedAt + ttlMs, value: result }
     }
     return result
@@ -108,6 +123,7 @@ export function createQuotaService(options?: {
       generation += 1
       cached = undefined
       inFlight = undefined
+      lastGoodByAdapter.clear()
     },
   }
 }

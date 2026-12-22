@@ -24,6 +24,9 @@ import type { SidebarSectionView } from "./sidebar-sections.tsx"
 /** TUI 侧栏配额自动刷新间隔（60 秒；服务端自带 30 秒 TTL 缓存）。 */
 const QUOTA_POLL_INTERVAL_MS = 60_000
 
+/** 首帧或热重载期间 quotaGet 瞬时报错时的短退避重试间隔（毫秒）。 */
+const QUOTA_RETRY_DELAYS_MS = [500, 1_500, 4_000] as const
+
 const CREDENTIAL_EVENTS = new Set(["credential.updated", "credential.switched", "provider.updated"])
 
 /**
@@ -133,6 +136,27 @@ export function QuotaSection(props: {
 
   const [serverPlans, setServerPlans] = createSignal<readonly QuotaPlanSnapshot[]>([])
   let disposed = false
+  let retryAttempt = 0
+  let retryTimer: ReturnType<typeof setTimeout> | undefined
+
+  const clearRetryTimer = (): void => {
+    if (retryTimer !== undefined) {
+      clearTimeout(retryTimer)
+      retryTimer = undefined
+    }
+  }
+
+  const scheduleRetry = (): void => {
+    if (disposed || settings().quota.displayMode === "off") return
+    const delay = QUOTA_RETRY_DELAYS_MS[retryAttempt]
+    if (delay === undefined || retryTimer !== undefined) return
+    retryAttempt += 1
+    retryTimer = setTimeout(() => {
+      retryTimer = undefined
+      fetchServerQuota()
+    }, delay)
+    unrefTimer(retryTimer)
+  }
 
   const fetchServerQuota = (): void => {
     if (disposed || settings().quota.displayMode === "off") return
@@ -148,9 +172,18 @@ export function QuotaSection(props: {
       })
     void loader()
       .then((res) => {
-        if (!disposed && res.ok) setServerPlans(res.plans)
+        if (disposed) return
+        if (res.ok) {
+          retryAttempt = 0
+          clearRetryTimer()
+          setServerPlans(res.plans)
+          return
+        }
+        scheduleRetry()
       })
-      .catch(() => undefined)
+      .catch(() => {
+        scheduleRetry()
+      })
   }
 
   // 当显示模式从 off 切到 plan-only/always 时立即拉取一次最新配额。
@@ -190,6 +223,7 @@ export function QuotaSection(props: {
   onCleanup(() => {
     disposed = true
     clearInterval(pollTimer)
+    clearRetryTimer()
     if (credRefreshTimer !== undefined) {
       clearTimeout(credRefreshTimer)
       credRefreshTimer = undefined
@@ -201,8 +235,10 @@ export function QuotaSection(props: {
     }
   })
 
+  // 不把 1s 走字信号 now() 塞进 mergedPlans：倒计时由 renderWindowRow 独立响应 now()，
+  // 避免每秒重建整个套餐数组导致 <For> 反复销毁重绘。
   const mergedPlans = createMemo(() =>
-    mergeQuotaPlans(readNativeUsagePlans(props.context, now()), serverPlans()),
+    mergeQuotaPlans(readNativeUsagePlans(props.context, Date.now()), serverPlans()),
   )
 
   const visiblePlans = createMemo(() => {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { DEFAULT_QUOTA_ADAPTERS, type QuotaFetch } from "../src/quota/adapters.ts"
+import { DEFAULT_QUOTA_ADAPTERS, type QuotaAdapter, type QuotaFetch } from "../src/quota/adapters.ts"
 import { parseAuthJson, parseCredentialRows, type StoredProviderCredential } from "../src/quota/auth-store.ts"
 import { createQuotaService } from "../src/quota/index.ts"
 import {
@@ -418,6 +418,58 @@ describe("auth-store & third-party adapters & quotaService", () => {
     // 后续命中缓存的必须是新凭证结果（77%），而不是被慢回包污染的 11%
     const r3 = await service.getSnapshot()
     expect(r3.plans[0]?.windows[0]?.percent).toBe(77)
+  })
+  it("上游瞬时超时或失败时保留上次成功快照，且不把全空失败结果缓存 30 秒", async () => {
+    let clock = 10_000
+    let shouldFail = false
+    let calls = 0
+    const flakyAdapter: QuotaAdapter = {
+      id: "opencode-go",
+      authKeys: ["opencode"],
+      fetch({ now }) {
+        calls += 1
+        if (shouldFail) return Promise.resolve(undefined)
+        return Promise.resolve({
+          id: "opencode-go",
+          providerIDs: ["opencode-go"],
+          label: "OpenCode Go",
+          source: "api",
+          fetchedAt: now,
+          windows: [{ id: "rolling", label: "5h", percent: 33, limited: false }],
+        })
+      },
+    }
+    const creds = new Map<string, StoredProviderCredential>([
+      ["opencode", { providerID: "opencode", type: "api", token: "k1" }],
+    ])
+    const service = createQuotaService({
+      adapters: [flakyAdapter],
+      readAuth: () => Promise.resolve(creds),
+      ttlMs: 1_000,
+      now: () => clock,
+    })
+
+    // 1. 首次拉取成功
+    const first = await service.getSnapshot()
+    expect(first.plans).toHaveLength(1)
+    expect(first.plans[0]?.windows[0]?.percent).toBe(33)
+
+    // 2. TTL 过期后上游超时失败：应回退保留上次成功快照，而非清成 []
+    clock += 2_000
+    shouldFail = true
+    const duringOutage = await service.getSnapshot()
+    expect(duringOutage.plans).toHaveLength(1)
+    expect(duringOutage.plans[0]?.windows[0]?.percent).toBe(33)
+
+    // 3. 首次冷启动就失败时，不把空列表缓存整个 TTL（立刻重试能拉到新数据）
+    service.invalidate()
+    const coldFail = await service.getSnapshot()
+    expect(coldFail.plans).toEqual([])
+    const callsAfterFail = calls
+    shouldFail = false
+    const immediateRetry = await service.getSnapshot()
+    expect(calls).toBeGreaterThan(callsAfterFail)
+    expect(immediateRetry.plans).toHaveLength(1)
   })
 })
 

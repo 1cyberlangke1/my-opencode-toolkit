@@ -11,6 +11,7 @@ import { registerScheduling } from "./scheduling/index.ts"
 import { createSessionPruneScheduler } from "./sessions/index.ts"
 import { HANDLED_EVENT_TYPES, dispatchEvent, isIdleEvent, readEventData, readEventSessionID, type EventHandler } from "./shared/events.ts"
 import { PLUGIN_ID } from "./shared/identity.ts"
+import { setBounded } from "./shared/bounded.ts"
 import { asRecord } from "./shared/json.ts"
 import { createCoalescedPanelEmitter } from "./shared/panel-emitter.ts"
 import { runSerial } from "./shared/serial.ts"
@@ -212,6 +213,17 @@ export default Plugin.define({
       await timePulse.trigger(event.sessionID).catch(() => undefined)
     })
 
+    // 记录子会话 -> 父会话映射，供 session.deleted（宿主不带 parentID）与子代理首步活动回刷父面板。
+    const childParents = new Map<string, string>()
+    const childModelNotified = new Set<string>()
+    const notifyParentOfChild = (childID: string, markModelNotified = false): void => {
+      const parentID = childParents.get(childID)
+      if (parentID === undefined) return
+      subagentCache.invalidate(parentID)
+      panelEmitter.emit(parentID)
+      if (markModelNotified) childModelNotified.add(childID)
+    }
+
     const handlers: EventHandler[] = [
       (event) => {
         // 通知是副作用且可能很慢；后台跑，不阻塞后面的调度 / 记账 handler。
@@ -268,6 +280,20 @@ export default Plugin.define({
           // step.failed 只有部分失败带 tokens；没有就跳过，避免写一条空记录。
           if (event.type === "session.step.failed" && step.input === 0 && step.output === 0) return
           await stats.recordStep(sessionID, step)
+          if (childParents.has(sessionID) && !childModelNotified.has(sessionID)) {
+            notifyParentOfChild(sessionID, true)
+          }
+          return
+        }
+        if (event.type === "session.usage.updated" || event.type === "session.status") {
+          if (childParents.has(sessionID) && !childModelNotified.has(sessionID)) {
+            notifyParentOfChild(sessionID, event.type === "session.usage.updated")
+          }
+          if (isIdleEvent(event)) {
+            subagentCache.invalidate(sessionID)
+            notifyParentOfChild(sessionID)
+            await stats.flush(sessionID)
+          }
           return
         }
         if (event.type === "session.compaction.ended") {
@@ -281,14 +307,18 @@ export default Plugin.define({
           subagentCache.invalidateAll()
           const parentID = readEventData(event)?.["parentID"]
           if (typeof parentID === "string" && parentID.length > 0) {
+            setBounded(childParents, sessionID, parentID, 512)
+            childModelNotified.delete(sessionID)
             panelEmitter.emit(parentID)
           }
           return
         }
         if (event.type === "session.archived") {
           subagentCache.invalidateAll()
-          const parentID = readEventData(event)?.["parentID"]
-          if (typeof parentID === "string" && parentID.length > 0) {
+          const rawParent = readEventData(event)?.["parentID"]
+          const parentID =
+            typeof rawParent === "string" && rawParent.length > 0 ? rawParent : childParents.get(sessionID)
+          if (parentID !== undefined) {
             panelEmitter.emit(parentID)
           }
           return
@@ -302,8 +332,12 @@ export default Plugin.define({
           forgetSessionOwnership(ctx, sessionID)
           panelEmitter.forget(sessionID)
           subagentCache.invalidateAll()
-          const parentID = readEventData(event)?.["parentID"]
-          if (typeof parentID === "string" && parentID.length > 0) {
+          const rawParent = readEventData(event)?.["parentID"]
+          const parentID =
+            typeof rawParent === "string" && rawParent.length > 0 ? rawParent : childParents.get(sessionID)
+          childParents.delete(sessionID)
+          childModelNotified.delete(sessionID)
+          if (parentID !== undefined) {
             panelEmitter.emit(parentID)
           }
           await stats.deleteSession(sessionID)
@@ -319,6 +353,7 @@ export default Plugin.define({
         // 一轮执行结束（成功/失败/打断/旧 idle）：把工作副本合并刷盘，保证面板与存档一致。
         if (isIdleEvent(event) || event.type === "session.execution.failed" || event.type === "session.execution.interrupted") {
           subagentCache.invalidate(sessionID)
+          notifyParentOfChild(sessionID, true)
           await stats.flush(sessionID)
         }
       },
