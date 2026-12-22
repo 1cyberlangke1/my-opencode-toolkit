@@ -33,12 +33,18 @@ function isWordBreak(code: number): boolean {
   )
 }
 
+/** 扫描选项。 */
+export type ScanOptions = {
+  readonly shell?: "posix" | "powershell"
+}
+
 /**
- * 输入：原始 shell 命令。
+ * 输入：原始 shell 命令 + 可选 shell 方言。
  * 输出：按顶层分隔符切分的语句 token 列表；无法确定解析时 ok=false。
- * 预期：引号/转义/命令替换/子 shell/反引号保持不透明，heredoc 正文跳过不解析。
+ * 预期：引号/转义/命令替换/子 shell/反引号保持不透明，heredoc 正文跳过不解析；PowerShell 模式支持反引号转义与 '' 单引号转义。
  */
-export function scanCommand(command: string): ScanResult {
+export function scanCommand(command: string, options?: ScanOptions): ScanResult {
+  const isPowerShell = options?.shell === "powershell"
   const statements: Token[][] = []
   let current: Token[] = []
   let pendingHeredocs: { delimiter: string; stripTabs: boolean }[] = []
@@ -105,7 +111,7 @@ export function scanCommand(command: string): ScanResult {
       continue
     }
 
-    const word = readWord(command, index)
+    const word = readWord(command, index, isPowerShell)
     if (word === undefined) return { ok: false, statements }
     current.push({ value: word.value, start: index, end: word.end })
     index = word.end
@@ -192,7 +198,7 @@ function flushSpan(command: string, value: string, segStart: number, index: numb
 }
 
 /** 输入：命令 + 起始位置；输出：下一个词法单元（含引号/命令替换不透明跳过）。 */
-function readWord(command: string, start: number): { value: string; end: number } | undefined {
+function readWord(command: string, start: number, isPowerShell: boolean): { value: string; end: number } | undefined {
   const length = command.length
   let index = start
   let value = ""
@@ -216,24 +222,53 @@ function readWord(command: string, start: number): { value: string; end: number 
     if (isWordBreak(code)) break
 
     if (code === 39) {
+      if (isPowerShell) {
+        let cursor = index + 1
+        let inner = ""
+        let innerSeg = cursor
+        let closed = false
+        while (cursor < length) {
+          if (command.charCodeAt(cursor) === 39) {
+            if (command.charCodeAt(cursor + 1) === 39) {
+              inner = flushSpan(command, inner, innerSeg, cursor, "'")
+              cursor += 2
+              innerSeg = cursor
+              continue
+            }
+            inner = flushSpan(command, inner, innerSeg, cursor, "")
+            cursor += 1
+            closed = true
+            break
+          }
+          cursor += 1
+        }
+        if (!closed) return undefined
+        advance(inner, cursor)
+        continue
+      }
       const end = command.indexOf("'", index + 1)
       if (end === -1) return undefined
       advance(command.slice(index + 1, end), end + 1)
       continue
     }
     if (code === 34) {
-      const result = readDoubleQuoted(command, index)
+      const result = readDoubleQuoted(command, index, isPowerShell)
       if (result === undefined) return undefined
       advance(result.value, result.end)
       continue
     }
-    if (code === 92) {
+    if (!isPowerShell && code === 92) {
       if (index + 1 >= length) return undefined
       const next = command.charCodeAt(index + 1)
       advance(next !== 10 ? command.charAt(index + 1) : "", index + 2)
       continue
     }
-    const expansionEnd = trySkipExpansion(command, code, index)
+    if (isPowerShell && code === 96) {
+      if (index + 1 >= length) return undefined
+      advance(command.charAt(index + 1), index + 2)
+      continue
+    }
+    const expansionEnd = trySkipExpansion(command, code, index, isPowerShell)
     if (expansionEnd === -1) return undefined
     if (expansionEnd > index) {
       advance(command.slice(index, expansionEnd), expansionEnd)
@@ -258,9 +293,9 @@ function readWord(command: string, start: number): { value: string; end: number 
 }
 
 /** 输入：命令、当前字符码与偏移；输出：展开结束位置、无展开返回原 index、未闭合返回 -1。 */
-function trySkipExpansion(command: string, code: number, index: number): number {
+function trySkipExpansion(command: string, code: number, index: number, isPowerShell: boolean): number {
   if (code === 36) return skipDollarExpansion(command, index)
-  if (code === 96) return skipBacktick(command, index)
+  if (!isPowerShell && code === 96) return skipBacktick(command, index)
   return index
 }
 
@@ -273,7 +308,11 @@ function skipDollarExpansion(command: string, index: number): number {
 }
 
 /** 输入：双引号起始位置；输出：内容值与结束偏移，未闭合时 undefined。 */
-function readDoubleQuoted(command: string, start: number): { value: string; end: number } | undefined {
+function readDoubleQuoted(
+  command: string,
+  start: number,
+  isPowerShell: boolean,
+): { value: string; end: number } | undefined {
   const length = command.length
   let index = start + 1
   let value = ""
@@ -291,14 +330,18 @@ function readDoubleQuoted(command: string, start: number): { value: string; end:
       if (segStart === start + 1) return { value: command.slice(start + 1, index), end: index + 1 }
       return { value: flushSpan(command, value, segStart, index, ""), end: index + 1 }
     }
-    if (code === 92 && index + 1 < length) {
+    if (isPowerShell && code === 96 && index + 1 < length) {
+      advance(command.charAt(index + 1), index + 2)
+      continue
+    }
+    if (!isPowerShell && code === 92 && index + 1 < length) {
       const nextCode = command.charCodeAt(index + 1)
       if (nextCode === 36 || nextCode === 96 || nextCode === 34 || nextCode === 92 || nextCode === 10) {
         advance(nextCode !== 10 ? command.charAt(index + 1) : "", index + 2)
         continue
       }
     }
-    const expansionEnd = trySkipExpansion(command, code, index)
+    const expansionEnd = trySkipExpansion(command, code, index, isPowerShell)
     if (expansionEnd === -1) return undefined
     if (expansionEnd > index) {
       advance(command.slice(index, expansionEnd), expansionEnd)

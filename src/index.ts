@@ -11,7 +11,7 @@ import { registerScheduling } from "./scheduling/index.ts"
 import { createSessionPruneScheduler } from "./sessions/index.ts"
 import { HANDLED_EVENT_TYPES, dispatchEvent, isIdleEvent, readEventData, readEventSessionID, type EventHandler } from "./shared/events.ts"
 import { PLUGIN_ID } from "./shared/identity.ts"
-import { setBounded } from "./shared/bounded.ts"
+import { BoundedSet, setBounded } from "./shared/bounded.ts"
 import { asRecord } from "./shared/json.ts"
 import { createCoalescedPanelEmitter } from "./shared/panel-emitter.ts"
 import { runSerial } from "./shared/serial.ts"
@@ -194,14 +194,15 @@ export default Plugin.define({
         input: input.input,
       })
     })
+    const deletedSessions = new BoundedSet<string>(1_024)
     const toolAfter = await ctx.tool.hook("execute.after", async (input) => {
       // 与 token 记账、首次重建共用同一条会话串行链：并发工具调用不会互相覆盖计数与 lastTool。
       // 输入：刚执行的工具；输出：无。预期：只改内存工作副本，由 250ms 合并刷盘与回合终结/卸载刷盘落盘喵。
       await stats.recordTool(input.sessionID, input.tool)
       // 工具跑完、即将进入下一步处理工具结果时：触发时间检查（中途任务达标即注入）
       await timePulse.trigger(input.sessionID).catch(() => undefined)
-      // 工具刚执行完就通知侧栏刷新；合并窗口由 panelEmitter 控制，失败不影响工具结果。
-      panelEmitter.emit(input.sessionID)
+      // 工具刚执行完就通知侧栏刷新；已删除会话不再重新激活 panelEmitter。
+      if (!deletedSessions.has(input.sessionID)) panelEmitter.emit(input.sessionID)
     })
 
     // 新提问进来、即将启动新一轮时：触发时间检查（长聊天满步即在提问前注入）
@@ -215,7 +216,7 @@ export default Plugin.define({
 
     // 记录子会话 -> 父会话映射，供 session.deleted（宿主不带 parentID）与子代理首步活动回刷父面板。
     const childParents = new Map<string, string>()
-    const childModelNotified = new Set<string>()
+    const childModelNotified = new BoundedSet<string>(512)
     const notifyParentOfChild = (childID: string, markModelNotified = false): void => {
       const parentID = childParents.get(childID)
       if (parentID === undefined) return
@@ -287,7 +288,7 @@ export default Plugin.define({
         }
         if (event.type === "session.usage.updated" || event.type === "session.status") {
           if (childParents.has(sessionID) && !childModelNotified.has(sessionID)) {
-            notifyParentOfChild(sessionID, event.type === "session.usage.updated")
+            notifyParentOfChild(sessionID, false)
           }
           if (isIdleEvent(event)) {
             subagentCache.invalidate(sessionID)
@@ -304,6 +305,7 @@ export default Plugin.define({
           return
         }
         if (event.type === "session.created") {
+          deletedSessions.delete(sessionID)
           subagentCache.invalidateAll()
           const parentID = readEventData(event)?.["parentID"]
           if (typeof parentID === "string" && parentID.length > 0) {
@@ -318,12 +320,15 @@ export default Plugin.define({
           const rawParent = readEventData(event)?.["parentID"]
           const parentID =
             typeof rawParent === "string" && rawParent.length > 0 ? rawParent : childParents.get(sessionID)
+          childParents.delete(sessionID)
+          childModelNotified.delete(sessionID)
           if (parentID !== undefined) {
             panelEmitter.emit(parentID)
           }
           return
         }
         if (event.type === "session.deleted") {
+          deletedSessions.add(sessionID)
           subagentModelGuard.forget(sessionID)
           timePulse.forget(sessionID)
           roles.forget(sessionID)
@@ -337,6 +342,12 @@ export default Plugin.define({
             typeof rawParent === "string" && rawParent.length > 0 ? rawParent : childParents.get(sessionID)
           childParents.delete(sessionID)
           childModelNotified.delete(sessionID)
+          for (const [childID, ownerID] of childParents) {
+            if (ownerID === sessionID) {
+              childParents.delete(childID)
+              childModelNotified.delete(childID)
+            }
+          }
           if (parentID !== undefined) {
             panelEmitter.emit(parentID)
           }
@@ -344,9 +355,16 @@ export default Plugin.define({
           return
         }
         if (event.type === "session.moved") {
-          // 移动前先把本实例的脏统计落盘；随后失效归属缓存，避免旧 location 继续记账。
+          // 移动前先把本实例的脏统计落盘；随后失效归属与父子缓存，避免旧 location 继续记账。
           await stats.flush(sessionID)
           subagentCache.invalidate(sessionID)
+          notifyParentOfChild(sessionID)
+          childParents.delete(sessionID)
+          childModelNotified.delete(sessionID)
+          roles.forget(sessionID)
+          subagentModelGuard.forget(sessionID)
+          timePulse.forget(sessionID)
+          traceRecorder.forget(sessionID)
           forgetSessionOwnership(ctx, sessionID)
           return
         }

@@ -12,6 +12,7 @@ import {
   addUsageLedgers,
   isEmptyUsage,
   subtractUsageLedgers,
+  totalTokenCount,
   type UsageLedger,
 } from "./usage-trailer.ts"
 
@@ -229,21 +230,53 @@ export class AttributionTracker {
 
   /**
    * 输入：会话 ID + 来自 `session.get` 的会话总用量快照。
-   * 输出：扣除先前已通过兜底基线提交过的部分后的净增量。
+   * 输出：扣除先前已通过兜底基线提交过的部分后的净增量（若总用量回落/重置则自动复位基线）。
    */
   computeFallbackUsage(sessionID: string, totalFromSession: UsageLedger): UsageLedger {
     const consumed = this.fallbackConsumed.get(sessionID)
-    return consumed === undefined ? totalFromSession : subtractUsageLedgers(totalFromSession, consumed)
+    if (consumed === undefined) return totalFromSession
+    if (totalTokenCount(totalFromSession) < totalTokenCount(consumed)) {
+      return totalFromSession
+    }
+    const delta = subtractUsageLedgers(totalFromSession, consumed)
+    if (delta.steps === 0 && totalTokenCount(delta) > 0) {
+      return { ...delta, steps: 1 }
+    }
+    return delta
   }
 
   /**
-   * 输入：会话 ID + 模型分桶键 + 本次成功提交所消耗的用量快照 + 是否来自 session.get 兜底。
-   * 输出：无。预期：只扣减对应模型桶的快照部分，保留提交期间并发新增的用量。
+   * 输入：会话 ID + 模型分桶键 + 本次成功提交所消耗的用量快照 + 是否来自 session.get 兜底 + 可选兜底总快照。
+   * 输出：无。预期：只扣减对应模型桶的快照部分，保留提交期间并发新增的用量；兜底模式按总快照取上限避免并发双重累加。
    */
-  consumeModelUsage(sessionID: string, modelKey: string, consumed: UsageLedger, fromFallback = false): void {
+  consumeModelUsage(
+    sessionID: string,
+    modelKey: string,
+    consumed: UsageLedger,
+    fromFallback = false,
+    fallbackSnapshot?: UsageLedger,
+  ): void {
     if (isEmptyUsage(consumed)) return
     if (fromFallback) {
-      const nextBase = addUsageLedgers(this.fallbackConsumed.get(sessionID) ?? EMPTY_USAGE_LEDGER, consumed)
+      const prev = this.fallbackConsumed.get(sessionID)
+      let nextBase: UsageLedger
+      if (fallbackSnapshot !== undefined) {
+        if (prev === undefined || totalTokenCount(fallbackSnapshot) < totalTokenCount(prev)) {
+          nextBase = fallbackSnapshot
+        } else {
+          nextBase = {
+            input: Math.max(prev.input, fallbackSnapshot.input),
+            output: Math.max(prev.output, fallbackSnapshot.output),
+            reasoning: Math.max(prev.reasoning, fallbackSnapshot.reasoning),
+            cacheRead: Math.max(prev.cacheRead, fallbackSnapshot.cacheRead),
+            cacheWrite: Math.max(prev.cacheWrite, fallbackSnapshot.cacheWrite),
+            costUsd: Math.max(prev.costUsd, fallbackSnapshot.costUsd),
+            steps: Math.max(prev.steps, fallbackSnapshot.steps),
+          }
+        }
+      } else {
+        nextBase = addUsageLedgers(prev ?? EMPTY_USAGE_LEDGER, consumed)
+      }
       setBounded(this.fallbackConsumed, sessionID, nextBase, MAX_TRACKED_SESSIONS)
       return
     }

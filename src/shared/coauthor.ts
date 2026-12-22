@@ -138,7 +138,13 @@ export type CoauthorContext = {
 
 function compileCoauthorMatcher(keyword: string): (target: string) => boolean {
   if (keyword.length <= 3 && /^[a-z0-9]+$/.test(keyword)) {
-    const re = new RegExp(`(?:^|[^a-z0-9])${keyword}(?=$|[^a-z])`)
+    // 末尾是数字的短词（如 o1/o3/o4）后边界禁止紧跟数字，防止 o10 误命 o1；纯字母短词（如 hy）允许后接版本号（如 HY3）。
+    const trailing = /[0-9]$/.test(keyword) ? "(?=$|[^a-z0-9])" : "(?=$|[^a-z])"
+    const re = new RegExp(`(?:^|[^a-z0-9])${keyword}${trailing}`)
+    return (target) => re.test(target)
+  }
+  if (keyword.length === 4 && /^[a-z]+$/.test(keyword)) {
+    const re = new RegExp(`(?:^|[^a-z])${keyword}`)
     return (target) => re.test(target)
   }
   return (target) => target.includes(keyword)
@@ -152,30 +158,52 @@ const COMPILED_DEFAULT_COAUTHOR_RULES = DEFAULT_COAUTHOR_RULES.map((rule) => ({
   email: rule.email.trim(),
 }))
 
+function matchCompiledRules(target: string): string | undefined {
+  for (const rule of COMPILED_DEFAULT_COAUTHOR_RULES) {
+    for (const match of rule.matchers) {
+      if (match(target)) return rule.email
+    }
+  }
+  return undefined
+}
+
+function matchCustomRules(rules: readonly CoauthorRule[], target: string): string | undefined {
+  for (const rule of rules) {
+    for (const raw of rule.keywords) {
+      const normalized = raw.trim().toLowerCase()
+      if (normalized.length > 0 && compileCoauthorMatcher(normalized)(target)) return rule.email.trim()
+    }
+  }
+  return undefined
+}
+
 /**
  * 输入：规则列表 + modelID + 默认邮箱。
  * 输出：首个命中规则的邮箱；没有命中则默认邮箱；空字符串表示不生成 trailer。
- * 预期：仅对 modelID 做大小写不敏感匹配（3 字符及以内短关键词要求词边界以防 dolphin→phi 类误命中）；空关键词忽略。
+ * 预期：优先匹配去掉 org/ 前缀的模型基名，未命中时再回退匹配完整 modelID，避免 nvidia/qwen-2.5 被 nvidia 误判。
  */
 export function resolveCoauthorEmail(
   rules: readonly CoauthorRule[],
   modelID: string,
   defaultEmail: string,
 ): string {
-  const target = modelID.toLowerCase()
+  const fullTarget = modelID.toLowerCase()
+  const baseTarget = modelBaseName(modelID).toLowerCase()
+  const hasSlash = baseTarget !== fullTarget
   if (rules === DEFAULT_COAUTHOR_RULES) {
-    for (const rule of COMPILED_DEFAULT_COAUTHOR_RULES) {
-      for (const match of rule.matchers) {
-        if (match(target)) return rule.email
-      }
+    const baseHit = matchCompiledRules(baseTarget)
+    if (baseHit !== undefined) return baseHit
+    if (hasSlash) {
+      const fullHit = matchCompiledRules(fullTarget)
+      if (fullHit !== undefined) return fullHit
     }
     return defaultEmail.trim()
   }
-  for (const rule of rules) {
-    for (const raw of rule.keywords) {
-      const normalized = raw.trim().toLowerCase()
-      if (normalized.length > 0 && compileCoauthorMatcher(normalized)(target)) return rule.email.trim()
-    }
+  const baseHit = matchCustomRules(rules, baseTarget)
+  if (baseHit !== undefined) return baseHit
+  if (hasSlash) {
+    const fullHit = matchCustomRules(rules, fullTarget)
+    if (fullHit !== undefined) return fullHit
   }
   return defaultEmail.trim()
 }
@@ -264,8 +292,10 @@ export function buildCoauthorTrailers(
     const email = resolveCoauthorEmail(settings.rules, context.modelID, settings.defaultEmail)
     const name = renderCoauthorTemplate(template, context)
     const trailer = formatCoauthorTrailer(name, email)
-    if (trailer === undefined || seen.has(trailer)) return
-    seen.add(trailer)
+    if (trailer === undefined) return
+    const key = trailer.toLowerCase()
+    if (seen.has(key)) return
+    seen.add(key)
     trailers.push(trailer)
   }
 

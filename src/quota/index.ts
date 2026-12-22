@@ -49,7 +49,8 @@ export function createQuotaService(options?: {
     try {
       authStore = await readAuth()
     } catch {
-      return { ok: true, plans: [...lastGoodByAdapter.values()], fetchedAt: startedAt }
+      const fallbackPlans = [...lastGoodByAdapter.values()]
+      return { ok: fallbackPlans.length > 0, plans: fallbackPlans, fetchedAt: startedAt }
     }
 
     const tasks = adapters.map(
@@ -97,9 +98,10 @@ export function createQuotaService(options?: {
     const plans = settled
       .map((item) => item.plan)
       .filter((item): item is QuotaPlanSnapshot => item !== undefined)
-    const result: QuotaSnapshotResponse = { ok: true, plans, fetchedAt: now() }
+    const allEmptyFailure = hadTransientFailure && plans.length === 0
+    const result: QuotaSnapshotResponse = { ok: !allEmptyFailure, plans, fetchedAt: now() }
     // 全空瞬时失败不得写入 TTL 缓存，避免网络抖动后 30 秒内无法立即重试恢复。
-    if (gen === generation && !(hadTransientFailure && plans.length === 0)) {
+    if (gen === generation && !allEmptyFailure) {
       cached = { expiresAt: result.fetchedAt + ttlMs, value: result }
     }
     return result

@@ -22,13 +22,13 @@ export function panelRpcOptions(context: Context): { readonly location?: { reado
     : { location: { directory: context.location.directory } }
 }
 
-/** 输入：类型化 RPC 客户端；输出：带短缓存的面板读取函数。 */
+/** 输入：类型化 RPC 客户端；输出：带短缓存的面板读取函数（支持 force 强制绕过缓存）。 */
 export function createPanelReader(
   rpc: ToolkitRpcClient,
-): (context: Context, sessionID: string) => Promise<PanelData> {
+): (context: Context, sessionID: string, options?: { readonly force?: boolean }) => Promise<PanelData> {
   const cache = new Map<string, { readonly at: number; readonly value: Promise<PanelData> }>()
 
-  return (context, sessionID) => {
+  return (context, sessionID, options) => {
     // 四个分区加底栏都会刷新；同一个 tick 内的请求必须合并，否则一次事件打五份 panelGet。
     const key = `${context.location?.directory ?? ""}\n${sessionID}`
     const now = Date.now()
@@ -36,8 +36,10 @@ export function createPanelReader(
     for (const [cachedKey, cached] of cache) {
       if (now - cached.at >= PANEL_CACHE_MS) cache.delete(cachedKey)
     }
-    const hit = cache.get(key)
-    if (hit !== undefined && now - hit.at < PANEL_CACHE_MS) return hit.value
+    if (options?.force !== true) {
+      const hit = cache.get(key)
+      if (hit !== undefined && now - hit.at < PANEL_CACHE_MS) return hit.value
+    }
 
     const value = rpc.panelGet({ sessionID }, panelRpcOptions(context))
     cache.delete(key)
@@ -112,7 +114,11 @@ export type TuiRuntime = {
 export function createTuiRuntime(input: {
   readonly context: Context
   readonly sessionID: string
-  readonly readPanel?: (context: Context, sessionID: string) => Promise<PanelData>
+  readonly readPanel?: (
+    context: Context,
+    sessionID: string,
+    options?: { readonly force?: boolean },
+  ) => Promise<PanelData>
   readonly onRefresh?: () => void
 }): TuiRuntime {
   let rpc: ReturnType<typeof toolkitRpc> | undefined
@@ -130,6 +136,7 @@ export function createTuiRuntime(input: {
   const [panel, setPanel] = createSignal<PanelData | null>(null)
   const [now, setNow] = createSignal(Date.now())
   const [pulse, setPulse] = createSignal(0)
+  const pendingChildIDs = new Set<string>()
   let disposed = false
   let timer: ReturnType<typeof setTimeout> | undefined
   let pulseTimer: ReturnType<typeof setInterval> | undefined
@@ -153,12 +160,13 @@ export function createTuiRuntime(input: {
   }
 
   let refreshSeq = 0
-  const refresh = (): void => {
+  const refresh = (force = false): void => {
     if (disposed) return
     const seq = ++refreshSeq
-    void readPanel(input.context, input.sessionID)
+    void readPanel(input.context, input.sessionID, force ? { force: true } : undefined)
       .then((data) => {
         if (disposed || seq !== refreshSeq) return
+        for (const sub of data.subagents) pendingChildIDs.delete(sub.id)
         setPanel(data)
         setNow(Date.now())
         input.onRefresh?.()
@@ -170,7 +178,10 @@ export function createTuiRuntime(input: {
   const schedule = (): void => {
     if (disposed) return
     if (timer !== undefined) clearTimeout(timer)
-    timer = setTimeout(refresh, REFRESH_DEBOUNCE_MS)
+    timer = setTimeout(() => {
+      timer = undefined
+      refresh(true)
+    }, REFRESH_DEBOUNCE_MS)
     unrefTimer(timer)
   }
 
@@ -195,15 +206,23 @@ export function createTuiRuntime(input: {
       ) {
         const data = readEventData(details)
         const parentID = typeof data?.["parentID"] === "string" ? data["parentID"] : undefined
-        if (parentID === input.sessionID) {
+        const eventSessionID = readEventSessionID(details)
+        if (details.type === "session.created" && parentID === input.sessionID) {
+          if (eventSessionID !== undefined) pendingChildIDs.add(eventSessionID)
           schedule()
           return
         }
-        const eventSessionID = readEventSessionID(details)
+        if (parentID === input.sessionID) {
+          if (eventSessionID !== undefined) pendingChildIDs.delete(eventSessionID)
+          schedule()
+          return
+        }
         if (
           eventSessionID !== undefined &&
-          (panel()?.subagents.some((sub) => sub.id === eventSessionID) ?? false)
+          (pendingChildIDs.has(eventSessionID) ||
+            (panel()?.subagents.some((sub) => sub.id === eventSessionID) ?? false))
         ) {
+          pendingChildIDs.delete(eventSessionID)
           schedule()
         }
         return
@@ -213,6 +232,10 @@ export function createTuiRuntime(input: {
       if (SUBAGENT_ACTIVITY_EVENTS.has(details.type)) {
         const eventSessionID = readEventSessionID(details)
         if (eventSessionID === undefined) return
+        if (pendingChildIDs.has(eventSessionID)) {
+          schedule()
+          return
+        }
         const matched = panel()?.subagents.find((sub) => sub.id === eventSessionID)
         if (
           matched !== undefined &&

@@ -137,6 +137,7 @@ export function QuotaSection(props: {
   const [serverPlans, setServerPlans] = createSignal<readonly QuotaPlanSnapshot[]>([])
   let disposed = false
   let retryAttempt = 0
+  let fetchSeq = 0
   let retryTimer: ReturnType<typeof setTimeout> | undefined
 
   const clearRetryTimer = (): void => {
@@ -144,6 +145,12 @@ export function QuotaSection(props: {
       clearTimeout(retryTimer)
       retryTimer = undefined
     }
+  }
+
+  const resetRetryAndFetch = (): void => {
+    retryAttempt = 0
+    clearRetryTimer()
+    fetchServerQuota()
   }
 
   const scheduleRetry = (): void => {
@@ -160,6 +167,7 @@ export function QuotaSection(props: {
 
   const fetchServerQuota = (): void => {
     if (disposed || settings().quota.displayMode === "off") return
+    const seq = ++fetchSeq
     const loader =
       props.readQuota ??
       (() => {
@@ -172,7 +180,7 @@ export function QuotaSection(props: {
       })
     void loader()
       .then((res) => {
-        if (disposed) return
+        if (disposed || seq !== fetchSeq) return
         if (res.ok) {
           retryAttempt = 0
           clearRetryTimer()
@@ -182,6 +190,7 @@ export function QuotaSection(props: {
         scheduleRetry()
       })
       .catch(() => {
+        if (disposed || seq !== fetchSeq) return
         scheduleRetry()
       })
   }
@@ -191,13 +200,13 @@ export function QuotaSection(props: {
     const mode = settings().quota.displayMode
     if (mode === "off") return
     triggerNativeUsageSync(props.context)
-    fetchServerQuota()
+    resetRetryAndFetch()
   })
 
   const pollTimer = setInterval(() => {
     if (disposed || settings().quota.displayMode === "off") return
     triggerNativeUsageSync(props.context)
-    fetchServerQuota()
+    resetRetryAndFetch()
   }, QUOTA_POLL_INTERVAL_MS)
   unrefTimer(pollTimer)
 
@@ -211,7 +220,7 @@ export function QuotaSection(props: {
         credRefreshTimer = undefined
         if (disposed || settings().quota.displayMode === "off") return
         triggerNativeUsageSync(props.context)
-        fetchServerQuota()
+        resetRetryAndFetch()
       }, 100)
       unrefTimer(credRefreshTimer)
     })
@@ -265,9 +274,11 @@ export function QuotaSection(props: {
     const label = () => (prefix !== undefined ? prefix() : padRight(localizeQuotaWindowLabel(win, copy()), 3))
     const pctText = `${String(Math.round(win.percent)).padStart(2, " ")}%`
     const resetText = () => {
-      if (win.limited || win.resetsAt === undefined) return ""
+      if (win.resetsAt === undefined) return ""
       const remaining = win.resetsAt - now()
-      return remaining > 0 ? formatQuotaReset(remaining) : ""
+      if (remaining <= 0) return "↻"
+      if (win.limited) return ""
+      return formatQuotaReset(remaining)
     }
     return (
       <text>

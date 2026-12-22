@@ -334,15 +334,24 @@ export function matchModelPricing(
  * 预期：按总输入上下文长度匹配分级档位（若有），reasoning token 按 output 单价计费（与 OpenCode 一致）。
  */
 export function calculateCostFromPricing(
-  usage: TokenUsageCounts,
+  usage: TokenUsageCounts & { readonly steps?: number },
   tiers: readonly ModelPricingTier[],
 ): number {
   if (tiers.length === 0) return 0
-  const contextTokens = usage.input + usage.cacheRead + usage.cacheWrite
-  const tiered = tiers.filter((t) => t.contextSize !== undefined).sort((a, b) => (a.contextSize ?? 0) - (b.contextSize ?? 0))
+  const steps = typeof usage.steps === "number" && Number.isFinite(usage.steps) && usage.steps > 1 ? usage.steps : 1
+  const contextTokens = (usage.input + usage.cacheRead + usage.cacheWrite) / steps
+  const tiered = tiers
+    .filter((t) => t.contextSize !== undefined)
+    .sort((a, b) => (a.contextSize ?? 0) - (b.contextSize ?? 0))
   const untiered = tiers.find((t) => t.contextSize === undefined)
   let selected: ModelPricingTier | undefined
-  if (tiered.length > 0) {
+  if (untiered !== undefined && tiered.length > 0) {
+    // 存在无 contextSize 基础档 + 超长上下文加价档时：contextSize 作为加价阈值，<= 阈值走基础档。
+    selected = untiered
+    for (const tier of tiered) {
+      if (contextTokens > (tier.contextSize ?? 0)) selected = tier
+    }
+  } else if (tiered.length > 0) {
     selected = tiered.find((t) => contextTokens <= (t.contextSize ?? 0)) ?? tiered[tiered.length - 1]
   }
   selected ??= untiered ?? tiers[0]

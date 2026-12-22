@@ -12,6 +12,7 @@ describe("rewriteGitCommitCommand", () => {
     expect(result).toEqual({
       changed: true,
       command: `${PREFIX} --trailer '${A}' --trailer '${B}' -m "feat: test"`,
+      rewrittenCount: 1,
     })
   })
 
@@ -60,7 +61,7 @@ describe("rewriteGitCommitCommand", () => {
 
   it("已存在相同 --trailer 时不重复添加", () => {
     const command = `git commit --trailer '${A}' -m "x"`
-    expect(rewriteGitCommitCommand(command, [A])).toEqual({ changed: false, command })
+    expect(rewriteGitCommitCommand(command, [A])).toEqual({ changed: false, command, rewrittenCount: 0 })
 
     const withNew = rewriteGitCommitCommand(command, [A, B])
     expect(withNew.changed).toBe(true)
@@ -85,7 +86,7 @@ describe("rewriteGitCommitCommand", () => {
       "git push origin master",
     ]
     for (const command of unchanged) {
-      expect(rewriteGitCommitCommand(command, [A])).toEqual({ changed: false, command })
+      expect(rewriteGitCommitCommand(command, [A])).toEqual({ changed: false, command, rewrittenCount: 0 })
     }
   })
 
@@ -107,6 +108,7 @@ describe("rewriteGitCommitCommand", () => {
     expect(rewriteGitCommitCommand("git commit -m x", [])).toEqual({
       changed: false,
       command: "git commit -m x",
+      rewrittenCount: 0,
     })
   })
 })

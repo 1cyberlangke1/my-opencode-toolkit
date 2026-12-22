@@ -7,16 +7,26 @@
  *       不改消息文件、不改 heredoc 正文；无法确定解析时 fail-open 返回原命令。
  */
 
+import { isAbsolute, relative, resolve } from "node:path"
+
 import { scanCommand, type Token } from "./shell-scan.ts"
+
+/** 改写选项。 */
+export type RewriteOptions = {
+  readonly shell?: "posix" | "powershell"
+  readonly workdir?: string
+}
 
 /** 改写结果。 */
 export type RewriteResult = {
   readonly command: string
   readonly changed: boolean
+  readonly rewrittenCount?: number
 }
 
 type TextEdit = {
   readonly at: number
+  readonly end?: number
   readonly text: string
 }
 
@@ -110,9 +120,10 @@ export function rewriteGitCommitCommand(
   command: string,
   trailers: readonly string[],
   onceTrailers: readonly string[] = [],
+  options?: RewriteOptions,
 ): RewriteResult {
   if ((trailers.length === 0 && onceTrailers.length === 0) || !/git/i.test(command)) {
-    return { command, changed: false }
+    return { command, changed: false, rewrittenCount: 0 }
   }
 
   const wanted: string[] = []
@@ -125,45 +136,110 @@ export function rewriteGitCommitCommand(
     const trimmed = trailer.trim()
     if (trimmed.length > 0) onceWanted.push(trimmed)
   }
-  if (wanted.length === 0 && onceWanted.length === 0) return { command, changed: false }
+  if (wanted.length === 0 && onceWanted.length === 0) return { command, changed: false, rewrittenCount: 0 }
 
-  const scan = scanCommand(command)
-  if (!scan.ok) return { command, changed: false }
+  const shell = options?.shell ?? "posix"
+  const scan = scanCommand(command, { shell })
+  if (!scan.ok) return { command, changed: false, rewrittenCount: 0 }
 
   const edits: TextEdit[] = []
-  let onceConsumed = false
+  let rewrittenCount = 0
   for (const statement of scan.statements) {
-    const statementTrailers = onceConsumed || onceWanted.length === 0 ? wanted : [...wanted, ...onceWanted]
+    const remainingOnce = rewrittenCount === 0 ? onceWanted : []
+    const statementTrailers = remainingOnce.length === 0 ? wanted : [...wanted, ...remainingOnce]
     if (statementTrailers.length === 0) continue
-    if (appendStatementEdits(statement, statementTrailers, edits)) {
-      onceConsumed = true
-    }
+    const count = appendStatementEdits(statement, wanted, remainingOnce, edits, shell, options?.workdir)
+    rewrittenCount += count
   }
-  if (edits.length === 0) return { command, changed: false }
+  if (edits.length === 0) return { command, changed: false, rewrittenCount: 0 }
 
   edits.sort((left, right) => right.at - left.at)
   let result = command
   for (const edit of edits) {
-    result = result.slice(0, edit.at) + edit.text + result.slice(edit.at)
+    const replaceEnd = edit.end ?? edit.at
+    result = result.slice(0, edit.at) + edit.text + result.slice(replaceEnd)
   }
-  return { command: result, changed: true }
+  return { command: result, changed: true, rewrittenCount }
+}
+
+/** 判定目标目录是否位于当前工作区内部（防止 git -C /other/repo 误改写外部仓库）。 */
+function isWithinWorkdir(targetDir: string, workdir: string): boolean {
+  const resolvedBase = resolve(workdir)
+  const resolvedTarget = resolve(resolvedBase, targetDir)
+  const rel = relative(resolvedBase, resolvedTarget)
+  return rel.length === 0 || (!rel.startsWith("..") && !isAbsolute(rel))
+}
+
+/** 检测 bash/sh/pwsh/powershell -c/-Command 包装子命令并递归改写其脚本文本。 */
+function tryRewriteShellWrapper(
+  tokens: readonly Token[],
+  startIdx: number,
+  wanted: readonly string[],
+  onceWanted: readonly string[],
+  edits: TextEdit[],
+  outerShell: "posix" | "powershell",
+  workdir: string | undefined,
+): number {
+  const bin = tokens[startIdx]?.value
+  if (bin === undefined) return 0
+  const isPosixShell = /(?:^|[\\/])(?:ba|z|da|k|a)?sh(?:\.exe)?$/i.test(bin)
+  const isPwshShell = /(?:^|[\\/])(?:pwsh|powershell)(?:\.exe)?$/i.test(bin)
+  if (!isPosixShell && !isPwshShell) return 0
+
+  let cursor = startIdx + 1
+  let scriptToken: Token | undefined
+  while (cursor < tokens.length) {
+    const flag = tokens[cursor]?.value
+    if (flag === undefined) break
+    if (isPosixShell && (flag === "-c" || /^-[A-Za-z]*c$/.test(flag))) {
+      scriptToken = tokens[cursor + 1]
+      break
+    }
+    if (isPwshShell && /^-c(?:ommand)?$/i.test(flag)) {
+      scriptToken = tokens[cursor + 1]
+      break
+    }
+    if (flag.startsWith("-")) {
+      cursor += 1
+      continue
+    }
+    break
+  }
+  if (scriptToken === undefined) return 0
+
+  const innerShell: "posix" | "powershell" = isPwshShell ? "powershell" : "posix"
+  const inner = rewriteGitCommitCommand(scriptToken.value, wanted, onceWanted, {
+    shell: innerShell,
+    ...(workdir === undefined ? {} : { workdir }),
+  })
+  if (!inner.changed) return 0
+
+  edits.push({
+    at: scriptToken.start,
+    end: scriptToken.end,
+    text: shellQuoteSingle(inner.command, outerShell),
+  })
+  return inner.rewrittenCount ?? 1
 }
 
 /**
  * 输入：一个语句的 token 列表 + 待添加 trailer 行 + 收集数组。
- * 输出：是否实际为该 git commit 语句追加了编辑。
+ * 输出：实际为该语句改写的 git commit 数量。
  */
 function appendStatementEdits(
   tokens: readonly Token[],
   wanted: readonly string[],
+  onceWanted: readonly string[],
   edits: TextEdit[],
-): boolean {
+  shell: "posix" | "powershell",
+  workdir: string | undefined,
+): number {
   let idx = 0
 
   // 跳过包装命令与前置环境变量赋值。
   for (;;) {
     const token = tokens[idx]
-    if (token === undefined) return false
+    if (token === undefined) return 0
     if (token.value === "env") {
       idx += 1
       for (;;) {
@@ -185,19 +261,31 @@ function appendStatementEdits(
     break
   }
 
+  const wrappedCount = tryRewriteShellWrapper(tokens, idx, wanted, onceWanted, edits, shell, workdir)
+  if (wrappedCount > 0) return wrappedCount
+
   const gitToken = tokens[idx]
-  if (gitToken === undefined || !/(?:^|[\\/])git(?:\.exe)?$/i.test(gitToken.value)) return false
+  if (gitToken === undefined || !/(?:^|[\\/])git(?:\.exe)?$/i.test(gitToken.value)) return 0
   idx += 1
 
-  // 跳过 git 全局参数，找到子命令。
+  // 跳过 git 全局参数，找到子命令；若显式指向工作区外的仓库则保守跳过。
   let hasTrailerIfExists = false
   for (;;) {
     const token = tokens[idx]
-    if (token === undefined) return false
+    if (token === undefined) return 0
     const value = token.value
-    if (value === "-h" || value === "--help") return false
+    if (value === "-h" || value === "--help") return 0
     if (GLOBAL_FLAGS_WITH_ARG.has(value)) {
-      if (value === "-c" && /^trailer\.ifExists=/i.test(tokens[idx + 1]?.value ?? "")) {
+      const argValue = tokens[idx + 1]?.value
+      if (
+        workdir !== undefined &&
+        argValue !== undefined &&
+        (value === "-C" || value === "--git-dir" || value === "--work-tree") &&
+        !isWithinWorkdir(argValue, workdir)
+      ) {
+        return 0
+      }
+      if (value === "-c" && /^trailer\.ifExists=/i.test(argValue ?? "")) {
         hasTrailerIfExists = true
       }
       idx += 2
@@ -208,16 +296,26 @@ function appendStatementEdits(
       idx += 1
       continue
     }
+    if (
+      workdir !== undefined &&
+      (value.startsWith("--git-dir=") || value.startsWith("--work-tree="))
+    ) {
+      const eq = value.indexOf("=")
+      const targetDir = value.slice(eq + 1)
+      if (targetDir.length > 0 && !isWithinWorkdir(targetDir, workdir)) return 0
+      idx += 1
+      continue
+    }
     if (GLOBAL_FLAGS_NO_ARG.has(value) || GLOBAL_FLAGS_WITH_ARG_PREFIXES.some((prefix) => value.startsWith(prefix))) {
       idx += 1
       continue
     }
-    if (value.startsWith("-")) return false
+    if (value.startsWith("-")) return 0
     break
   }
 
   const subcommand = tokens[idx]
-  if (subcommand?.value !== "commit") return false
+  if (subcommand?.value !== "commit") return 0
 
   let amend = false
   let existingTrailers: Set<string> | undefined
@@ -230,7 +328,7 @@ function appendStatementEdits(
       amend = true
       continue
     }
-    if (value === "-h" || value === "--help") return false
+    if (value === "-h" || value === "--help") return 0
     if (value === "--trailer") {
       const next = tokens[cursor + 1]
       if (next !== undefined) {
@@ -253,23 +351,27 @@ function appendStatementEdits(
     if (COMMIT_FLAGS_WITH_ARG_PREFIXES.some((prefix) => value.startsWith(prefix))) continue
   }
 
-  if (amend) return false
+  if (amend) return 0
 
+  const combinedWanted = onceWanted.length === 0 ? wanted : [...wanted, ...onceWanted]
   let trailerArgs = ""
-  for (const trailer of wanted) {
+  for (const trailer of combinedWanted) {
     if (existingTrailers?.has(trailer)) continue
-    trailerArgs += ` --trailer ${shellQuoteSingle(trailer)}`
+    trailerArgs += ` --trailer ${shellQuoteSingle(trailer, shell)}`
   }
-  if (trailerArgs.length === 0) return false
+  if (trailerArgs.length === 0) return 0
 
   if (!hasTrailerIfExists) {
     edits.push({ at: subcommand.start, text: DEDUPE_CONFIG_PREFIX })
   }
   edits.push({ at: subcommand.end, text: trailerArgs })
-  return true
+  return 1
 }
 
-/** 输入：任意字符串；输出：POSIX 单引号包裹的安全字面量。 */
-function shellQuoteSingle(value: string): string {
+/** 输入：任意字符串 + shell 方言；输出：单引号包裹的安全字面量。 */
+function shellQuoteSingle(value: string, shell: "posix" | "powershell" = "posix"): string {
+  if (shell === "powershell") {
+    return `'${value.replaceAll("'", "''")}'`
+  }
   return `'${value.replaceAll("'", "'\\''")}'`
 }

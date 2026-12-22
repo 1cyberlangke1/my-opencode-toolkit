@@ -124,44 +124,55 @@ export function normalizeUsageLimitsToPlans(
 
   const budgets = limits.budgets ?? []
   if (budgets.length > 0) {
-    const windows: QuotaWindow[] = []
-    const providerSet = new Set<string>(["opencode"])
+    const allWindows: QuotaWindow[] = []
+    const modelWindows: QuotaWindow[] = []
+    const modelProviderSet = new Set<string>(["opencode"])
     const modelSet = new Set<string>()
-    let hasAllCoverage = false
 
     for (let i = 0; i < budgets.length; i += 1) {
       const budget = budgets[i]
       if (budget === undefined || budget.limit <= 0) continue
       const percent = clampPercent((budget.spent / budget.limit) * 100)
       const resetsAt = normalizeEpochMs(budget.resetsAt)
-      if (budget.coverage === "all") {
-        hasAllCoverage = true
-      } else {
-        for (const m of budget.models) {
-          if (m.providerID.length > 0) providerSet.add(m.providerID.toLowerCase())
-          if (m.providerID.length > 0 && m.modelID.length > 0) {
-            modelSet.add(`${m.providerID.toLowerCase()}/${m.modelID.toLowerCase()}`)
-          }
-        }
-      }
-      windows.push({
+      const win: QuotaWindow = {
         id: budget.id,
         label: budgets.length === 1 ? "budget" : `budget#${String(i + 1)}`,
         percent,
         limited: budget.spent >= budget.limit,
         detail: `$${budget.spent.toFixed(2)}/$${budget.limit.toFixed(2)}`,
         ...(resetsAt === undefined ? {} : { resetsAt }),
-      })
+      }
+      if (budget.coverage === "all") {
+        allWindows.push(win)
+      } else {
+        modelWindows.push(win)
+        for (const m of budget.models) {
+          if (m.providerID.length > 0) modelProviderSet.add(m.providerID.toLowerCase())
+          if (m.providerID.length > 0 && m.modelID.length > 0) {
+            modelSet.add(`${m.providerID.toLowerCase()}/${m.modelID.toLowerCase()}`)
+          }
+        }
+      }
     }
 
-    if (windows.length > 0) {
+    if (allWindows.length > 0) {
       plans.push({
         id: "opencode-budgets",
-        providerIDs: [...providerSet],
-        ...(!hasAllCoverage && modelSet.size > 0 ? { modelIDs: [...modelSet] } : {}),
+        providerIDs: ["opencode"],
         label: "OpenCode Console",
         source: "native",
-        windows,
+        windows: allWindows,
+        fetchedAt: now,
+      })
+    }
+    if (modelWindows.length > 0) {
+      plans.push({
+        id: allWindows.length > 0 ? "opencode-budgets-models" : "opencode-budgets",
+        providerIDs: [...modelProviderSet],
+        ...(modelSet.size > 0 ? { modelIDs: [...modelSet] } : {}),
+        label: "OpenCode Console",
+        source: "native",
+        windows: modelWindows,
         fetchedAt: now,
       })
     }
@@ -170,21 +181,39 @@ export function normalizeUsageLimitsToPlans(
   return plans
 }
 
+/** 判断套餐的所有带重置时刻的窗口是否均已过期。 */
+function isPlanExpired(plan: QuotaPlanSnapshot, now: number): boolean {
+  const timed = plan.windows.filter((w) => w.resetsAt !== undefined)
+  return timed.length > 0 && timed.every((w) => (w.resetsAt ?? 0) <= now)
+}
+
 /**
- * 输入：原生套餐列表 + 服务端第三方套餐列表。
- * 输出：按 id 去重合并后的列表（原生优先，保留稳定顺序）。
+ * 输入：原生套餐列表 + 服务端第三方套餐列表 + 可选当前时间。
+ * 输出：按 id 去重合并后的列表（未过期优先，其次原生优先，保留稳定顺序）。
  */
 export function mergeQuotaPlans(
   nativePlans: readonly QuotaPlanSnapshot[],
   serverPlans: readonly QuotaPlanSnapshot[],
+  now = Date.now(),
 ): readonly QuotaPlanSnapshot[] {
-  const seen = new Set<string>()
+  const indexByKey = new Map<string, number>()
   const merged: QuotaPlanSnapshot[] = []
   for (const plan of [...nativePlans, ...serverPlans]) {
+    if (plan.windows.length === 0) continue
     const key = plan.id.toLowerCase()
-    if (seen.has(key) || plan.windows.length === 0) continue
-    seen.add(key)
-    merged.push(plan)
+    const existingIndex = indexByKey.get(key)
+    if (existingIndex === undefined) {
+      indexByKey.set(key, merged.length)
+      merged.push(plan)
+      continue
+    }
+    const existing = merged[existingIndex]
+    if (existing === undefined) continue
+    const existingExpired = isPlanExpired(existing, now)
+    const incomingExpired = isPlanExpired(plan, now)
+    if ((existingExpired && !incomingExpired) || (existingExpired && incomingExpired && plan.fetchedAt > existing.fetchedAt)) {
+      merged[existingIndex] = plan
+    }
   }
   return merged
 }

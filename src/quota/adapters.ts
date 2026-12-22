@@ -119,12 +119,21 @@ const anthropicAdapter: QuotaAdapter = {
       ["seven_day", "7d"],
       ["seven_day_sonnet", "7d-S"],
     ]
+    const rawBuckets: { readonly key: string; readonly label: string; readonly bucket: Record<string, unknown>; readonly util: number }[] = []
     for (const [key, label] of specs) {
       const bucket = asRecord(data[key])
       const util = readFiniteNumber(bucket, "utilization", "percent")
       if (bucket === undefined || util === undefined) continue
-      // Anthropic 返回 0~100 或 0~1；若 <=1 且有小数按比例归一化，其余按百分比。
-      const percent = clampPercent(util > 0 && util <= 1 && !Number.isInteger(util) ? util * 100 : util)
+      rawBuckets.push({ key, label, bucket, util })
+    }
+    // Anthropic 返回 0~100 或 0~1；若同响应内存在 (0, 1) 小数比例则整份响应按 0~1 比例归一化（含 utilization === 1 -> 100%）。
+    const isRatioScale =
+      rawBuckets.some((item) => item.util > 0 && item.util < 1) &&
+      rawBuckets.every((item) => item.util >= 0 && item.util <= 1)
+    for (const { key, label, bucket, util } of rawBuckets) {
+      const percent = clampPercent(
+        isRatioScale || (util > 0 && util < 1) ? util * 100 : util,
+      )
       const resetsAt = normalizeEpochMs(bucket["resets_at"] ?? bucket["resetsAt"])
       windows.push({
         id: key,

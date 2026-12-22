@@ -99,14 +99,22 @@ type UsageConsumptionEntry = {
   readonly modelKey: string
   readonly consumed: UsageLedger
   readonly fromFallback: boolean
+  readonly fallbackSnapshot?: UsageLedger
+}
+
+/** 归属于指定父会话的子代理派发引用（支持嵌套/孙代子代理）。 */
+type OwnedSubagentDispatch = {
+  readonly ownerSessionID: string
+  readonly entry: SubagentDispatch
 }
 
 /** 已被改写的提交调用记录；成功后用它精确清理本次包含的子代理、模型历史与用量账本。 */
 type PendingCommitCall = {
   readonly sessionID: string
-  readonly dispatchIDs: readonly number[]
+  readonly dispatchesByOwner: readonly (readonly [string, readonly number[]])[]
   readonly modelKeys: readonly string[]
   readonly usageConsumptions: readonly UsageConsumptionEntry[]
+  readonly rewrittenCommitCount: number
 }
 
 /**
@@ -127,6 +135,14 @@ export async function createCommitAttribution(args: {
   const resolveRate = args.resolveRate ?? ((currency: string) => resolveExchangeRate(currency))
   const pendingSubagentCalls = new Map<string, PendingSubagentCall>()
   const pendingCommits = new Map<string, PendingCommitCall>()
+  const sessionGenerations = new Map<string, number>()
+  const getSessionGen = (sessionID: string): number => sessionGenerations.get(sessionID) ?? 0
+  const isDispatchInFlight = (parentSessionID: string, dispatchID: number): boolean => {
+    for (const call of pendingSubagentCalls.values()) {
+      if (call.parentSessionID === parentSessionID && call.dispatchID === dispatchID) return true
+    }
+    return false
+  }
   let cachedCatalog: { readonly entries: readonly PricedModelEntry[]; readonly fetchedAt: number } | undefined
 
   /** 输入：无；输出：当前 OpenCode 模型目录中带有效价格的条目（短时缓存，失败降级为空）。 */
@@ -194,21 +210,34 @@ export async function createCommitAttribution(args: {
     })
   }
 
-  /** 输入：子代理工具调用前事件；输出：无。预期：记录待署名子代理（功能关闭时不记录）。 */
+  /** 输入：子代理工具调用前事件；输出：无。预期：记录待署名子代理（功能关闭或 await 期间会话被删时不记录）。 */
   const handleSubagentBefore = async (event: ToolBeforeEvent): Promise<void> => {
     const input = toolArgs(event.input)
     if (input === undefined) return
-    const agent = firstNonEmptyString(input["agent"], input["subagent_type"], input["subagent"], input["agentID"])
+    const agent = firstNonEmptyString(
+      input["agent"],
+      input["subagent_type"],
+      input["subagentType"],
+      input["subagent"],
+      input["agentID"],
+      input["agentId"],
+    )
     if (agent === undefined) return
     const childSessionID = firstNonEmptyString(
       input["sessionID"],
+      input["sessionId"],
       input["session_id"],
+      input["childSessionID"],
+      input["childSessionId"],
+      input["child_session_id"],
       input["task_id"],
       input["taskID"],
     )
     const modelOverride = firstNonEmptyString(input["model"])
+    const gen = getSessionGen(event.sessionID)
 
     const settings = await readSettingsSafe()
+    if (getSessionGen(event.sessionID) !== gen) return
     const needsSubagentTracking =
       settings !== undefined &&
       settings.enabled &&
@@ -239,10 +268,13 @@ export async function createCommitAttribution(args: {
     if (typeof command !== "string") return
     if (!/git/i.test(command) || !command.includes("commit")) return
 
+    const gen = getSessionGen(event.sessionID)
     const settings = await readSettingsSafe()
+    if (getSessionGen(event.sessionID) !== gen) return
     if (!settings?.enabled) return
 
     const sessionInfo = await readSessionInfo(ctx, event.sessionID)
+    if (getSessionGen(event.sessionID) !== gen) return
     const trackedModel = tracker.getModel(event.sessionID)
     const fallbackModel = sessionModelFromInfo(sessionInfo)
     const mainModel = trackedModel ?? fallbackModel
@@ -266,9 +298,12 @@ export async function createCommitAttribution(args: {
     }))
     const attributedModelKeys = modelHistory.map((model) => modelHistoryKey(model))
 
-    const pending = tracker.pendingSubagents(event.sessionID)
+    // 递归收集直接子代理与孙代/嵌套子代理，同时跳过仍在运行尚未绑定 childSessionID 的在途派发。
+    const pending = collectDescendantSubagents(tracker, event.sessionID).filter(
+      (item) => item.entry.childSessionID !== undefined || !isDispatchInFlight(item.ownerSessionID, item.entry.id),
+    )
     const subagentContexts: CoauthorContext[] = []
-    const attributedDispatchIDs: number[] = []
+    const attributedDispatches: OwnedSubagentDispatch[] = []
     const childSessionInfoCache = new Map<string, SessionInfo | undefined>()
     const getChildInfo = async (childSessionID: string): Promise<SessionInfo | undefined> => {
       if (childSessionInfoCache.has(childSessionID)) return childSessionInfoCache.get(childSessionID)
@@ -278,15 +313,15 @@ export async function createCommitAttribution(args: {
     }
 
     if (settings.subagentEnabled) {
-      for (const entry of pending) {
-        const resolved = await resolveSubagentModel(ctx, tracker, entry, mainModel, getChildInfo)
+      for (const item of pending) {
+        const resolved = await resolveSubagentModel(ctx, tracker, item.entry, mainModel, getChildInfo)
         if (resolved === undefined) continue
-        attributedDispatchIDs.push(entry.id)
+        attributedDispatches.push(item)
         subagentContexts.push({
           modelID: resolved.modelID,
           providerID: resolved.providerID,
-          agent: entry.agent,
-          subagent: entry.agent,
+          agent: item.entry.agent,
+          subagent: item.entry.agent,
         })
       }
     }
@@ -302,7 +337,7 @@ export async function createCommitAttribution(args: {
     )
 
     const usageConsumptions: UsageConsumptionEntry[] = []
-    const usageDispatchIDs: number[] = []
+    const usageDispatches: OwnedSubagentDispatch[] = []
     let usageTrailers: readonly string[] = []
     if (settings.showTokenUsage || settings.showCost) {
       const collected = await collectCommitUsageEntries({
@@ -319,7 +354,7 @@ export async function createCommitAttribution(args: {
         ...(settings.showCost ? { resolvePricing: readPricedModelsSafe } : {}),
       })
       usageConsumptions.push(...collected.consumptions)
-      usageDispatchIDs.push(...collected.dispatchIDs)
+      usageDispatches.push(...collected.dispatches)
       if (collected.entries.length > 0) {
         const shouldFetchRate = settings.showCost && collected.entries.some((item) => item.costKnown === true)
         const [lang, exchange] = await Promise.all([
@@ -339,24 +374,45 @@ export async function createCommitAttribution(args: {
       }
     }
 
+    if (getSessionGen(event.sessionID) !== gen) return
     if (coauthorTrailers.length === 0 && usageTrailers.length === 0) return
 
     // 同一条 shell 命令串行多条 git commit 时：Co-authored-by 归属于每个提交，
     // 但 AI-Usage / AI-Tokens 仅记在首个实际改写的 commit 上，避免同一笔消耗被重复记账 N 次。
-    const rewritten = rewriteGitCommitCommand(command, coauthorTrailers, usageTrailers)
+    const ctxObj = ctx as {
+      readonly location?: { readonly directory?: string }
+      readonly directory?: string
+    }
+    const rawDir = ctxObj.location?.directory ?? ctxObj.directory
+    const workdir = typeof rawDir === "string" && rawDir.length > 0 ? rawDir : undefined
+    const rewritten = rewriteGitCommitCommand(command, coauthorTrailers, usageTrailers, {
+      ...(workdir === undefined ? {} : { workdir }),
+    })
     if (!rewritten.changed) return
 
     replaceCommand(event, input, rewritten.command)
-    const allDispatchIDs = [...new Set([...attributedDispatchIDs, ...usageDispatchIDs])]
-    if (allDispatchIDs.length > 0 || attributedModelKeys.length > 0 || usageConsumptions.length > 0) {
+    const grouped = new Map<string, Set<number>>()
+    for (const item of [...attributedDispatches, ...usageDispatches]) {
+      let set = grouped.get(item.ownerSessionID)
+      if (set === undefined) {
+        set = new Set<number>()
+        grouped.set(item.ownerSessionID, set)
+      }
+      set.add(item.entry.id)
+    }
+    const dispatchesByOwner: (readonly [string, readonly number[]])[] = [...grouped.entries()].map(
+      ([owner, ids]) => [owner, [...ids]] as const,
+    )
+    if (dispatchesByOwner.length > 0 || attributedModelKeys.length > 0 || usageConsumptions.length > 0) {
       setBounded(
         pendingCommits,
         callKey(event.sessionID, event.id),
         {
           sessionID: event.sessionID,
-          dispatchIDs: allDispatchIDs,
+          dispatchesByOwner,
           modelKeys: attributedModelKeys,
           usageConsumptions,
+          rewrittenCommitCount: rewritten.rewrittenCount ?? 1,
         },
         MAX_PENDING_CALLS,
       )
@@ -393,18 +449,30 @@ export async function createCommitAttribution(args: {
     const commitCall = pendingCommits.get(key)
     if (commitCall !== undefined) {
       pendingCommits.delete(key)
-      if (event.status === "completed") {
-        tracker.removeSubagents(commitCall.sessionID, commitCall.dispatchIDs)
+      const shouldConsume =
+        event.status === "completed" ||
+        (commitCall.rewrittenCommitCount > 1 && didAnyCommitSucceed(event.result))
+      if (shouldConsume) {
+        for (const [ownerSessionID, dispatchIDs] of commitCall.dispatchesByOwner) {
+          tracker.removeSubagents(ownerSessionID, dispatchIDs)
+        }
         tracker.removeModels(commitCall.sessionID, commitCall.modelKeys)
         for (const item of commitCall.usageConsumptions) {
-          tracker.consumeModelUsage(item.sessionID, item.modelKey, item.consumed, item.fromFallback)
+          tracker.consumeModelUsage(
+            item.sessionID,
+            item.modelKey,
+            item.consumed,
+            item.fromFallback,
+            item.fallbackSnapshot,
+          )
         }
       }
     }
   }
 
-  /** 输入：会话 ID；输出：无。预期：会话删除时清理该会话状态与挂起调用。 */
+  /** 输入：会话 ID；输出：无。预期：会话删除时清理该会话状态与挂起调用，并推进代数拦截在途 await 写回。 */
   const forget = (sessionID: string): void => {
+    setBounded(sessionGenerations, sessionID, getSessionGen(sessionID) + 1, MAX_PENDING_CALLS * 2)
     tracker.forget(sessionID)
     for (const [callID, call] of pendingSubagentCalls) {
       if (call.parentSessionID === sessionID) pendingSubagentCalls.delete(callID)
@@ -438,11 +506,17 @@ const TOP_LEVEL_TOOL_KEYS = [
   "command",
   "agent",
   "subagent_type",
+  "subagentType",
   "subagent",
   "agentID",
+  "agentId",
   "model",
   "sessionID",
+  "sessionId",
   "session_id",
+  "childSessionID",
+  "childSessionId",
+  "child_session_id",
   "task_id",
   "taskID",
 ] as const
@@ -571,13 +645,13 @@ async function collectCommitUsageEntries(args: {
   readonly isSubagent: boolean
   readonly sessionInfo: SessionInfo | undefined
   readonly mainModel: SessionModel | undefined
-  readonly pendingSubagents: readonly SubagentDispatch[]
+  readonly pendingSubagents: readonly OwnedSubagentDispatch[]
   readonly getChildInfo: (childSessionID: string) => Promise<SessionInfo | undefined>
   readonly resolvePricing?: () => Promise<readonly PricedModelEntry[]>
 }): Promise<{
   readonly entries: readonly ActorUsageSummary[]
   readonly consumptions: readonly UsageConsumptionEntry[]
-  readonly dispatchIDs: readonly number[]
+  readonly dispatches: readonly OwnedSubagentDispatch[]
 }> {
   const {
     ctx,
@@ -593,7 +667,7 @@ async function collectCommitUsageEntries(args: {
     resolvePricing,
   } = args
   const consumptions: UsageConsumptionEntry[] = []
-  const dispatchIDs: number[] = []
+  const dispatches: OwnedSubagentDispatch[] = []
   let catalogPromise: Promise<readonly PricedModelEntry[]> | undefined
   const getCatalog = (): Promise<readonly PricedModelEntry[]> => {
     catalogPromise ??= resolvePricing !== undefined ? resolvePricing() : Promise.resolve([])
@@ -624,7 +698,7 @@ async function collectCommitUsageEntries(args: {
       return
     }
     const combined = addUsageLedgers(prev, entry)
-    const combinedKnown = prev.costKnown === true && entry.costKnown === true
+    const combinedKnown = (prev.costKnown === true && entry.costKnown === true) || combined.costUsd > 0
     mergedByActor.set(mergeKey, {
       ...combined,
       actor: prev.actor,
@@ -674,13 +748,20 @@ async function collectCommitUsageEntries(args: {
         role: mainRole,
         costKnown: resolved.known,
       })
-      consumptions.push({ sessionID, modelKey: "", consumed: delta, fromFallback: true })
+      consumptions.push({
+        sessionID,
+        modelKey: "",
+        consumed: delta,
+        fromFallback: true,
+        fallbackSnapshot: sessionInfo.usage,
+      })
     }
   }
 
-  // 2. 子代理（按派发顺序，各自按实际模型分别生成）
+  // 2. 子代理（含孙代/嵌套子代理，按派发顺序各自按实际模型分别生成）
   const seenChildSessions = new Set<string>()
-  for (const entry of pendingSubagents) {
+  for (const item of pendingSubagents) {
+    const entry = item.entry
     const childID = entry.childSessionID
     if (childID === undefined || childID === sessionID || seenChildSessions.has(childID)) continue
     seenChildSessions.add(childID)
@@ -703,7 +784,7 @@ async function collectCommitUsageEntries(args: {
         })
         consumptions.push({ sessionID: childID, modelKey: bucket.key, consumed: bucket.ledger, fromFallback: false })
       }
-      dispatchIDs.push(entry.id)
+      dispatches.push(item)
     } else {
       const childInfo = await getChildInfo(childID)
       if (childInfo?.usage === undefined) continue
@@ -719,27 +800,82 @@ async function collectCommitUsageEntries(args: {
         role: "subagent",
         costKnown: resolved.known,
       })
-      consumptions.push({ sessionID: childID, modelKey: "", consumed: delta, fromFallback: true })
-      dispatchIDs.push(entry.id)
+      consumptions.push({
+        sessionID: childID,
+        modelKey: "",
+        consumed: delta,
+        fromFallback: true,
+        fallbackSnapshot: childInfo.usage,
+      })
+      dispatches.push(item)
     }
   }
 
   return {
     entries: [...mergedByActor.values()],
     consumptions,
-    dispatchIDs,
+    dispatches,
   }
 }
 
-/** 输入：execute.after 的 result；输出：子会话 ID 或 undefined。预期：兼容 sessionID/sessionId/session_id。 */
+/** 递归收集直接子代理与孙代/嵌套子代理（带环保护）。 */
+function collectDescendantSubagents(
+  tracker: AttributionTracker,
+  rootSessionID: string,
+): readonly OwnedSubagentDispatch[] {
+  const result: OwnedSubagentDispatch[] = []
+  const visited = new Set<string>([rootSessionID])
+  const queue: string[] = [rootSessionID]
+  while (queue.length > 0 && result.length < 256) {
+    const ownerSessionID = queue.shift()
+    if (ownerSessionID === undefined) break
+    for (const entry of tracker.pendingSubagents(ownerSessionID)) {
+      result.push({ ownerSessionID, entry })
+      const childID = entry.childSessionID
+      if (childID !== undefined && !visited.has(childID)) {
+        visited.add(childID)
+        queue.push(childID)
+      }
+    }
+  }
+  return result
+}
+
+const GIT_COMMIT_SUCCESS_RE = /\[[^\r\n\]]+\s+[0-9a-f]{7,40}\]/
+
+/** 检测部分失败的链式 shell 命令输出里是否已有至少一条 git commit 成功落库。 */
+function didAnyCommitSucceed(result: unknown): boolean {
+  if (typeof result === "string") return GIT_COMMIT_SUCCESS_RE.test(result)
+  const record = asRecord(result)
+  if (record === undefined) return false
+  for (const key of ["output", "stdout", "text", "message"] as const) {
+    const val = record[key]
+    if (typeof val === "string" && GIT_COMMIT_SUCCESS_RE.test(val)) return true
+  }
+  return false
+}
+
+/** 输入：execute.after 的 result；输出：子会话 ID 或 undefined。预期：兼容 metadata 内与顶层 sessionID/sessionId/session_id/childSessionID。 */
 function readChildSessionID(result: unknown): string | undefined {
-  const metadata = asRecord(asRecord(result)?.["metadata"])
-  if (metadata === undefined) return undefined
-  return firstNonEmptyString(
-    metadata["sessionID"],
-    metadata["sessionId"],
-    metadata["session_id"],
-    metadata["childSessionID"],
+  const root = asRecord(result)
+  const metadata = asRecord(root?.["metadata"])
+  return (
+    firstNonEmptyString(
+      metadata?.["sessionID"],
+      metadata?.["sessionId"],
+      metadata?.["session_id"],
+      metadata?.["childSessionID"],
+      metadata?.["childSessionId"],
+      metadata?.["child_session_id"],
+    ) ??
+    firstNonEmptyString(
+      root?.["sessionID"],
+      root?.["sessionId"],
+      root?.["session_id"],
+      root?.["childSessionID"],
+      root?.["childSessionId"],
+      root?.["child_session_id"],
+    )
   )
 }
 

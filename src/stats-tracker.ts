@@ -196,6 +196,7 @@ export function createStatsTracker(ctx: Plugin.Context): StatsTracker {
       }
       const existing = buffers.get(sessionID)
       if (existing !== undefined && existing.stats.steps > rebuiltStats.steps) {
+        rebuilt.add(sessionID)
         return copyStats(existing.stats)
       }
       const fallbackLastCachedAt = existing?.stats.lastCachedAt ?? stored?.lastCachedAt

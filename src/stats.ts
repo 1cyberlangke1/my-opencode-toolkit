@@ -120,7 +120,13 @@ export async function listSubagents(
         cached: cacheRead,
       }
     })
-    .sort((left, right) => right.updatedAt - left.updatedAt)
+    .sort((left, right) => {
+      // 运行中的子代理（outcome === undefined）优先保留，避免 40+ 波次会话里早批活跃子代理被已完成子代理挤出 limit。
+      const leftRunning = left.outcome === undefined ? 1 : 0
+      const rightRunning = right.outcome === undefined ? 1 : 0
+      if (leftRunning !== rightRunning) return rightRunning - leftRunning
+      return right.updatedAt - left.updatedAt
+    })
     .slice(0, limit)
 }
 
