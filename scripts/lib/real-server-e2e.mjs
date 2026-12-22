@@ -209,9 +209,10 @@ export async function startIsolatedOpencodeServer({
     ...extraEnv,
   }
 
+  const winBin = /\s/.test(opencode) ? `"${opencode}"` : opencode
   const server = Bun.spawn(
     isWindows
-      ? ["cmd.exe", "/d", "/s", "/c", `"${opencode}" serve --stdio --port 0 --print-logs`]
+      ? ["cmd.exe", "/d", "/s", "/c", `${winBin} serve --stdio --port 0 --print-logs`]
       : [opencode, "serve", "--stdio", "--port", "0", "--print-logs"],
     { cwd, env, stdin: "pipe", stdout: "pipe", stderr: "pipe" },
   )
