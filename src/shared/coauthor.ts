@@ -39,6 +39,7 @@ export const DEFAULT_SUBAGENT_TEMPLATE = "opencode-subagent-{model}"
  */
 export const DEFAULT_COAUTHOR_RULES: readonly CoauthorRule[] = [
   { keywords: ["baichuan"], email: "370984567+baichuan-moe[bot]@users.noreply.github.com" },
+  { keywords: ["beam", "reflection"], email: "372104223+beam-moe[bot]@users.noreply.github.com" },
   { keywords: ["claude"], email: "370742378+claude-moe[bot]@users.noreply.github.com" },
   { keywords: ["deepseek"], email: "370757360+deepseek-moe[bot]@users.noreply.github.com" },
   { keywords: ["ernie"], email: "370802832+ernie-moe[bot]@users.noreply.github.com" },
@@ -57,6 +58,7 @@ export const DEFAULT_COAUTHOR_RULES: readonly CoauthorRule[] = [
   { keywords: ["llama"], email: "370981290+llama-moegirl[bot]@users.noreply.github.com" },
   { keywords: ["inclusionai", "ling"], email: "371066699+ling-moegirl[bot]@users.noreply.github.com" },
   { keywords: ["longcat", "meituan"], email: "370968265+longcat-moe[bot]@users.noreply.github.com" },
+  { keywords: ["mai", "iceman"], email: "372104722+mai-moe[bot]@users.noreply.github.com" },
   { keywords: ["mimo"], email: "370734138+mimo-moe[bot]@users.noreply.github.com" },
   { keywords: ["minicpm"], email: "371085917+minicpm-moe[bot]@users.noreply.github.com" },
   { keywords: ["minimax", "space-bunny", "spacebunny"], email: "370799183+minimax-moe[bot]@users.noreply.github.com" },
@@ -77,6 +79,7 @@ export const DEFAULT_COAUTHOR_RULES: readonly CoauthorRule[] = [
   { keywords: ["skywork"], email: "371084789+skywork-moe[bot]@users.noreply.github.com" },
   { keywords: ["iflytek", "xunfei", "spark"], email: "371084383+spark-moe[bot]@users.noreply.github.com" },
   { keywords: ["stepfun", "step"], email: "371009006+stepfun-moe[bot]@users.noreply.github.com" },
+  { keywords: ["subq", "subquadratic"], email: "372104413+subq-moe[bot]@users.noreply.github.com" },
   { keywords: ["yi"], email: "370985571+yi-moegirl[bot]@users.noreply.github.com" },
 ]
 

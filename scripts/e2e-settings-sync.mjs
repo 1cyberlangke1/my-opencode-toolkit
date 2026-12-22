@@ -44,7 +44,7 @@ try {
   assert.equal(initial.lang, "auto", "initial lang should be auto")
   assert.equal(initial.scheduling.enabled, true, "initial scheduling should be true")
   assert.equal(initial.commitAttribution.enabled, true, "commit attribution should default to enabled")
-  assert.equal(initial.commitAttribution.rules.length, 37, "default commit attribution rules should only import LLM identities")
+  assert.equal(initial.commitAttribution.rules.length, 40, "default commit attribution rules should only import LLM identities")
   console.log("case 1 passed: initial settings loaded")
 
   const waitForSettings = async (predicate, label, timeoutMs = 5_000) => {
