@@ -10,7 +10,13 @@ import { asRecord, firstNonEmptyString } from "../shared/json.ts"
 
 const MAX_PENDING_CALLS = 512
 import { rewriteGitCommitCommand } from "./git-command.ts"
-import { AttributionTracker, parseModelOverride, type SessionModel, type SubagentDispatch } from "./tracker.ts"
+import {
+  AttributionTracker,
+  modelHistoryKey,
+  parseModelOverride,
+  type SessionModel,
+  type SubagentDispatch,
+} from "./tracker.ts"
 
 /** V2 model.request 钩子事件（只关心 primary 请求）。 */
 export type ModelRequestEvent = {
@@ -65,10 +71,11 @@ type PendingSubagentCall = {
   readonly dispatchID: number
 }
 
-/** 已被改写的提交调用记录；成功后用它精确清理本次包含的子代理。 */
+/** 已被改写的提交调用记录；成功后用它精确清理本次包含的子代理与模型历史。 */
 type PendingCommitCall = {
   readonly sessionID: string
   readonly dispatchIDs: readonly number[]
+  readonly modelKeys: readonly string[]
 }
 
 /**
@@ -170,6 +177,14 @@ export async function createCommitAttribution(args: {
             agent: mainModel.agent ?? event.agent,
           }
 
+    const modelHistory = ownLineEnabled && settings.includeSwitchedModels ? tracker.getModelHistory(event.sessionID) : []
+    const switchedMainContexts: CoauthorContext[] = modelHistory.map((model) => ({
+      modelID: model.modelID,
+      providerID: model.providerID,
+      agent: model.agent ?? event.agent,
+    }))
+    const attributedModelKeys = modelHistory.map((model) => modelHistoryKey(model))
+
     const pending = tracker.pendingSubagents(event.sessionID)
     const subagentContexts: CoauthorContext[] = []
     const attributedDispatchIDs: number[] = []
@@ -190,20 +205,21 @@ export async function createCommitAttribution(args: {
     const effectiveSettings: CommitAttributionSettings = isSubagent
       ? { ...settings, mainTemplate: settings.subagentTemplate }
       : settings
-    const trailers = buildCoauthorTrailers(effectiveSettings, mainContext, subagentContexts)
+    const trailers = buildCoauthorTrailers(effectiveSettings, mainContext, subagentContexts, switchedMainContexts)
     if (trailers.length === 0) return
 
     const rewritten = rewriteGitCommitCommand(command, trailers)
     if (!rewritten.changed) return
 
     replaceCommand(event, input, rewritten.command)
-    if (attributedDispatchIDs.length > 0) {
+    if (attributedDispatchIDs.length > 0 || attributedModelKeys.length > 0) {
       setBounded(
         pendingCommits,
         callKey(event.sessionID, event.id),
         {
           sessionID: event.sessionID,
           dispatchIDs: attributedDispatchIDs,
+          modelKeys: attributedModelKeys,
         },
         MAX_PENDING_CALLS,
       )
@@ -242,6 +258,7 @@ export async function createCommitAttribution(args: {
       pendingCommits.delete(key)
       if (event.status === "completed") {
         tracker.removeSubagents(commitCall.sessionID, commitCall.dispatchIDs)
+        tracker.removeModels(commitCall.sessionID, commitCall.modelKeys)
       }
     }
   }

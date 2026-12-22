@@ -94,6 +94,7 @@ export const zh: Messages = {
     commitAttribution: "共同提交作者",
     commitAttributionMainEnabled: "主代理共同提交开关",
     commitAttributionSubagentEnabled: "子代理共同提交开关",
+    commitAttributionIncludeSwitchedModels: "切换模型时保留多模型署名",
     commitAttributionRestoreDefaults: "还原为默认值",
     commitAttributionRestoreConfirm: "确认将共同提交作者配置还原为默认值？",
     commitAttributionRestoreYes: "确认还原",

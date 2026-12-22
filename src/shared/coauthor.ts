@@ -14,6 +14,8 @@ export type CommitAttributionSettings = {
   readonly mainEnabled: boolean
   /** 子代理共同提交开关。 */
   readonly subagentEnabled: boolean
+  /** 距离上次成功提交期间若切换过模型，是否为全部使用过的模型署名。 */
+  readonly includeSwitchedModels: boolean
   /** 主代理署名模板，默认 opencode-{model}。 */
   readonly mainTemplate: string
   /** 子代理署名模板，默认 opencode-subagent-{model}。 */
@@ -88,6 +90,7 @@ export const DEFAULT_COMMIT_ATTRIBUTION_SETTINGS: CommitAttributionSettings = {
   enabled: true,
   mainEnabled: true,
   subagentEnabled: true,
+  includeSwitchedModels: true,
   mainTemplate: DEFAULT_MAIN_TEMPLATE,
   subagentTemplate: DEFAULT_SUBAGENT_TEMPLATE,
   defaultEmail: DEFAULT_COAUTHOR_EMAIL,
@@ -214,6 +217,7 @@ export function buildCoauthorTrailers(
   settings: CommitAttributionSettings,
   main: CoauthorContext | undefined,
   subagents: readonly CoauthorContext[],
+  switchedMains: readonly CoauthorContext[] = [],
 ): readonly string[] {
   const trailers: string[] = []
   const seen = new Set<string>()
@@ -226,7 +230,11 @@ export function buildCoauthorTrailers(
     trailers.push(trailer)
   }
 
-  if (main !== undefined) push(main, settings.mainTemplate)
+  if (switchedMains.length > 0) {
+    for (const model of switchedMains) push(model, settings.mainTemplate)
+  } else if (main !== undefined) {
+    push(main, settings.mainTemplate)
+  }
   for (const subagent of subagents) push(subagent, settings.subagentTemplate)
   return trailers
 }

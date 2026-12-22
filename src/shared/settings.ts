@@ -254,6 +254,10 @@ export function normalizeSettings(raw: unknown): Settings {
       enabled: readBoolean(commitAttribution["enabled"], d.commitAttribution.enabled),
       mainEnabled: readBoolean(commitAttribution["mainEnabled"], d.commitAttribution.mainEnabled),
       subagentEnabled: readBoolean(commitAttribution["subagentEnabled"], d.commitAttribution.subagentEnabled),
+      includeSwitchedModels: readBoolean(
+        commitAttribution["includeSwitchedModels"],
+        d.commitAttribution.includeSwitchedModels,
+      ),
       mainTemplate: readNonEmptyString(commitAttribution["mainTemplate"], d.commitAttribution.mainTemplate),
       subagentTemplate: readNonEmptyString(commitAttribution["subagentTemplate"], d.commitAttribution.subagentTemplate),
       defaultEmail: readString(commitAttribution["defaultEmail"], d.commitAttribution.defaultEmail).trim(),

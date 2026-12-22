@@ -254,6 +254,12 @@ export function buildSettingsTabs(input: BuildToolkitTabsInput): readonly Settin
     "commitAttribution.enabled": toggleRow("commitAttribution", "enabled", copy.menu.commitAttribution),
     "commitAttribution.mainEnabled": toggleRow("commitAttribution", "mainEnabled", copy.menu.commitAttributionMainEnabled, child(attrOff)),
     "commitAttribution.subagentEnabled": toggleRow("commitAttribution", "subagentEnabled", copy.menu.commitAttributionSubagentEnabled, child(attrOff)),
+    "commitAttribution.includeSwitchedModels": toggleRow(
+      "commitAttribution",
+      "includeSwitchedModels",
+      copy.menu.commitAttributionIncludeSwitchedModels,
+      child(attrOff),
+    ),
     "commitAttribution.defaultEmail": textRow("commitAttribution", "defaultEmail", copy.menu.commitAttributionDefaultEmail, {
       ...child(attrOff),
       display: settings.commitAttribution.defaultEmail.length > 0 ? settings.commitAttribution.defaultEmail : copy.menu.off,
@@ -405,6 +411,7 @@ export function buildSettingsTabs(input: BuildToolkitTabsInput): readonly Settin
         rowByPath["commitAttribution.enabled"],
         rowByPath["commitAttribution.mainEnabled"],
         rowByPath["commitAttribution.subagentEnabled"],
+        rowByPath["commitAttribution.includeSwitchedModels"],
         rowByPath["commitAttribution.defaultEmail"],
         rowByPath["commitAttribution.mainTemplate"],
         rowByPath["commitAttribution.subagentTemplate"],

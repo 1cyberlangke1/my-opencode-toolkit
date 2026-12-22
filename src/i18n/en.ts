@@ -94,6 +94,7 @@ export const en: Messages = {
     commitAttribution: "Co-authors",
     commitAttributionMainEnabled: "Main agent co-author",
     commitAttributionSubagentEnabled: "Subagent co-author",
+    commitAttributionIncludeSwitchedModels: "Include switched models",
     commitAttributionRestoreDefaults: "Restore defaults",
     commitAttributionRestoreConfirm: "Restore co-author settings to defaults?",
     commitAttributionRestoreYes: "Restore",

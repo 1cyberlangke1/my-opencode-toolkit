@@ -286,6 +286,7 @@ describe("commitAttribution 设置归一化", () => {
       enabled: false,
       mainEnabled: false,
       subagentEnabled: false,
+      includeSwitchedModels: true,
       mainTemplate: "bot-{model}",
       subagentTemplate: "sub-{model}",
       defaultEmail: "fallback@example.com",

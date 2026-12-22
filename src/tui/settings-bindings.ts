@@ -69,6 +69,7 @@ export const SETTING_UI_BINDINGS = {
   "commitAttribution.enabled": { kind: "menu", menu: "commitAttribution" },
   "commitAttribution.mainEnabled": { kind: "menu", menu: "commitAttribution" },
   "commitAttribution.subagentEnabled": { kind: "menu", menu: "commitAttribution" },
+  "commitAttribution.includeSwitchedModels": { kind: "menu", menu: "commitAttribution" },
   "commitAttribution.mainTemplate": { kind: "menu", menu: "commitAttribution" },
   "commitAttribution.subagentTemplate": { kind: "menu", menu: "commitAttribution" },
   "commitAttribution.defaultEmail": { kind: "menu", menu: "commitAttribution" },

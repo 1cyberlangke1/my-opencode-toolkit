@@ -9,6 +9,12 @@
 import { setBounded } from "../shared/bounded.ts"
 
 const MAX_TRACKED_SESSIONS = 1024
+const MAX_MODEL_HISTORY_PER_SESSION = 32
+
+/** 计算会话模型历史去重键。 */
+export function modelHistoryKey(model: Pick<SessionModel, "providerID" | "modelID">): string {
+  return `${model.providerID}/${model.modelID}`
+}
 
 /** 会话当前使用的模型与代理。 */
 export type SessionModel = {
@@ -45,26 +51,55 @@ export function parseModelOverride(value: string): { providerID: string; modelID
 /** 会话级追踪器：模型表与子代理待署名表全部按 sessionID 隔离。 */
 export class AttributionTracker {
   private readonly models = new Map<string, SessionModel>()
+  private readonly modelHistory = new Map<string, SessionModel[]>()
   private readonly subagents = new Map<string, SubagentDispatch[]>()
   private nextDispatchId = 1
 
-  /** 输入：会话 ID + 模型；输出：无。预期：空 modelID 忽略；新记录缺 agent 时沿用旧 agent。 */
+  /** 输入：会话 ID + 模型；输出：无。预期：空 modelID 忽略；新记录缺 agent 时沿用旧 agent，并按 provider/model 去重追加到历史。 */
   recordModel(sessionID: string, model: SessionModel): void {
     const modelID = model.modelID.trim()
     if (modelID.length === 0) return
     const providerID = model.providerID.trim()
     const previous = this.models.get(sessionID)
     const agent = model.agent ?? previous?.agent
-    setBounded(
-      this.models,
-      sessionID,
-      {
-        providerID,
-        modelID,
-        ...(agent === undefined ? {} : { agent }),
-      },
-      MAX_TRACKED_SESSIONS,
-    )
+    const entry: SessionModel = {
+      providerID,
+      modelID,
+      ...(agent === undefined ? {} : { agent }),
+    }
+    setBounded(this.models, sessionID, entry, MAX_TRACKED_SESSIONS)
+
+    const key = modelHistoryKey(entry)
+    const existing = this.modelHistory.get(sessionID)
+    if (existing === undefined) {
+      setBounded(this.modelHistory, sessionID, [entry], MAX_TRACKED_SESSIONS)
+      return
+    }
+    const index = existing.findIndex((item) => modelHistoryKey(item) === key)
+    if (index >= 0) {
+      existing[index] = entry
+      return
+    }
+    existing.push(entry)
+    if (existing.length > MAX_MODEL_HISTORY_PER_SESSION) {
+      existing.splice(0, existing.length - MAX_MODEL_HISTORY_PER_SESSION)
+    }
+  }
+
+  /** 输入：会话 ID；输出：该会话自上次成功提交以来使用过的模型历史快照（按首次出现顺序）。 */
+  getModelHistory(sessionID: string): readonly SessionModel[] {
+    return (this.modelHistory.get(sessionID) ?? []).map((entry) => ({ ...entry }))
+  }
+
+  /** 输入：会话 ID + 已成功提交所包含的模型键列表；输出：无。预期：只移除指定项，避免丢掉提交期间新切换的模型。 */
+  removeModels(sessionID: string, keys: readonly string[]): void {
+    if (keys.length === 0) return
+    const list = this.modelHistory.get(sessionID)
+    if (list === undefined) return
+    const keySet = new Set(keys)
+    const remaining = list.filter((entry) => !keySet.has(modelHistoryKey(entry)))
+    if (remaining.length === 0) this.modelHistory.delete(sessionID)
+    else this.modelHistory.set(sessionID, remaining)
   }
 
   /** 输入：会话 ID；输出：该会话最近记录的模型（没有则 undefined）。 */
@@ -120,6 +155,7 @@ export class AttributionTracker {
   /** 输入：会话 ID；输出：无。预期：会话删除时清理它自己的模型与待署名表，不碰其他会话。 */
   forget(sessionID: string): void {
     this.models.delete(sessionID)
+    this.modelHistory.delete(sessionID)
     this.subagents.delete(sessionID)
   }
 }

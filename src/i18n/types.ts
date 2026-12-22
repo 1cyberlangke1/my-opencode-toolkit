@@ -105,6 +105,7 @@ export type Messages = {
     readonly commitAttribution: string
     readonly commitAttributionMainEnabled: string
     readonly commitAttributionSubagentEnabled: string
+    readonly commitAttributionIncludeSwitchedModels: string
     readonly commitAttributionRestoreDefaults: string
     readonly commitAttributionRestoreConfirm: string
     readonly commitAttributionRestoreYes: string
