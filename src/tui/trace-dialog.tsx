@@ -10,7 +10,7 @@
 
 import type { Context } from "@opencode/plugin/tui/context"
 import type { MouseEvent } from "@opentui/core"
-import { createEffect, createMemo, createSignal, For, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js"
 
 import type { Messages } from "../i18n/index.ts"
 import type { ContextTraceData, TraceEntry } from "../shared/rpc-trace.ts"
@@ -216,15 +216,25 @@ export function TraceDialogView(props: TraceDialogViewProps) {
     setDetailScroll((prev) => stepScrollOffset(prev, delta, detailTotalLines(), detailViewportHeight()))
   }
 
+  let disposed = false
+  const isDisposed = (): boolean => disposed
+  onCleanup(() => {
+    disposed = true
+  })
+
   const doRefresh = async (): Promise<void> => {
-    if (props.onRefresh === undefined || refreshing()) return
+    if (props.onRefresh === undefined || refreshing() || isDisposed()) return
     setRefreshing(true)
     try {
       const fresh = await props.onRefresh()
-      if (fresh !== undefined) setTraceData(fresh)
+      if (!isDisposed() && fresh !== undefined) setTraceData(fresh)
     } catch (err) {
-      props.context.ui.toast.show({ message: err instanceof Error ? err.message : String(err), variant: "error" })
-    } finally { setRefreshing(false) }
+      if (!isDisposed()) {
+        props.context.ui.toast.show({ message: err instanceof Error ? err.message : String(err), variant: "error" })
+      }
+    } finally {
+      if (!isDisposed()) setRefreshing(false)
+    }
   }
 
   const selectTabAt = (idx: number): void => {

@@ -17,6 +17,7 @@ import { ContextStats } from "./context-stats.tsx"
 import { Sidebar, type SidebarSection } from "./sidebar.tsx"
 import { registerSidebarItem, SIDEBAR_PRIORITY } from "./sidebar-hub.tsx"
 import { createSettingsMenu } from "./settings-menu.tsx"
+import { setActiveDialogLocale } from "./settings/dialog-shell.tsx"
 import { openRulesDialog } from "./rules-opener.tsx"
 import { openTraceDialog } from "./trace-opener.tsx"
 
@@ -89,12 +90,14 @@ export default Plugin.define({
       })
       .catch((): Settings => DEFAULT_SETTINGS)
     applyEditorEnvironment(initial.editor)
+    setActiveDialogLocale(initial.lang)
     const [settings, setSettings] = createSignal<Settings>(initial)
     const [updateResult, setUpdateResult] = createSignal<UpdateCheckResult | undefined>(undefined)
 
     const applySettings = (next: Settings): void => {
       setSettings(next)
       applyEditorEnvironment(next.editor)
+      setActiveDialogLocale(next.lang)
     }
 
     let lastConfirmed = initial

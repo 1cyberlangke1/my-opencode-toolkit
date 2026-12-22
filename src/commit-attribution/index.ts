@@ -367,7 +367,7 @@ function replaceCommand(event: ToolBeforeEvent, args: Record<string, unknown>, c
   const original = asRecord(event.input)
   if (original === undefined) return
   const nested = asRecord(original["args"])
-  if (nested !== undefined && nested["command"] === args["command"]) {
+  if (nested !== undefined && args === nested) {
     event.input = { ...original, args: { ...nested, command } }
   } else {
     event.input = { ...original, command }

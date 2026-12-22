@@ -58,6 +58,10 @@ export function resolvedHome(env: NodeJS.ProcessEnv = process.env): string {
   return resolve(env["OPENCODE_TEST_HOME"] ?? homedir())
 }
 
+function isRelativeSubpath(rel: string): boolean {
+  return rel !== ".." && !rel.startsWith("../") && !rel.startsWith("..\\") && !isAbsolute(rel)
+}
+
 function formatDisplayPath(
   targetPath: string,
   projectRoot: string,
@@ -68,13 +72,13 @@ function formatDisplayPath(
   const normalizedRoot = resolve(projectRoot)
   const normalizedHome = resolve(home)
   const relHome = relative(normalizedHome, normalizedTarget)
-  const underHome = relHome.length > 0 && !relHome.startsWith("..") && !isAbsolute(relHome)
+  const underHome = relHome.length > 0 && isRelativeSubpath(relHome)
   if (scope === "global" && underHome) {
     return `~/${relHome.replaceAll("\\", "/")}`
   }
   if (normalizedRoot !== normalizedHome) {
     const relProject = relative(normalizedRoot, normalizedTarget)
-    if (relProject.length > 0 && !relProject.startsWith("..") && !isAbsolute(relProject)) {
+    if (relProject.length > 0 && isRelativeSubpath(relProject)) {
       return relProject.replaceAll("\\", "/")
     }
   }
@@ -154,7 +158,7 @@ export async function readRuleFileEntry(args: {
 
 export function isWithinDirectory(targetPath: string, rootDir: string): boolean {
   const rel = relative(resolve(rootDir), resolve(targetPath))
-  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel))
+  return rel === "" || isRelativeSubpath(rel)
 }
 
 function resolveRealPath(targetPath: string): string {

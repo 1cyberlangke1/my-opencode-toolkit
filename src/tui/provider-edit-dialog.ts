@@ -34,15 +34,18 @@ export async function editProviderDialog(
     context.ui.toast.show({ message, variant })
   }
 
-  const persist = async (): Promise<void> => {
+  const persist = async (): Promise<boolean> => {
     try {
       const saveRes = await client.providerSave({ provider: draft }, rpcOptions())
       if (!saveRes.ok) {
         toast(`${copy().provider.saveFailed}: ${saveRes.error ?? copy().provider.unknownError}`, "error")
+        return false
       }
+      return true
     } catch (err) {
       const msg = err instanceof Error ? err.message : copy().provider.unknownError
       toast(`${copy().provider.saveFailed}: ${msg}`, "error")
+      return false
     }
   }
 
@@ -76,21 +79,24 @@ export async function editProviderDialog(
     if (choice === "name") {
       const newName = await promptField(text.provider.promptName, draft.name)
       if (newName !== undefined) {
+        const prevName = draft.name
         draft.name = newName.trim()
-        await persist()
+        if (!(await persist())) draft.name = prevName
       }
     } else if (choice === "baseURL") {
       const newUrl = await promptField(text.provider.promptBaseUrl, draft.options.baseURL)
       if (newUrl !== undefined && newUrl.trim().length > 0) {
+        const prevOptions = draft.options
         draft.options = { ...draft.options, baseURL: newUrl.trim() }
-        await persist()
+        if (!(await persist())) draft.options = prevOptions
       }
     } else if (choice === "apiKey") {
       const newKey = await promptField(text.provider.promptApiKey, draft.options.apiKey)
       if (newKey !== undefined) {
+        const prevOptions = draft.options
         const trimmed = newKey.trim()
         draft.options = { ...draft.options, ...(trimmed.length > 0 ? { apiKey: trimmed } : { apiKey: undefined }) }
-        await persist()
+        if (!(await persist())) draft.options = prevOptions
       }
     } else if (choice === "npm") {
       const selectedNpm = await showUnifiedSelect<string>(context, {
@@ -102,8 +108,9 @@ export async function editProviderDialog(
       const nextNpm =
         selectedNpm === "__custom__" ? (await promptField(text.provider.fieldNpm, draft.npm))?.trim() : selectedNpm
       if (nextNpm !== undefined && nextNpm.length > 0) {
+        const prevNpm = draft.npm
         draft.npm = nextNpm
-        await persist()
+        if (!(await persist())) draft.npm = prevNpm
       }
     } else if (choice === "refetch") {
       toast(text.provider.refetching, "info")
@@ -113,9 +120,13 @@ export async function editProviderDialog(
           rpcOptions(),
         )
         if (res.ok && res.models !== undefined) {
+          const prevModels = { ...draft.models }
           for (const m of res.models) draft.models[m.id] = m
-          await persist()
-          toast(text.provider.refetchSuccess(res.models.length), "success")
+          if (await persist()) {
+            toast(text.provider.refetchSuccess(res.models.length), "success")
+          } else {
+            draft.models = prevModels
+          }
         } else {
           toast(`${text.provider.refetchFailed}: ${res.error ?? text.provider.unknownError}`, "warning")
         }
@@ -124,7 +135,9 @@ export async function editProviderDialog(
         toast(`${text.provider.refetchFailed}: ${msg}`, "warning")
       }
     } else if (choice === "models") {
-      await manageModelsDialog(opts, draft, persist)
+      await manageModelsDialog(opts, draft, async () => {
+        await persist()
+      })
     } else if (choice === "delete") {
       const confirmed = await showUnifiedConfirm(context, {
         title: text.provider.delete,

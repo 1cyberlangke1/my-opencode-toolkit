@@ -248,8 +248,12 @@ export async function discoverRules(
   const configured = await readConfiguredInstructions(
     [
       { dir: globalDir, baseDir: globalDir },
-      { dir: projectRoot, baseDir: projectRoot },
-      { dir: join(projectRoot, ".opencode"), baseDir: projectRoot },
+      ...(!disableProject
+        ? [
+            { dir: projectRoot, baseDir: projectRoot },
+            { dir: join(projectRoot, ".opencode"), baseDir: projectRoot },
+          ]
+        : []),
     ],
     home,
   )

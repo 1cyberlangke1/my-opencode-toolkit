@@ -10,7 +10,7 @@ import type { ScrollBoxRenderable, TextareaRenderable } from "@opentui/core"
 import { createEffect, createMemo, createSignal, onCleanup, For, Show } from "solid-js"
 
 import { resolveMessages } from "../../i18n/index.ts"
-import { resolveDialogWidth } from "./dialog-shell.tsx"
+import { getActiveDialogLocale, resolveDialogWidth } from "./dialog-shell.tsx"
 import { displayWidth, fitSingleLine } from "../../shared/display-width.ts"
 import {
   cycleValue,
@@ -49,6 +49,7 @@ type SettingsPanelProps = {
   readonly tabs: () => readonly SettingsTab[]
   readonly updateBadge?: () => HeaderUpdateBadge | undefined
   readonly uiCopy?: () => SettingsUiCopy
+  readonly dialogCopy?: () => ReturnType<typeof resolveMessages>["dialog"]
   readonly initialTabId?: string
 }
 
@@ -223,7 +224,7 @@ export function SettingsPanel(props: SettingsPanelProps) {
   }
 
   props.context.keymap.layer(() => {
-    const dk = resolveMessages(undefined).dialog
+    const dk = props.dialogCopy?.() ?? resolveMessages(getActiveDialogLocale()).dialog
     const adjust = (delta: -1 | 1) => {
       const row = focusedRow()
       if (row !== undefined) adjustRow(row, delta)
@@ -263,7 +264,7 @@ export function SettingsPanel(props: SettingsPanelProps) {
   })
 
   props.context.keymap.layer(() => {
-    const dk = resolveMessages(undefined).dialog
+    const dk = props.dialogCopy?.() ?? resolveMessages(getActiveDialogLocale()).dialog
     return {
       mode: "modal",
       enabled: editing() !== undefined,
@@ -276,7 +277,7 @@ export function SettingsPanel(props: SettingsPanelProps) {
   })
 
   props.context.keymap.layer(() => {
-    const dk = resolveMessages(undefined).dialog
+    const dk = props.dialogCopy?.() ?? resolveMessages(getActiveDialogLocale()).dialog
     return {
       mode: "modal",
       enabled: picker() !== undefined,

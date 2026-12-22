@@ -13,6 +13,18 @@ import { resolveMessages } from "../../i18n/index.ts"
 import { fitSingleLine } from "../../shared/display-width.ts"
 import { bindKeys, CloseButton, hoverProps, type KeyCommandSpec } from "./ui-primitives.tsx"
 
+let activeDialogLocale: string | undefined
+
+/** 同步当前生效的插件语言（如 `settings().lang`），供统一弹窗与模态键位提示使用。 */
+export function setActiveDialogLocale(locale: string | undefined): void {
+  activeDialogLocale = locale
+}
+
+/** 读取当前生效的统一弹窗语言。 */
+export function getActiveDialogLocale(): string | undefined {
+  return activeDialogLocale
+}
+
 export function resolveDialogWidth(context: Context): number {
   const raw = context.renderer.width
   const width = Number.isFinite(raw) && raw > 0 ? raw : 84
@@ -162,7 +174,7 @@ export function runUnifiedDialog<T>(
         resolve(value)
       }, 0)
     }
-    const dk = () => resolveMessages(undefined).dialog
+    const dk = () => resolveMessages(activeDialogLocale).dialog
     const width = () => resolveDialogWidth(context)
     const bindModal = (entries: (copy: ReturnType<typeof resolveMessages>["dialog"]) => readonly KeyCommandSpec[]) => {
       context.keymap.layer(() => {

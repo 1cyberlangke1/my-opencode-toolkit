@@ -6,7 +6,7 @@
  */
 
 import type { Context } from "@opencode/plugin/tui/context"
-import { createMemo, createSignal } from "solid-js"
+import { createMemo, createSignal, onCleanup } from "solid-js"
 
 import type { Messages } from "../i18n/index.ts"
 import type { CustomProviderConfig } from "../provider/types.ts"
@@ -18,6 +18,7 @@ import { PLUGIN_VERSION } from "../shared/version.ts"
 import { editProviderDialog } from "./provider-edit-dialog.ts"
 import { startAddProviderWizard } from "./provider-menu.ts"
 import { openSessionMenu } from "./session-menu.ts"
+import { setActiveDialogLocale } from "./settings/dialog-shell.tsx"
 import type { HeaderUpdateBadge } from "./settings/kit-types.ts"
 import {
   showUnifiedConfirm,
@@ -74,6 +75,9 @@ export function createSettingsMenu(deps: SettingsMenuDeps): {
   })
 
   const openPanel = (initialTabId?: string): void => {
+    setActiveDialogLocale(settings().lang)
+    let panelClosed = false
+    const isPanelClosed = (): boolean => panelClosed
     void refreshProviders()
     const providerOpts = { context, client: rpc, copy, rpcOptions }
     const toast = (message: string, variant: "warning" | "success" = "warning"): void => {
@@ -236,11 +240,14 @@ export function createSettingsMenu(deps: SettingsMenuDeps): {
       let availableModels: readonly { readonly providerID: string; readonly id: string; readonly name: string }[] = []
       try {
         const res = await rpc.availableModelsGet({}, rpcOptions())
+        if (isPanelClosed()) return
         if (res.ok) availableModels = res.models
         else toast(res.error ?? text.menu.subagentModelGuardLoadFailed)
       } catch {
+        if (isPanelClosed()) return
         toast(text.menu.subagentModelGuardLoadFailed)
       }
+      if (isPanelClosed()) return
       const next = await showSubagentModelsDialog(context, {
         copy: text,
         availableModels,
@@ -260,11 +267,19 @@ export function createSettingsMenu(deps: SettingsMenuDeps): {
     }
 
     const onTriggerUpdate = async (): Promise<void> => {
-      const updated = await chooseUpdates()
-      if (!updated) openPanel()
+      let cancelled = false
+      const isCancelled = (): boolean => cancelled
+      const updated = await chooseUpdates(() => {
+        if (isPanelClosed()) cancelled = true
+        return isPanelClosed()
+      })
+      if (!updated && !isCancelled()) openPanel()
     }
 
     context.ui.dialog.show(() => {
+      onCleanup(() => {
+        panelClosed = true
+      })
       const updateBadge = createMemo<HeaderUpdateBadge>(() => {
         const result = updateResult()
         if (result?.kind === "update-available") {
@@ -299,19 +314,22 @@ export function createSettingsMenu(deps: SettingsMenuDeps): {
       return (
         <SettingsPanel
           context={context}
-        title={copy().menu.title}
-        tabs={tabs}
-        updateBadge={updateBadge}
-        uiCopy={() => ({
-          footerHint: copy().menu.footerHint,
-          footerHintEditing: copy().menu.footerHintEditing,
-          footerHintPicker: copy().menu.footerHintPicker,
-          searchPlaceholder: copy().menu.searchPlaceholder,
-          invalidInput: copy().menu.invalidInput,
-        })}
-        {...(initialTabId !== undefined ? { initialTabId } : {})}
+          title={copy().menu.title}
+          tabs={tabs}
+          updateBadge={updateBadge}
+          dialogCopy={() => copy().dialog}
+          uiCopy={() => ({
+            footerHint: copy().menu.footerHint,
+            footerHintEditing: copy().menu.footerHintEditing,
+            footerHintPicker: copy().menu.footerHintPicker,
+            searchPlaceholder: copy().menu.searchPlaceholder,
+            invalidInput: copy().menu.invalidInput,
+          })}
+          {...(initialTabId !== undefined ? { initialTabId } : {})}
         />
       )
+    }, () => {
+      panelClosed = true
     })
     context.ui.dialog.set({ size: "large", centered: true })
   }

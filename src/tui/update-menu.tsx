@@ -47,14 +47,15 @@ export function createUpdateMenu(
   context: Context,
   copy: () => Messages,
   options: UpdateMenuOptions = {},
-): () => Promise<boolean> {
+): (isCancelled?: () => boolean) => Promise<boolean> {
   const deps = options.deps ?? DEFAULT_UPDATE_DEPS
-  return async () => {
+  return async (isCancelled?: () => boolean) => {
     const text = copy()
     const result = await deps.check().catch(
       (): UpdateCheckResult => ({ kind: "failed", reason: "network" }),
     )
     options.onResult?.(result)
+    if (isCancelled?.() === true) return false
 
     if (result.kind === "up-to-date") {
       await showUnifiedAlert(context, { title: text.update.title, message: text.update.upToDate })

@@ -11,7 +11,7 @@
 
 import type { Context } from "@opencode/plugin/tui/context"
 import type { MouseEvent, TextareaRenderable } from "@opentui/core"
-import { createEffect, createMemo, createSignal, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, onCleanup, Show } from "solid-js"
 
 import type { Messages } from "../i18n/index.ts"
 import { fitSingleLine } from "../shared/display-width.ts"
@@ -67,6 +67,11 @@ export function RulesDialogView(props: RulesDialogProps) {
   const [busy, setBusy] = createSignal(false)
 
   let editorRef: TextareaRenderable | undefined
+  let disposed = false
+  const isDisposed = (): boolean => disposed
+  onCleanup(() => {
+    disposed = true
+  })
 
   const theme = () => props.context.theme
   const r = () => props.copy().rules
@@ -158,21 +163,27 @@ export function RulesDialogView(props: RulesDialogProps) {
   const saveAndRefresh = async (path: string, content: string): Promise<boolean> => {
     let res: { readonly ok: boolean; readonly error?: string }
     try { res = await props.onSave(path, content) } catch (err) {
-      props.context.ui.toast.show({ message: err instanceof Error ? err.message : r().saveFailed, variant: "error" })
+      if (!isDisposed()) props.context.ui.toast.show({ message: err instanceof Error ? err.message : r().saveFailed, variant: "error" })
       return false
     }
+    if (isDisposed()) return false
     if (!res.ok) { props.context.ui.toast.show({ message: res.error ?? r().saveFailed, variant: "error" }); return false }
-    try { setData(await props.onRefresh()) } catch { props.context.ui.toast.show({ message: r().saveFailed, variant: "warning" }) }
-    return true
+    try {
+      const fresh = await props.onRefresh()
+      if (!isDisposed()) setData(fresh)
+    } catch {
+      if (!isDisposed()) props.context.ui.toast.show({ message: r().saveFailed, variant: "warning" })
+    }
+    return !isDisposed()
   }
 
   const runBusy = async (task: () => Promise<void>): Promise<void> => {
-    if (busy()) return
+    if (busy() || isDisposed()) return
     setBusy(true)
     try {
       await task()
     } finally {
-      setBusy(false)
+      if (!isDisposed()) setBusy(false)
     }
   }
 
@@ -181,7 +192,7 @@ export function RulesDialogView(props: RulesDialogProps) {
     if (entry === undefined) return
     await runBusy(async () => {
       const content = editorRef !== undefined && !editorRef.isDestroyed ? editorRef.plainText : draft()
-      if (!(await saveAndRefresh(entry.path, content))) return
+      if (!(await saveAndRefresh(entry.path, content)) || isDisposed()) return
       setSelectedPath(entry.path)
       setEditing(false)
       setPreviewScroll(0)
@@ -194,7 +205,7 @@ export function RulesDialogView(props: RulesDialogProps) {
     const entry = selectedEntry()
     if (entry === undefined || entry.exists || entry.status === "url") return
     await runBusy(async () => {
-      if (!(await saveAndRefresh(entry.path, defaultRuleTemplate(entry.scope, props.locale())))) return
+      if (!(await saveAndRefresh(entry.path, defaultRuleTemplate(entry.scope, props.locale()))) || isDisposed()) return
       setSelectedPath(entry.path)
       setPreviewScroll(0)
       props.context.ui.toast.show({ message: r().createdToast(entry.displayPath), variant: "success" })
@@ -205,22 +216,27 @@ export function RulesDialogView(props: RulesDialogProps) {
     const entry = selectedEntry()
     if (entry === undefined || entry.status === "url") return
     await runBusy(async () => {
-      if (!entry.exists && !(await saveAndRefresh(entry.path, defaultRuleTemplate(entry.scope, props.locale())))) return
+      if (!entry.exists && (!(await saveAndRefresh(entry.path, defaultRuleTemplate(entry.scope, props.locale()))) || isDisposed())) return
       try {
         const res = await props.onOpenExternal(entry.path)
+        if (isDisposed()) return
         if (!res.ok) { props.context.ui.toast.show({ message: res.error ?? r().openExternalFailed, variant: "warning" }); return }
         props.context.ui.toast.show({ message: r().openedExternalToast(res.editor ?? "editor"), variant: "info" })
-      } catch (err) { props.context.ui.toast.show({ message: err instanceof Error ? err.message : r().openExternalFailed, variant: "error" }) }
+      } catch (err) {
+        if (!isDisposed()) props.context.ui.toast.show({ message: err instanceof Error ? err.message : r().openExternalFailed, variant: "error" })
+      }
     })
   }
 
   const refreshRules = async (): Promise<void> => {
     await runBusy(async () => {
       try {
-        setData(await props.onRefresh())
+        const fresh = await props.onRefresh()
+        if (isDisposed()) return
+        setData(fresh)
         props.context.ui.toast.show({ message: r().refreshedToast, variant: "info" })
       } catch {
-        props.context.ui.toast.show({ message: r().saveFailed, variant: "warning" })
+        if (!isDisposed()) props.context.ui.toast.show({ message: r().saveFailed, variant: "warning" })
       }
     })
   }
