@@ -169,7 +169,7 @@ describe("buildSettingsTabs (single-window two-pane)", () => {
     const providersTab = h.build().find((tab) => tab.id === "providers")
     expect(providersTab).toBeDefined()
     const ids = providersTab?.rows.map((row) => row.id) ?? []
-    expect(ids).toContain("provider-deepseek")
+    expect(ids).toContain("provider-item-deepseek")
     expect(ids).toContain("provider-add")
   })
 

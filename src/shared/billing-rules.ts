@@ -172,7 +172,9 @@ function parseBillingRule(value: unknown): BillingRule | undefined {
   const kind = value["kind"]
   if (kind !== "time-window" && kind !== "context-cliff" && kind !== "cache-ttl") return undefined
   const provider = readShortString(value["provider"], 128)
+  if (value["provider"] !== undefined && provider === undefined) return undefined
   const modelPattern = readShortString(value["modelPattern"], 256)
+  if (value["modelPattern"] !== undefined && modelPattern === undefined) return undefined
   const fuzzyModels = readKeywordList(value["fuzzyModels"])
   if (value["fuzzyModels"] !== undefined && fuzzyModels === undefined) return undefined
   const modelKeywords = readKeywordList(value["modelKeywords"])

@@ -67,6 +67,7 @@ export function createStatsTracker(ctx: Plugin.Context): StatsTracker {
   const dirty = new Set<string>()
   const deleted = new BoundedSet<string>(MAX_STATS_TOMBSTONES)
   const rebuilt = new BoundedSet<string>(MAX_STATS_REBUILT)
+  const compacted = new BoundedSet<string>(MAX_STATS_REBUILT)
   let flushTimer: ReturnType<typeof setTimeout> | undefined
   let disposed = false
 
@@ -217,6 +218,13 @@ export function createStatsTracker(ctx: Plugin.Context): StatsTracker {
           ? { lastTool: fallbackLastTool }
           : {}),
       }
+      if (
+        compacted.has(sessionID) &&
+        existing?.stats.steps === rebuiltStats.steps &&
+        existing.stats.lastInput === undefined
+      ) {
+        delete merged.lastInput
+      }
       let entry = existing
       if (entry === undefined) {
         await evictForCapacity(sessionID)
@@ -242,6 +250,7 @@ export function createStatsTracker(ctx: Plugin.Context): StatsTracker {
       // 先落墓碑：任何排在本任务之后的迟到写入都会被 here 挡住。
       deleted.add(sessionID)
       rebuilt.delete(sessionID)
+      compacted.delete(sessionID)
       dropBuffer(sessionID)
       await removeStats(ctx.storage, sessionID).catch(() => undefined)
     })
@@ -267,12 +276,16 @@ export function createStatsTracker(ctx: Plugin.Context): StatsTracker {
         stats.input += input
         stats.output += output
         stats.cached += cached
-        if (input > 0) stats.lastInput = input
+        if (input > 0) {
+          stats.lastInput = input
+          compacted.delete(sessionID)
+        }
         if (cached > 0) stats.lastCachedAt = Date.now()
       })
     },
     recordCompaction(sessionID) {
       return mutate(sessionID, (stats) => {
+        compacted.add(sessionID)
         if (stats.lastInput === undefined) return false
         delete stats.lastInput
         return true

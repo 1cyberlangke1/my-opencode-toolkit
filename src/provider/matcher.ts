@@ -85,7 +85,7 @@ export function matchModelCapabilities(
     const extractGenTokens = (lower: string): string => {
       const noDate = lower.replace(/(?:^|[-_])20\d{6}(?=$|[^a-z0-9])/g, "")
       const tokens: string[] = []
-      const re = /(?:^|[^a-z0-9])((?:v|r)\d+(?:\.\d+)*|\d+(?:[.-]\d+)*[a-z]?)(?=$|[^a-z0-9])|[a-z](\d+(?:\.\d+)*)(?=$|[^a-z0-9])/g
+      const re = /(?:^|[^a-z0-9])((?:v|r)\d+(?:\.\d+)*|\d+(?:[.-]\d+)*[a-z]?)(?=$|[^a-z0-9])|[a-z](\d+(?:\.\d+)*[a-z]?)(?=$|[^0-9])/g
       for (const m of noDate.matchAll(re)) {
         const tok = m[1] ?? m[2]
         if (tok !== undefined) tokens.push(tok.replaceAll("-", "."))

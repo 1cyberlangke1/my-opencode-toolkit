@@ -26,9 +26,17 @@ const timeoutMs = Number.isFinite(rawTimeout) && rawTimeout > 0 ? rawTimeout : 9
 const keep = process.env["CI_PLUGIN_KEEP"] === "1"
 const registry = "https://registry.npmjs.org"
 
-/** 输入：命令名与参数；输出：可直接交给 Bun.spawn 的 argv。预期：Windows 经 cmd.exe。 */
+const CMD_META_RE = /[&|<>^%!"\r\n]/
+const NPM_SPEC_RE = /^(?:@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*@[A-Za-z0-9._+-]+$/
+
+/** 输入：命令名与参数；输出：可直接交给 Bun.spawn 的 argv。预期：Windows 经 cmd.exe，拒绝含 shell 元字符的参数。 */
 function argv(bin, args) {
   if (process.platform !== "win32") return [bin, ...args]
+  for (const part of [bin, ...args]) {
+    if (CMD_META_RE.test(part)) {
+      throw new Error(`Refusing unsafe cmd.exe argument: ${part}`)
+    }
+  }
   const joined = [bin, ...args].map((arg) => (/\s/.test(arg) ? `"${arg}"` : arg)).join(" ")
   return ["cmd.exe", "/d", "/s", "/c", `"${joined}"`]
 }
@@ -70,6 +78,7 @@ try {
     target = join(root, file)
     version = manifest.version
   } else {
+    assert.ok(NPM_SPEC_RE.test(specOverride), "CI_PLUGIN_SPEC 必须是合法的 name@version")
     const at = specOverride.lastIndexOf("@")
     assert.ok(at > 0 && at < specOverride.length - 1, "CI_PLUGIN_SPEC 必须是 name@version")
     target = specOverride

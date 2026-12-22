@@ -368,7 +368,7 @@ export function buildSettingsTabs(input: BuildToolkitTabsInput): readonly Settin
     },
     ...providers.map((provider): SettingsRow => ({
       kind: "action",
-      id: `provider-${provider.id}`,
+      id: `provider-item-${provider.id}`,
       label: provider.name && provider.name.length > 0 ? provider.name : provider.id,
       detail: copy.provider.modelsCount(Object.keys(provider.models).length),
       onRun: () => input.onEditProvider(provider),

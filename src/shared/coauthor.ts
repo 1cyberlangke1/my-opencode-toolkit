@@ -136,16 +136,26 @@ export type CoauthorContext = {
   readonly subagent?: string
 }
 
-const COMPILED_DEFAULT_COAUTHOR_RULES: readonly { readonly keywords: readonly string[]; readonly email: string }[] =
-  DEFAULT_COAUTHOR_RULES.map((rule) => ({
-    keywords: rule.keywords.map((keyword) => keyword.trim().toLowerCase()).filter((keyword) => keyword.length > 0),
-    email: rule.email.trim(),
-  }))
+function compileCoauthorMatcher(keyword: string): (target: string) => boolean {
+  if (keyword.length <= 3 && /^[a-z0-9]+$/.test(keyword)) {
+    const re = new RegExp(`(?:^|[^a-z0-9])${keyword}(?=$|[^a-z])`)
+    return (target) => re.test(target)
+  }
+  return (target) => target.includes(keyword)
+}
+
+const COMPILED_DEFAULT_COAUTHOR_RULES = DEFAULT_COAUTHOR_RULES.map((rule) => ({
+  matchers: rule.keywords
+    .map((keyword) => keyword.trim().toLowerCase())
+    .filter((keyword) => keyword.length > 0)
+    .map(compileCoauthorMatcher),
+  email: rule.email.trim(),
+}))
 
 /**
  * 输入：规则列表 + modelID + 默认邮箱。
  * 输出：首个命中规则的邮箱；没有命中则默认邮箱；空字符串表示不生成 trailer。
- * 预期：仅对 modelID 做大小写不敏感子串匹配；空关键词忽略。
+ * 预期：仅对 modelID 做大小写不敏感匹配（3 字符及以内短关键词要求词边界以防 dolphin→phi 类误命中）；空关键词忽略。
  */
 export function resolveCoauthorEmail(
   rules: readonly CoauthorRule[],
@@ -155,8 +165,8 @@ export function resolveCoauthorEmail(
   const target = modelID.toLowerCase()
   if (rules === DEFAULT_COAUTHOR_RULES) {
     for (const rule of COMPILED_DEFAULT_COAUTHOR_RULES) {
-      for (const keyword of rule.keywords) {
-        if (target.includes(keyword)) return rule.email
+      for (const match of rule.matchers) {
+        if (match(target)) return rule.email
       }
     }
     return defaultEmail.trim()
@@ -164,7 +174,7 @@ export function resolveCoauthorEmail(
   for (const rule of rules) {
     for (const raw of rule.keywords) {
       const normalized = raw.trim().toLowerCase()
-      if (normalized.length > 0 && target.includes(normalized)) return rule.email.trim()
+      if (normalized.length > 0 && compileCoauthorMatcher(normalized)(target)) return rule.email.trim()
     }
   }
   return defaultEmail.trim()

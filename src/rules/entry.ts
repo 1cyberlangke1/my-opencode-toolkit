@@ -189,7 +189,7 @@ function resolveRealPath(targetPath: string): string | undefined {
         // Not a readable symlink; walk up to parent.
       }
       const parent = dirname(current)
-      if (parent === current) return abs
+      if (parent === current) return hops > 0 ? undefined : abs
       tail.push(basename(current))
       current = parent
     }

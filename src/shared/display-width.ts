@@ -19,7 +19,8 @@ export function charDisplayWidth(code: number): number {
   if (
     code <= 0x036f ||
     (code >= 0x200b && code <= 0x200f) ||
-    (code >= 0xfe00 && code <= 0xfe0f)
+    (code >= 0xfe00 && code <= 0xfe0f) ||
+    (code >= 0x1f3fb && code <= 0x1f3ff)
   ) {
     return 0
   }
@@ -54,9 +55,12 @@ export function charDisplayWidth(code: number): number {
  */
 export function displayWidth(text: string): number {
   let width = 0
+  let afterZwj = false
   for (let i = 0; i < text.length; ) {
-    const [w, step] = stepCodePointWidth(text, i)
+    const [rawW, step, isZwj] = stepCodePointWidth(text, i)
+    const w = afterZwj && rawW > 0 ? 0 : rawW
     width += w
+    afterZwj = isZwj ? true : rawW > 0 ? false : afterZwj
     i += step
   }
   return width
@@ -74,15 +78,31 @@ function ansiCsiLength(text: string, index: number): number {
   return 0
 }
 
-function stepCodePointWidth(text: string, index: number): readonly [width: number, step: number] {
+function ansiOscLength(text: string, index: number): number {
+  if (text.charCodeAt(index) !== 0x1b || text.charCodeAt(index + 1) !== 0x5d) return 0
+  const len = text.length
+  for (let i = index + 2; i < len; i += 1) {
+    const c = text.charCodeAt(i)
+    if (c === 0x07) return i - index + 1
+    if (c === 0x1b && text.charCodeAt(i + 1) === 0x5c) return i - index + 2
+  }
+  return 0
+}
+
+function stepCodePointWidth(
+  text: string,
+  index: number,
+): readonly [width: number, step: number, isZwj: boolean] {
   const code = text.charCodeAt(index)
   if (code === 0x1b) {
-    const seqLen = ansiCsiLength(text, index)
-    if (seqLen > 0) return [0, seqLen]
+    const csi = ansiCsiLength(text, index)
+    if (csi > 0) return [0, csi, false]
+    const osc = ansiOscLength(text, index)
+    if (osc > 0) return [0, osc, false]
   }
-  if (code >= 0x20 && code < 0x7f) return [1, 1]
+  if (code >= 0x20 && code < 0x7f) return [1, 1, false]
   const cp = text.codePointAt(index) ?? 0
-  return [charDisplayWidth(cp), cp > 0xffff ? 2 : 1]
+  return [charDisplayWidth(cp), cp > 0xffff ? 2 : 1, cp === 0x200d]
 }
 
 /**
@@ -99,8 +119,10 @@ export function truncateDisplayWidth(text: string, maxWidth: number): string {
   const contentLimit = limit - 1
   let width = 0
   let cutIndex = -1
+  let afterZwj = false
   for (let i = 0; i < len; ) {
-    const [charWidth, step] = stepCodePointWidth(text, i)
+    const [rawW, step, isZwj] = stepCodePointWidth(text, i)
+    const charWidth = afterZwj && rawW > 0 ? 0 : rawW
     if (cutIndex === -1 && charWidth > 0 && width + charWidth > contentLimit) {
       cutIndex = i
     }
@@ -109,6 +131,7 @@ export function truncateDisplayWidth(text: string, maxWidth: number): string {
       if (limit === 1) return "…"
       return `${text.slice(0, cutIndex)}…`
     }
+    afterZwj = isZwj ? true : rawW > 0 ? false : afterZwj
     i += step
   }
   return text
@@ -130,47 +153,52 @@ function takeHead(text: string, maxCols: number): string {
   const len = text.length
   let width = 0
   let cut = 0
+  let afterZwj = false
   for (let i = 0; i < len; ) {
-    const [w, step] = stepCodePointWidth(text, i)
+    const [rawW, step, isZwj] = stepCodePointWidth(text, i)
+    const w = afterZwj && rawW > 0 ? 0 : rawW
     if (width + w > maxCols) break
     width += w
     cut = i + step
+    afterZwj = isZwj ? true : rawW > 0 ? false : afterZwj
     i += step
   }
   return text.slice(0, cut)
 }
 
+function isOrphanedZeroWidth(cp: number): boolean {
+  return (
+    (cp >= 0x0300 && cp <= 0x036f) ||
+    (cp >= 0x200b && cp <= 0x200f) ||
+    (cp >= 0xfe00 && cp <= 0xfe0f) ||
+    (cp >= 0x1f3fb && cp <= 0x1f3ff)
+  )
+}
+
 function takeTail(text: string, maxCols: number): string {
   const len = text.length
+  const tokens: { readonly start: number; readonly width: number }[] = []
+  let afterZwj = false
+  for (let i = 0; i < len; ) {
+    const [rawW, step, isZwj] = stepCodePointWidth(text, i)
+    const w = afterZwj && rawW > 0 ? 0 : rawW
+    tokens.push({ start: i, width: w })
+    afterZwj = isZwj ? true : rawW > 0 ? false : afterZwj
+    i += step
+  }
   let width = 0
   let start = len
-  for (let i = len - 1; i >= 0; i -= 1) {
-    const code = text.charCodeAt(i)
-    let w: number
-    let step = 1
-    if (code >= 0x20 && code < 0x7f) {
-      w = 1
-    } else if (code >= 0xdc00 && code <= 0xdfff && i > 0) {
-      const high = text.charCodeAt(i - 1)
-      if (high >= 0xd800 && high <= 0xdbff) {
-        const cp = ((high - 0xd800) << 10) + (code - 0xdc00) + 0x10000
-        w = charDisplayWidth(cp)
-        step = 2
-      } else {
-        w = charDisplayWidth(code)
-      }
-    } else {
-      w = charDisplayWidth(code)
-    }
-    if (width + w > maxCols) break
-    width += w
-    start = i - step + 1
-    if (step === 2) i -= 1
+  for (let idx = tokens.length - 1; idx >= 0; idx -= 1) {
+    const tok = tokens[idx]
+    if (tok === undefined) continue
+    if (width + tok.width > maxCols) break
+    width += tok.width
+    start = tok.start
   }
   while (start < len) {
     const cp = text.codePointAt(start) ?? 0
-    if (cp >= 0x0300 && cp <= 0x036f) {
-      start += 1
+    if (isOrphanedZeroWidth(cp)) {
+      start += cp > 0xffff ? 2 : 1
       continue
     }
     break

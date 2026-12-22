@@ -359,12 +359,16 @@ export function createSubagentModelGuard(deps: {
     const nestedArgs = asRecord(rawInput["args"])
     const readField = (...keys: readonly string[]): string =>
       readInputString(rawInput, ...keys) || (nestedArgs !== undefined ? readInputString(nestedArgs, ...keys) : "")
-    const explicitModel = readField("model")
+    const rawModel = rawInput["model"] ?? nestedArgs?.["model"]
+    const explicitModel = readField("model") || (rawModel !== undefined ? (formatModelRef(rawModel) ?? "") : "")
     if (explicitModel.length > 0) {
       if (!isModelAllowed(explicitModel, effective)) {
         throw new Error(buildDisallowedModelError(explicitModel, effective, pruned))
       }
       return
+    }
+    if (rawModel !== undefined && rawModel !== null && typeof rawModel !== "string") {
+      throw new Error(buildDisallowedModelError(undefined, effective, pruned))
     }
 
     // 续跑已有子代理会话且未显式覆盖模型时放行，避免打断既有子会话。

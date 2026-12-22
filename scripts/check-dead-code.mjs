@@ -199,8 +199,16 @@ function main() {
   const lines = stripComments(i18nTypesRaw).split(/\r?\n/)
   const stack = []
   const leafKeys = []
+  let paramBlockDepth = 0
   for (const line of lines) {
     const trimmed = line.trim()
+    if (paramBlockDepth > 0) {
+      for (const ch of trimmed) {
+        if (ch === "{") paramBlockDepth += 1
+        else if (ch === "}") paramBlockDepth = Math.max(0, paramBlockDepth - 1)
+      }
+      continue
+    }
     if (/^export\s+type\s+Messages\s*=\s*\{/.test(trimmed)) {
       stack.length = 0
       continue
@@ -217,6 +225,9 @@ function main() {
     const leafMatch = trimmed.match(/^readonly\s+([A-Za-z_$][\w$]*)\s*:/)
     if (leafMatch && stack.length > 0) {
       leafKeys.push([...stack, leafMatch[1]].join("."))
+      const opens = (trimmed.match(/\{/g) ?? []).length
+      const closes = (trimmed.match(/\}/g) ?? []).length
+      if (opens > closes) paramBlockDepth = opens - closes
     }
   }
 

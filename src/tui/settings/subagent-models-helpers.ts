@@ -158,10 +158,8 @@ function removeModelEntries(current: readonly string[], ref: string, includeVari
   return current.filter((item) => {
     const lower = item.trim().toLowerCase()
     if (lower === targetLower) return false
-    if (includeVariants) {
-      const { base, variant } = splitModelVariant(item)
-      if (variant !== undefined && base.toLowerCase() === targetLower) return false
-    }
+    const { base, variant } = splitModelVariant(item)
+    if (base.toLowerCase() === targetLower && (variant === undefined || includeVariants)) return false
     return true
   })
 }

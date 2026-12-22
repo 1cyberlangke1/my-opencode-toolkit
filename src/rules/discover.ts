@@ -150,24 +150,33 @@ export async function discoverRules(
 
   // 1. 全局层：~/.config/opencode/AGENTS.md（始终展示，不存在时可一键新建）
   const globalAgentsPath = resolve(join(globalDir, "AGENTS.md"))
-  const globalAgents = await readRuleFileEntry({
-    path: globalAgentsPath,
-    scope: "global",
-    status: "active",
-    projectRoot,
-    home,
-  })
-  entries.push(globalAgents)
-  seenPaths.add(globalAgentsPath)
+  const globalAgentsAllowed = isAllowedRulePath(globalAgentsPath, normWork, env)
+  const globalAgents = globalAgentsAllowed
+    ? await readRuleFileEntry({
+        path: globalAgentsPath,
+        scope: "global",
+        status: "active",
+        projectRoot,
+        home,
+      })
+    : undefined
+  if (globalAgents !== undefined) {
+    entries.push(globalAgents)
+    seenPaths.add(globalAgentsPath)
+  }
 
   // 全局 CLAUDE.md 回退
   if (!disableClaude) {
     const globalClaudePath = resolve(join(home, ".claude", "CLAUDE.md"))
-    if (existsSync(globalClaudePath) && !seenPaths.has(globalClaudePath)) {
+    if (
+      existsSync(globalClaudePath) &&
+      !seenPaths.has(globalClaudePath) &&
+      isAllowedRulePath(globalClaudePath, normWork, env)
+    ) {
       const globalClaude = await readRuleFileEntry({
         path: globalClaudePath,
         scope: "global",
-        status: globalAgents.exists ? "lazy" : "fallback",
+        status: globalAgents?.exists === true ? "lazy" : "fallback",
         projectRoot,
         home,
       })
@@ -183,7 +192,11 @@ export async function discoverRules(
     for (const dir of dirs) {
       const agentsPath = resolve(join(dir, "AGENTS.md"))
       const claudePath = resolve(join(dir, "CLAUDE.md"))
-      if (existsSync(agentsPath) && !seenPaths.has(agentsPath)) {
+      if (
+        existsSync(agentsPath) &&
+        !seenPaths.has(agentsPath) &&
+        isAllowedRulePath(agentsPath, normWork, env)
+      ) {
         entries.push(
           await readRuleFileEntry({
             path: agentsPath,
@@ -195,7 +208,12 @@ export async function discoverRules(
         )
         seenPaths.add(agentsPath)
         hasProjectRule = true
-      } else if (!disableClaude && existsSync(claudePath) && !seenPaths.has(claudePath)) {
+      } else if (
+        !disableClaude &&
+        existsSync(claudePath) &&
+        !seenPaths.has(claudePath) &&
+        isAllowedRulePath(claudePath, normWork, env)
+      ) {
         entries.push(
           await readRuleFileEntry({
             path: claudePath,
@@ -211,7 +229,7 @@ export async function discoverRules(
     }
     if (!hasProjectRule) {
       const placeholderPath = resolve(join(projectRoot, "AGENTS.md"))
-      if (!seenPaths.has(placeholderPath)) {
+      if (!seenPaths.has(placeholderPath) && isAllowedRulePath(placeholderPath, normWork, env)) {
         entries.push(
           await readRuleFileEntry({
             path: placeholderPath,
@@ -231,6 +249,7 @@ export async function discoverRules(
     const nestedPaths = isNonRepoHome ? [] : await scanNestedAgentsFiles(normWork, seenPaths)
     for (const nestedPath of nestedPaths) {
       if (disableClaude && basename(nestedPath) === "CLAUDE.md") continue
+      if (!isAllowedRulePath(nestedPath, normWork, env)) continue
       entries.push(
         await readRuleFileEntry({
           path: nestedPath,

@@ -20,7 +20,8 @@ export function localeOf(lang: Lang): string | undefined {
  * 预期：`zh*` 用中文，其余一律英文；空值回退到系统 locale。
  */
 export function resolveMessages(locale: string | undefined): Messages {
-  const value = (locale ?? detectLocale()).toLowerCase()
+  const trimmed = locale?.trim()
+  const value = (trimmed !== undefined && trimmed.length > 0 ? trimmed : detectLocale()).toLowerCase()
   return value.startsWith("zh") ? zh : en
 }
 

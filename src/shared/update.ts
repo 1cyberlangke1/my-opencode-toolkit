@@ -229,7 +229,13 @@ function parseVersion(value: string): ParsedVersion | undefined {
   if (parts.length !== 3 || !parts.every((part) => /^\d+$/.test(part))) return undefined
   const numbers = parts.map((part) => Number.parseInt(part, 10))
   if (!numbers.every(Number.isSafeInteger)) return undefined
-  const prerelease = preRaw.length > 0 ? preRaw.split(".").filter((p) => p.length > 0) : []
+  let prerelease: string[] = []
+  if (dash >= 0) {
+    if (preRaw.length === 0) return undefined
+    const segs = preRaw.split(".")
+    if (!segs.every((p) => /^[0-9A-Za-z-]+$/.test(p))) return undefined
+    prerelease = segs
+  }
   return { numbers, prerelease }
 }
 
@@ -254,7 +260,11 @@ function compareVersions(a: ParsedVersion, b: ParsedVersion): number {
     if (left === right) continue
     const leftNum = /^\d+$/.test(left)
     const rightNum = /^\d+$/.test(right)
-    if (leftNum && rightNum) return Number.parseInt(left, 10) - Number.parseInt(right, 10)
+    if (leftNum && rightNum) {
+      const diff = BigInt(left) - BigInt(right)
+      if (diff !== 0n) return diff < 0n ? -1 : 1
+      continue
+    }
     if (leftNum) return -1
     if (rightNum) return 1
     return left < right ? -1 : 1

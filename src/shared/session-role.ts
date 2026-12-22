@@ -21,28 +21,44 @@ export type SessionRoles = {
  */
 export function createSessionRoles(ctx: Plugin.Context): SessionRoles {
   const cache = new Map<string, boolean>()
-  const epochs = new Map<string, number>()
+  const inFlight = new Map<string, Set<symbol>>()
 
   return {
     async isSubagent(sessionID) {
       const cached = cache.get(sessionID)
       if (cached !== undefined) return cached
 
-      const startEpoch = epochs.get(sessionID) ?? 0
-      const session = await ctx.session.get({ sessionID }).catch(() => undefined)
-      if (session === undefined) return true
-
-      const parentID = session.parentID
-      const value = typeof parentID === "string" && parentID.length > 0
-      if ((epochs.get(sessionID) ?? 0) === startEpoch) {
-        setBounded(cache, sessionID, value, SESSION_ROLE_CACHE_MAX)
+      const token = Symbol()
+      let tokens = inFlight.get(sessionID)
+      if (tokens === undefined) {
+        tokens = new Set<symbol>()
+        inFlight.set(sessionID, tokens)
       }
-      return value
+      tokens.add(token)
+
+      try {
+        const session = await ctx.session.get({ sessionID }).catch(() => undefined)
+        if (session === undefined) return true
+
+        const parentID = session.parentID
+        const value = typeof parentID === "string" && parentID.length > 0
+        const currentTokens = inFlight.get(sessionID)
+        if (currentTokens?.has(token) === true) {
+          setBounded(cache, sessionID, value, SESSION_ROLE_CACHE_MAX)
+        }
+        return value
+      } finally {
+        const currentTokens = inFlight.get(sessionID)
+        if (currentTokens !== undefined) {
+          currentTokens.delete(token)
+          if (currentTokens.size === 0) inFlight.delete(sessionID)
+        }
+      }
     },
 
     forget(sessionID) {
       cache.delete(sessionID)
-      setBounded(epochs, sessionID, (epochs.get(sessionID) ?? 0) + 1, SESSION_ROLE_CACHE_MAX)
+      inFlight.delete(sessionID)
     },
   }
 }

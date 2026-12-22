@@ -69,7 +69,7 @@ export class AttributionTracker {
   private readonly modelHistory = new Map<string, SessionModel[]>()
   private readonly subagents = new Map<string, SubagentDispatch[]>()
   private readonly modelUsage = new Map<string, Map<string, ModelUsageBucket>>()
-  private readonly recordedUsageSessions = new Set<string>()
+  private readonly recordedUsageSessions = new Map<string, true>()
   private readonly fallbackConsumed = new Map<string, UsageLedger>()
   private nextDispatchId = 1
 
@@ -200,7 +200,7 @@ export class AttributionTracker {
       const oldestKey = sessionMap.keys().next().value
       if (oldestKey !== undefined) sessionMap.delete(oldestKey)
     }
-    this.recordedUsageSessions.add(sessionID)
+    setBounded(this.recordedUsageSessions, sessionID, true, MAX_TRACKED_SESSIONS)
   }
 
   /** 输入：会话 ID；输出：该会话自上次成功提交以来按模型分桶的用量列表（按首次出现顺序）。 */
