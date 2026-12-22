@@ -7,6 +7,13 @@
  */
 
 import { setBounded } from "../shared/bounded.ts"
+import {
+  EMPTY_USAGE_LEDGER,
+  addUsageLedgers,
+  isEmptyUsage,
+  subtractUsageLedgers,
+  type UsageLedger,
+} from "./usage-trailer.ts"
 
 const MAX_TRACKED_SESSIONS = 1024
 const MAX_MODEL_HISTORY_PER_SESSION = 32
@@ -54,6 +61,9 @@ export class AttributionTracker {
   private readonly models = new Map<string, SessionModel>()
   private readonly modelHistory = new Map<string, SessionModel[]>()
   private readonly subagents = new Map<string, SubagentDispatch[]>()
+  private readonly usage = new Map<string, UsageLedger>()
+  private readonly recordedUsageSessions = new Set<string>()
+  private readonly fallbackConsumed = new Map<string, UsageLedger>()
   private nextDispatchId = 1
 
   /** 输入：会话 ID + 模型；输出：无。预期：空 modelID 忽略；新记录缺 agent 时沿用旧 agent，并按 provider/model 去重追加到历史。 */
@@ -159,10 +169,61 @@ export class AttributionTracker {
     else this.subagents.set(parentSessionID, remaining)
   }
 
-  /** 输入：会话 ID；输出：无。预期：会话删除时清理它自己的模型与待署名表，不碰其他会话。 */
+  /**
+   * 输入：会话 ID + 本步用量增量（token 与美元花费）。
+   * 输出：无。预期：按会话隔离累加；空增量忽略。
+   */
+  recordUsage(sessionID: string, delta: Partial<UsageLedger>): void {
+    const next = addUsageLedgers(this.usage.get(sessionID) ?? EMPTY_USAGE_LEDGER, delta)
+    if (isEmptyUsage(next)) return
+    setBounded(this.usage, sessionID, next, MAX_TRACKED_SESSIONS)
+    this.recordedUsageSessions.add(sessionID)
+  }
+
+  /** 输入：会话 ID；输出：该会话自上次成功提交以来的累计用量快照。 */
+  getUsage(sessionID: string): UsageLedger {
+    return this.usage.get(sessionID) ?? EMPTY_USAGE_LEDGER
+  }
+
+  /** 输入：会话 ID；输出：是否曾收到过该会话的实时 step 用量事件。 */
+  hasRecordedUsage(sessionID: string): boolean {
+    return this.recordedUsageSessions.has(sessionID)
+  }
+
+  /**
+   * 输入：会话 ID + 来自 `session.get` 的会话总用量快照。
+   * 输出：扣除先前已通过兜底基线提交过的部分后的净增量。
+   */
+  computeFallbackUsage(sessionID: string, totalFromSession: UsageLedger): UsageLedger {
+    const consumed = this.fallbackConsumed.get(sessionID)
+    return consumed === undefined ? totalFromSession : subtractUsageLedgers(totalFromSession, consumed)
+  }
+
+  /**
+   * 输入：会话 ID + 本次成功提交所消耗的用量快照 + 是否来自 session.get 兜底。
+   * 输出：无。预期：只扣减快照部分，保留提交期间并发新增的用量。
+   */
+  consumeUsage(sessionID: string, consumed: UsageLedger, fromFallback = false): void {
+    if (isEmptyUsage(consumed)) return
+    if (fromFallback) {
+      const nextBase = addUsageLedgers(this.fallbackConsumed.get(sessionID) ?? EMPTY_USAGE_LEDGER, consumed)
+      setBounded(this.fallbackConsumed, sessionID, nextBase, MAX_TRACKED_SESSIONS)
+      return
+    }
+    const current = this.usage.get(sessionID)
+    if (current === undefined) return
+    const remaining = subtractUsageLedgers(current, consumed)
+    if (isEmptyUsage(remaining)) this.usage.delete(sessionID)
+    else this.usage.set(sessionID, remaining)
+  }
+
+  /** 输入：会话 ID；输出：无。预期：会话删除时清理它自己的模型、用量与待署名表，不碰其他会话。 */
   forget(sessionID: string): void {
     this.models.delete(sessionID)
     this.modelHistory.delete(sessionID)
     this.subagents.delete(sessionID)
+    this.usage.delete(sessionID)
+    this.recordedUsageSessions.delete(sessionID)
+    this.fallbackConsumed.delete(sessionID)
   }
 }

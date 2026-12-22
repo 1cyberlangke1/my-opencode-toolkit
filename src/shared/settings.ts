@@ -260,6 +260,10 @@ export function normalizeSettings(raw: unknown): Settings {
       ),
       mainTemplate: readNonEmptyString(commitAttribution["mainTemplate"], d.commitAttribution.mainTemplate),
       subagentTemplate: readNonEmptyString(commitAttribution["subagentTemplate"], d.commitAttribution.subagentTemplate),
+      showTokenUsage: readBoolean(commitAttribution["showTokenUsage"], d.commitAttribution.showTokenUsage),
+      showCost: readBoolean(commitAttribution["showCost"], d.commitAttribution.showCost),
+      costCurrency: readCurrencyCode(commitAttribution["costCurrency"], d.commitAttribution.costCurrency),
+      usageTemplate: readString(commitAttribution["usageTemplate"], d.commitAttribution.usageTemplate).trim(),
       defaultEmail: readString(commitAttribution["defaultEmail"], d.commitAttribution.defaultEmail).trim(),
       rules: normalizeCoauthorRules(commitAttribution["rules"], d.commitAttribution.rules),
     },
@@ -366,6 +370,16 @@ function readNonEmptyString(value: unknown, fallback: string): string {
   if (typeof value !== "string") return fallback
   const trimmed = value.trim()
   return trimmed.length > 0 ? trimmed : fallback
+}
+
+/**
+ * 输入：任意值 + 默认 3 位 ISO 币种代码。
+ * 输出：大写 3 位字母币种代码；非法值回退默认值。
+ */
+function readCurrencyCode(value: unknown, fallback: string): string {
+  if (typeof value !== "string") return fallback
+  const normalized = value.trim().toUpperCase()
+  return /^[A-Z]{3}$/.test(normalized) ? normalized : fallback
 }
 
 /**

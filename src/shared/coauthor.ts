@@ -20,6 +20,14 @@ export type CommitAttributionSettings = {
   readonly mainTemplate: string
   /** 子代理署名模板，默认 opencode-subagent-{model}。 */
   readonly subagentTemplate: string
+  /** 是否在提交前统计并注入 token 消耗（含输入、输出、缓存与子代理，独立开关，默认开启）。 */
+  readonly showTokenUsage: boolean
+  /** 是否在提交前统计并注入模型花费（支持多币种，独立开关，默认开启）。 */
+  readonly showCost: boolean
+  /** 花费显示币种（ISO 4217 3 位大写代码，默认 USD）。 */
+  readonly costCurrency: string
+  /** 用量/花费自定义 trailer 模板；留空表示使用内置多语言 i18n 模板。 */
+  readonly usageTemplate: string
   /** 所有规则都未命中时回落的邮箱；空字符串表示跳过该条 trailer。 */
   readonly defaultEmail: string
   /** 关键词 → 邮箱规则，按数组顺序首条命中。 */
@@ -32,6 +40,23 @@ export const DEFAULT_COAUTHOR_EMAIL = "370694233+opencode-chan[bot]@users.norepl
 export const DEFAULT_MAIN_TEMPLATE = "opencode-{model}"
 /** 默认子代理模板。 */
 export const DEFAULT_SUBAGENT_TEMPLATE = "opencode-subagent-{model}"
+/** 默认花费显示币种。 */
+export const DEFAULT_COST_CURRENCY = "USD"
+/** TUI 下拉选项内置的常见 ISO 4217 币种（配置文件同时接受任意 3 位字母 ISO 代码）。 */
+export const SUPPORTED_CURRENCIES = [
+  "USD",
+  "CNY",
+  "EUR",
+  "JPY",
+  "GBP",
+  "HKD",
+  "TWD",
+  "KRW",
+  "SGD",
+  "CAD",
+  "AUD",
+  "CHF",
+] as const
 
 /**
  * 内置常见模型身份的默认规则。
@@ -93,6 +118,10 @@ export const DEFAULT_COMMIT_ATTRIBUTION_SETTINGS: CommitAttributionSettings = {
   includeSwitchedModels: true,
   mainTemplate: DEFAULT_MAIN_TEMPLATE,
   subagentTemplate: DEFAULT_SUBAGENT_TEMPLATE,
+  showTokenUsage: true,
+  showCost: true,
+  costCurrency: "USD",
+  usageTemplate: "",
   defaultEmail: DEFAULT_COAUTHOR_EMAIL,
   rules: DEFAULT_COAUTHOR_RULES,
 }

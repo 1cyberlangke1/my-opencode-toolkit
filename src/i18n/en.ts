@@ -102,6 +102,13 @@ export const en: Messages = {
     commitAttributionRestored: "Defaults restored",
     commitAttributionMainTemplate: "Main agent template",
     commitAttributionSubagentTemplate: "Subagent template",
+    commitAttributionShowTokenUsage: "Show pre-commit token usage",
+    commitAttributionShowCost: "Show pre-commit model cost",
+    commitAttributionCostCurrency: "Cost currency",
+    commitAttributionUsageTemplate: "Usage trailer template",
+    commitAttributionUsageTemplateAuto: "Auto (i18n)",
+    commitAttributionUsageTemplateHint:
+      "Placeholders: {total_tokens} {input_tokens} {output_tokens} {reasoning_tokens} {cache_read_tokens} {cache_write_tokens} {cost} {currency} {subagent_count} {subagent_tokens} {subagent_cost} {models}",
     commitAttributionTemplateHint: "Placeholders: {model} {model_id} {model_slug} {provider} {agent} {subagent} ({{ }} escapes braces)",
     commitAttributionDefaultEmail: "Default email",
     commitAttributionRules: "Keyword email rules (order = priority)",
@@ -377,5 +384,31 @@ export const en: Messages = {
     summaryStats: (files: number, lines: number, tokens: string) => `${String(files)} files · active ${String(lines)}L · ${tokens}`,
     footerHint: "↑↓ Move  e Edit  n Create  o Open External  PgUp/PgDn Scroll  / Search  r Refresh  Esc Close",
     footerHintEditing: "Editing  Ctrl+S Save to disk  Esc Cancel edit",
+  },
+  commitUsage: {
+    format(input) {
+      const parts: string[] = []
+      if (input.showTokens) {
+        const detail: string[] = [`in ${input.inputTokens}`, `out ${input.outputTokens}`]
+        if (input.reasoningTokens !== undefined) detail.push(`reason ${input.reasoningTokens}`)
+        if (input.hasCache) detail.push(`cache r:${input.cacheReadTokens}/w:${input.cacheWriteTokens}`)
+        let tokenPart = `${input.totalTokens} tokens (${detail.join(", ")}`
+        if (input.subagentCount > 0) {
+          const label = input.subagentCount === 1 ? "subagent" : "subagents"
+          tokenPart += `; incl. ${String(input.subagentCount)} ${label}: ${input.subagentTokens}`
+        }
+        tokenPart += ")"
+        parts.push(tokenPart)
+      }
+      if (input.showCost) {
+        if (!input.showTokens && input.subagentCount > 0) {
+          const label = input.subagentCount === 1 ? "subagent" : "subagents"
+          parts.push(`${input.cost} (incl. ${String(input.subagentCount)} ${label}: ${input.subagentCost})`)
+        } else {
+          parts.push(input.cost)
+        }
+      }
+      return parts.join(", ")
+    },
   },
 }

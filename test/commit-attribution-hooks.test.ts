@@ -537,7 +537,12 @@ describe("commit-attribution 钩子集成", () => {
     await noMain.attribution.dispose()
 
     const noSubagent = await makeHarness({
-      settings: { ...DEFAULT_COMMIT_ATTRIBUTION_SETTINGS, subagentEnabled: false },
+      settings: {
+        ...DEFAULT_COMMIT_ATTRIBUTION_SETTINGS,
+        subagentEnabled: false,
+        showTokenUsage: false,
+        showCost: false,
+      },
       sessions: { [CHILD]: { parentID: MAIN, agent: "explore" } },
     })
     requestModel(noSubagent, MAIN, "build", "deepseek-v4")

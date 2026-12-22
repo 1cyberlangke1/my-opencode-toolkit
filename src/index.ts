@@ -1,6 +1,7 @@
 import { Plugin } from "@opencode/plugin"
 
 import { createCommitAttribution } from "./commit-attribution/index.ts"
+import { extractUsageDeltaFromStepData } from "./commit-attribution/usage-trailer.ts"
 import { createSessionRoles } from "./shared/session-role.ts"
 import { createNotifier } from "./notification/index.ts"
 import { ProviderService } from "./provider/service.ts"
@@ -160,6 +161,7 @@ export default Plugin.define({
     const commitAttribution = await createCommitAttribution({
       ctx,
       readSettings: async () => commitAttributionSettingsFor(await loadSettings(ctx)),
+      readLang: async () => (await loadSettings(ctx)).lang,
     })
 
     // 子代理模型白名单守卫：默认关闭；开启后在 prompt 边界按需追加尾部策略声明，并在 execute.before 硬校验 subagent 模型。
@@ -234,7 +236,12 @@ export default Plugin.define({
         const sessionID = readEventSessionID(event)
         if (sessionID === undefined) return
         if (event.type === "session.step.ended" || event.type === "session.step.failed") {
-          const step = tokenParts(readEventData(event)?.["tokens"])
+          const data = readEventData(event)
+          const usageDelta = extractUsageDeltaFromStepData(data)
+          if (usageDelta !== undefined) {
+            commitAttribution.recordUsage(sessionID, usageDelta)
+          }
+          const step = tokenParts(data?.["tokens"])
           // step.failed 只有部分失败带 tokens；没有就跳过，避免写一条空记录。
           if (event.type === "session.step.failed" && step.input === 0 && step.output === 0) return
           await stats.recordStep(sessionID, step)

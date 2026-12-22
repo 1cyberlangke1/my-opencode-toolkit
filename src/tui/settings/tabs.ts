@@ -12,7 +12,7 @@
 
 import type { Messages } from "../../i18n/index.ts"
 import type { CustomProviderConfig } from "../../provider/types.ts"
-import type { CoauthorRule } from "../../shared/coauthor.ts"
+import { SUPPORTED_CURRENCIES, type CoauthorRule } from "../../shared/coauthor.ts"
 import type { Lang, Settings, TimeTriggerMode } from "../../shared/settings.ts"
 import { isValidTimezone } from "../../time/index.ts"
 import { formatIntervalSeconds, parseIntervalSeconds } from "../format.ts"
@@ -270,9 +270,50 @@ export function buildSettingsTabs(input: BuildToolkitTabsInput): readonly Settin
       validate: nonEmpty,
     }),
     "commitAttribution.subagentTemplate": textRow("commitAttribution", "subagentTemplate", copy.menu.commitAttributionSubagentTemplate, {
-      ...child(attrOff, true),
+      ...child(attrOff),
       validate: nonEmpty,
     }),
+    "commitAttribution.showTokenUsage": toggleRow(
+      "commitAttribution",
+      "showTokenUsage",
+      copy.menu.commitAttributionShowTokenUsage,
+      child(attrOff),
+    ),
+    "commitAttribution.showCost": toggleRow(
+      "commitAttribution",
+      "showCost",
+      copy.menu.commitAttributionShowCost,
+      child(attrOff),
+    ),
+    "commitAttribution.costCurrency": {
+      kind: "select",
+      id: "commitAttribution.costCurrency",
+      label: copy.menu.commitAttributionCostCurrency,
+      ...child(attrOff || !settings.commitAttribution.showCost),
+      value: settings.commitAttribution.costCurrency,
+      display: settings.commitAttribution.costCurrency,
+      options: (
+        SUPPORTED_CURRENCIES.includes(
+          settings.commitAttribution.costCurrency as (typeof SUPPORTED_CURRENCIES)[number],
+        )
+          ? SUPPORTED_CURRENCIES
+          : [settings.commitAttribution.costCurrency, ...SUPPORTED_CURRENCIES]
+      ).map((code) => ({ value: code, label: code })),
+      onChange: (next) => updateSection("commitAttribution", { costCurrency: next }),
+    },
+    "commitAttribution.usageTemplate": textRow(
+      "commitAttribution",
+      "usageTemplate",
+      copy.menu.commitAttributionUsageTemplate,
+      {
+        ...child(attrOff || (!settings.commitAttribution.showTokenUsage && !settings.commitAttribution.showCost), true),
+        display:
+          settings.commitAttribution.usageTemplate.length > 0
+            ? settings.commitAttribution.usageTemplate
+            : copy.menu.commitAttributionUsageTemplateAuto,
+        placeholder: "{total_tokens} tokens, {cost}",
+      },
+    ),
     "commitAttribution.rules": {
       kind: "action",
       id: "commitAttribution.rules",
@@ -421,6 +462,19 @@ export function buildSettingsTabs(input: BuildToolkitTabsInput): readonly Settin
           text: copy.menu.commitAttributionTemplateHint,
           indent: 1,
           dimmed: !settings.commitAttribution.enabled,
+        },
+        rowByPath["commitAttribution.showTokenUsage"],
+        rowByPath["commitAttribution.showCost"],
+        rowByPath["commitAttribution.costCurrency"],
+        rowByPath["commitAttribution.usageTemplate"],
+        {
+          kind: "note",
+          id: "note-commit-usage-template-hint",
+          text: copy.menu.commitAttributionUsageTemplateHint,
+          indent: 1,
+          dimmed:
+            !settings.commitAttribution.enabled ||
+            (!settings.commitAttribution.showTokenUsage && !settings.commitAttribution.showCost),
         },
         { kind: "header", id: "header-rules", label: copy.menu.commitAttributionRules },
         ...ruleRows,

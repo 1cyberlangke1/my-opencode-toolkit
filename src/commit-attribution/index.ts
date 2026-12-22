@@ -7,6 +7,8 @@ import {
 } from "../shared/coauthor.ts"
 import { setBounded } from "../shared/bounded.ts"
 import { asRecord, firstNonEmptyString } from "../shared/json.ts"
+import type { Lang } from "../shared/settings.ts"
+import { resolveExchangeRate, type ExchangeRateResolution } from "./currency.ts"
 
 const MAX_PENDING_CALLS = 512
 import { rewriteGitCommitCommand } from "./git-command.ts"
@@ -17,6 +19,16 @@ import {
   type SessionModel,
   type SubagentDispatch,
 } from "./tracker.ts"
+import {
+  EMPTY_USAGE_LEDGER,
+  addUsageLedgers,
+  buildUsageTrailer,
+  extractUsageFromSessionRecord,
+  isEmptyUsage,
+  totalTokenCount,
+  type CommitUsageSummary,
+  type UsageLedger,
+} from "./usage-trailer.ts"
 
 /** V2 model.request 钩子事件（只关心 primary 请求）。 */
 export type ModelRequestEvent = {
@@ -53,7 +65,9 @@ export type ToolAfterEvent = {
 /** 提交署名功能句柄。 */
 export type CommitAttribution = {
   readonly tracker: AttributionTracker
-  /** 输入：会话 ID；输出：无。预期：清理该会话的模型与待署名子代理，不碰其他会话。 */
+  /** 输入：会话 ID + 本步用量增量；输出：无。预期：在 step.ended/step.failed 时累计提交前消耗。 */
+  recordUsage(sessionID: string, delta: Partial<UsageLedger>): void
+  /** 输入：会话 ID；输出：无。预期：清理该会话的模型、用量与待署名子代理，不碰其他会话。 */
   forget(sessionID: string): void
   dispose(): Promise<void>
 }
@@ -63,6 +77,7 @@ type SessionInfo = {
   readonly parentID?: string
   readonly agent?: string
   readonly model?: { readonly id: string; readonly providerID: string }
+  readonly usage?: UsageLedger
 }
 
 /** 派发子代理的待完成调用记录。 */
@@ -71,27 +86,48 @@ type PendingSubagentCall = {
   readonly dispatchID: number
 }
 
-/** 已被改写的提交调用记录；成功后用它精确清理本次包含的子代理与模型历史。 */
+/** 本次提交计入的单会话用量扣减条目。 */
+type UsageConsumptionEntry = {
+  readonly sessionID: string
+  readonly consumed: UsageLedger
+  readonly fromFallback: boolean
+}
+
+/** 已被改写的提交调用记录；成功后用它精确清理本次包含的子代理、模型历史与用量账本。 */
 type PendingCommitCall = {
   readonly sessionID: string
   readonly dispatchIDs: readonly number[]
   readonly modelKeys: readonly string[]
+  readonly usageConsumptions: readonly UsageConsumptionEntry[]
 }
 
 /**
- * 输入：插件上下文 + 设置读取函数 + 可选追踪器。
+ * 输入：插件上下文 + 设置读取函数 + 可选语言读取/汇率解析/追踪器。
  * 输出：注册好 model.request / execute.before / execute.after 钩子的句柄。
- * 预期：所有追踪按 sessionID 隔离；任何设置读取或会话查询失败都 fail-open 不影响工具执行。
+ * 预期：所有追踪按 sessionID 隔离；任何设置读取、汇率拉取或会话查询失败都 fail-open 不影响工具执行。
  */
 export async function createCommitAttribution(args: {
   readonly ctx: Plugin.Context
   readonly readSettings: () => Promise<CommitAttributionSettings>
+  readonly readLang?: () => Promise<Lang>
+  readonly resolveRate?: (currency: string) => Promise<ExchangeRateResolution>
   readonly tracker?: AttributionTracker
 }): Promise<CommitAttribution> {
   const { ctx } = args
   const tracker = args.tracker ?? new AttributionTracker()
+  const resolveRate = args.resolveRate ?? ((currency: string) => resolveExchangeRate(currency))
   const pendingSubagentCalls = new Map<string, PendingSubagentCall>()
   const pendingCommits = new Map<string, PendingCommitCall>()
+
+  /** 输入：无；输出：当前语言设置，读取失败回落 auto。 */
+  const readLangSafe = async (): Promise<Lang> => {
+    if (args.readLang === undefined) return "auto"
+    try {
+      return await args.readLang()
+    } catch {
+      return "auto"
+    }
+  }
 
   /** 输入：会话 ID + 工具调用 ID；输出：复合键。预期：不同会话使用相同 callID 也不会互相覆盖。 */
   const callKey = (sessionID: string, callID: string): string => `${sessionID}\u0000${callID}`
@@ -132,7 +168,11 @@ export async function createCommitAttribution(args: {
     const modelOverride = firstNonEmptyString(input["model"])
 
     const settings = await readSettingsSafe()
-    if (settings === undefined || !settings.enabled || !settings.subagentEnabled) return
+    const needsSubagentTracking =
+      settings !== undefined &&
+      settings.enabled &&
+      (settings.subagentEnabled || settings.showTokenUsage || settings.showCost)
+    if (!needsSubagentTracking) return
 
     const dispatchID = tracker.recordSubagent(event.sessionID, {
       agent,
@@ -188,9 +228,17 @@ export async function createCommitAttribution(args: {
     const pending = tracker.pendingSubagents(event.sessionID)
     const subagentContexts: CoauthorContext[] = []
     const attributedDispatchIDs: number[] = []
+    const childSessionInfoCache = new Map<string, SessionInfo | undefined>()
+    const getChildInfo = async (childSessionID: string): Promise<SessionInfo | undefined> => {
+      if (childSessionInfoCache.has(childSessionID)) return childSessionInfoCache.get(childSessionID)
+      const info = await readSessionInfo(ctx, childSessionID)
+      childSessionInfoCache.set(childSessionID, info)
+      return info
+    }
+
     if (settings.subagentEnabled) {
       for (const entry of pending) {
-        const resolved = await resolveSubagentModel(ctx, tracker, entry, mainModel)
+        const resolved = await resolveSubagentModel(ctx, tracker, entry, mainModel, getChildInfo)
         if (resolved === undefined) continue
         attributedDispatchIDs.push(entry.id)
         subagentContexts.push({
@@ -205,21 +253,62 @@ export async function createCommitAttribution(args: {
     const effectiveSettings: CommitAttributionSettings = isSubagent
       ? { ...settings, mainTemplate: settings.subagentTemplate }
       : settings
-    const trailers = buildCoauthorTrailers(effectiveSettings, mainContext, subagentContexts, switchedMainContexts)
+    const coauthorTrailers = buildCoauthorTrailers(
+      effectiveSettings,
+      mainContext,
+      subagentContexts,
+      switchedMainContexts,
+    )
+
+    const usageConsumptions: UsageConsumptionEntry[] = []
+    const usageDispatchIDs: number[] = []
+    let usageTrailer: string | undefined
+    if (settings.showTokenUsage || settings.showCost) {
+      const collected = await collectCommitUsage({
+        tracker,
+        sessionID: event.sessionID,
+        sessionInfo,
+        pendingSubagents: pending,
+        getChildInfo,
+        models: collectDistinctModelNames(mainContext, switchedMainContexts, subagentContexts),
+      })
+      usageConsumptions.push(...collected.consumptions)
+      usageDispatchIDs.push(...collected.dispatchIDs)
+      if (!isEmptyUsage(collected.summary)) {
+        const [lang, exchange] = await Promise.all([
+          readLangSafe(),
+          settings.showCost
+            ? resolveRate(settings.costCurrency).catch(
+                (): ExchangeRateResolution => ({ currency: "USD", rate: 1, fallbackToUsd: true }),
+              )
+            : Promise.resolve<ExchangeRateResolution>({ currency: "USD", rate: 1, fallbackToUsd: false }),
+        ])
+        usageTrailer = buildUsageTrailer({
+          settings,
+          summary: collected.summary,
+          lang,
+          exchange,
+        })
+      }
+    }
+
+    const trailers = usageTrailer === undefined ? coauthorTrailers : [...coauthorTrailers, usageTrailer]
     if (trailers.length === 0) return
 
     const rewritten = rewriteGitCommitCommand(command, trailers)
     if (!rewritten.changed) return
 
     replaceCommand(event, input, rewritten.command)
-    if (attributedDispatchIDs.length > 0 || attributedModelKeys.length > 0) {
+    const allDispatchIDs = [...new Set([...attributedDispatchIDs, ...usageDispatchIDs])]
+    if (allDispatchIDs.length > 0 || attributedModelKeys.length > 0 || usageConsumptions.length > 0) {
       setBounded(
         pendingCommits,
         callKey(event.sessionID, event.id),
         {
           sessionID: event.sessionID,
-          dispatchIDs: attributedDispatchIDs,
+          dispatchIDs: allDispatchIDs,
           modelKeys: attributedModelKeys,
+          usageConsumptions,
         },
         MAX_PENDING_CALLS,
       )
@@ -259,6 +348,9 @@ export async function createCommitAttribution(args: {
       if (event.status === "completed") {
         tracker.removeSubagents(commitCall.sessionID, commitCall.dispatchIDs)
         tracker.removeModels(commitCall.sessionID, commitCall.modelKeys)
+        for (const item of commitCall.usageConsumptions) {
+          tracker.consumeUsage(item.sessionID, item.consumed, item.fromFallback)
+        }
       }
     }
   }
@@ -284,6 +376,9 @@ export async function createCommitAttribution(args: {
 
   return {
     tracker,
+    recordUsage(sessionID, delta) {
+      tracker.recordUsage(sessionID, delta)
+    },
     forget,
     async dispose() {
       await Promise.all([modelRegistration.dispose(), beforeRegistration.dispose(), afterRegistration.dispose()])
@@ -329,12 +424,14 @@ async function readSessionInfo(ctx: Plugin.Context, sessionID: string): Promise<
     const agent = stringField(record, "agent")
     const modelRecord = asRecord(record["model"])
     const id = stringField(modelRecord, "id") ?? stringField(modelRecord, "modelID")
+    const usage = extractUsageFromSessionRecord(record)
     return {
       ...(parentID === undefined ? {} : { parentID }),
       ...(agent === undefined ? {} : { agent }),
       ...(id !== undefined && id.trim().length > 0
         ? { model: { id, providerID: stringField(modelRecord, "providerID") ?? "" } }
         : {}),
+      ...(usage === undefined ? {} : { usage }),
     }
   } catch {
     return undefined
@@ -360,10 +457,15 @@ async function resolveSubagentModel(
   tracker: AttributionTracker,
   entry: SubagentDispatch,
   parentModel: SessionModel | undefined,
+  getChildInfo?: (childSessionID: string) => Promise<SessionInfo | undefined>,
 ): Promise<SessionModel | undefined> {
   let resolved = entry.childSessionID === undefined ? undefined : tracker.getModel(entry.childSessionID)
   if (resolved === undefined && entry.childSessionID !== undefined) {
-    resolved = sessionModelFromInfo(await readSessionInfo(ctx, entry.childSessionID))
+    const info =
+      getChildInfo !== undefined
+        ? await getChildInfo(entry.childSessionID)
+        : await readSessionInfo(ctx, entry.childSessionID)
+    resolved = sessionModelFromInfo(info)
   }
   if (resolved === undefined && entry.modelOverride !== undefined) {
     const parsed = parseModelOverride(entry.modelOverride)
@@ -376,6 +478,108 @@ async function resolveSubagentModel(
     }
   }
   return resolved ?? (parentModel === undefined ? undefined : { ...parentModel, agent: entry.agent })
+}
+
+/** 收集参与本次提交的去重模型名列表（供自定义模板 `{models}` 占位符使用）。 */
+function collectDistinctModelNames(
+  main: CoauthorContext | undefined,
+  switchedMains: readonly CoauthorContext[],
+  subagents: readonly CoauthorContext[],
+): readonly string[] {
+  const seen = new Set<string>()
+  const names: string[] = []
+  const add = (modelID: string | undefined): void => {
+    if (modelID === undefined) return
+    const slash = modelID.lastIndexOf("/")
+    const base = (slash >= 0 ? modelID.slice(slash + 1) : modelID).trim()
+    if (base.length === 0 || seen.has(base)) return
+    seen.add(base)
+    names.push(base)
+  }
+  for (const m of switchedMains) add(m.modelID)
+  add(main?.modelID)
+  for (const s of subagents) add(s.modelID)
+  return names
+}
+
+/**
+ * 汇总主会话与所有待署名子代理自上次成功提交以来的 token 消耗与美元花费。
+ * 预期：优先使用 tracker 实时增量；未收到实时事件时以 `session.get` 扣除已提交基线兜底；
+ *       同一 childSessionID 只统计一次，避免重复累加。
+ */
+async function collectCommitUsage(args: {
+  readonly tracker: AttributionTracker
+  readonly sessionID: string
+  readonly sessionInfo: SessionInfo | undefined
+  readonly pendingSubagents: readonly SubagentDispatch[]
+  readonly getChildInfo: (childSessionID: string) => Promise<SessionInfo | undefined>
+  readonly models: readonly string[]
+}): Promise<{
+  readonly summary: CommitUsageSummary
+  readonly consumptions: readonly UsageConsumptionEntry[]
+  readonly dispatchIDs: readonly number[]
+}> {
+  const { tracker, sessionID, sessionInfo, pendingSubagents, getChildInfo, models } = args
+  const consumptions: UsageConsumptionEntry[] = []
+  const dispatchIDs: number[] = []
+
+  let total: UsageLedger = EMPTY_USAGE_LEDGER
+  const mainTracked = tracker.getUsage(sessionID)
+  if (tracker.hasRecordedUsage(sessionID)) {
+    if (!isEmptyUsage(mainTracked)) {
+      total = addUsageLedgers(total, mainTracked)
+      consumptions.push({ sessionID, consumed: mainTracked, fromFallback: false })
+    }
+  } else if (sessionInfo?.usage !== undefined) {
+    const delta = tracker.computeFallbackUsage(sessionID, sessionInfo.usage)
+    if (!isEmptyUsage(delta)) {
+      total = addUsageLedgers(total, delta)
+      consumptions.push({ sessionID, consumed: delta, fromFallback: true })
+    }
+  }
+
+  let subagentCount = 0
+  let subagentTokens = 0
+  let subagentCostUsd = 0
+  const seenChildSessions = new Set<string>()
+
+  for (const entry of pendingSubagents) {
+    const childID = entry.childSessionID
+    if (childID === undefined || childID === sessionID || seenChildSessions.has(childID)) continue
+    seenChildSessions.add(childID)
+
+    let childUsage: UsageLedger = EMPTY_USAGE_LEDGER
+    let fromFallback = false
+    if (tracker.hasRecordedUsage(childID)) {
+      childUsage = tracker.getUsage(childID)
+    } else {
+      const childInfo = await getChildInfo(childID)
+      if (childInfo?.usage !== undefined) {
+        childUsage = tracker.computeFallbackUsage(childID, childInfo.usage)
+        fromFallback = true
+      }
+    }
+
+    if (isEmptyUsage(childUsage)) continue
+    subagentCount += 1
+    subagentTokens += totalTokenCount(childUsage)
+    subagentCostUsd += childUsage.costUsd
+    total = addUsageLedgers(total, childUsage)
+    consumptions.push({ sessionID: childID, consumed: childUsage, fromFallback })
+    dispatchIDs.push(entry.id)
+  }
+
+  return {
+    summary: {
+      ...total,
+      subagentCount,
+      subagentTokens,
+      subagentCostUsd,
+      models,
+    },
+    consumptions,
+    dispatchIDs,
+  }
 }
 
 /** 输入：execute.after 的 result；输出：子会话 ID 或 undefined。预期：兼容 sessionID/sessionId/session_id。 */

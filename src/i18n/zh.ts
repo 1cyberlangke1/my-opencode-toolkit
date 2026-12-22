@@ -102,6 +102,13 @@ export const zh: Messages = {
     commitAttributionRestored: "已还原为默认值",
     commitAttributionMainTemplate: "主代理模板",
     commitAttributionSubagentTemplate: "子代理模板",
+    commitAttributionShowTokenUsage: "显示提交前 Token 消耗",
+    commitAttributionShowCost: "显示提交前模型花费",
+    commitAttributionCostCurrency: "花费显示币种",
+    commitAttributionUsageTemplate: "用量/花费自定义模板",
+    commitAttributionUsageTemplateAuto: "自动（跟随界面语言）",
+    commitAttributionUsageTemplateHint:
+      "可用占位符：{total_tokens} {input_tokens} {output_tokens} {reasoning_tokens} {cache_read_tokens} {cache_write_tokens} {cost} {currency} {subagent_count} {subagent_tokens} {subagent_cost} {models}",
     commitAttributionTemplateHint: "可用占位符：{model} {model_id} {model_slug} {provider} {agent} {subagent}（{{ }} 转义花括号）",
     commitAttributionDefaultEmail: "默认邮箱",
     commitAttributionRules: "关键词邮箱规则（顺序即优先级）",
@@ -377,5 +384,29 @@ export const zh: Messages = {
     summaryStats: (files: number, lines: number, tokens: string) => `${String(files)} 份文件 · 生效 ${String(lines)} 行 · ${tokens}`,
     footerHint: "↑↓ 切换  e 编辑  n 新建  o 外部打开  PgUp/PgDn 滚动  / 搜索  r 刷新  Esc 关闭",
     footerHintEditing: "正在编辑  Ctrl+S 保存到磁盘  Esc 取消编辑",
+  },
+  commitUsage: {
+    format(input) {
+      const parts: string[] = []
+      if (input.showTokens) {
+        const detail: string[] = [`输入 ${input.inputTokens}`, `输出 ${input.outputTokens}`]
+        if (input.reasoningTokens !== undefined) detail.push(`推理 ${input.reasoningTokens}`)
+        if (input.hasCache) detail.push(`缓存 读${input.cacheReadTokens}/写${input.cacheWriteTokens}`)
+        let tokenPart = `${input.totalTokens} tokens（${detail.join("、")}`
+        if (input.subagentCount > 0) {
+          tokenPart += `；含 ${String(input.subagentCount)} 个子代理 ${input.subagentTokens}`
+        }
+        tokenPart += "）"
+        parts.push(tokenPart)
+      }
+      if (input.showCost) {
+        if (!input.showTokens && input.subagentCount > 0) {
+          parts.push(`${input.cost}（含 ${String(input.subagentCount)} 个子代理 ${input.subagentCost}）`)
+        } else {
+          parts.push(input.cost)
+        }
+      }
+      return parts.join("，")
+    },
   },
 }

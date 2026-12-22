@@ -14,6 +14,9 @@ importers:
       jsonc-parser:
         specifier: ^3.3.1
         version: 3.3.1
+      live-currency-rates:
+        specifier: ^1.1.14
+        version: 1.1.14
     devDependencies:
       '@eslint/js':
         specifier: ^10.0.1
@@ -1771,6 +1774,10 @@ packages:
   lightningcss@1.33.0:
     resolution: {integrity: sha512-WkUDrojuJs0xkgGf2udWxa3yGBRxPtxUkB79i6aCZLRgc7PM8fZe9TosfPDcvEpQZbuFASnHYmRLBLUbmLOIIA==}
     engines: {node: '>= 12.0.0'}
+
+  live-currency-rates@1.1.14:
+    resolution: {integrity: sha512-EUCAgPJ5TRippyopTrNCW+0lBFJ2voNvn/1bejtIrpauiNJNuQTkcKJon9QVKvcYwwrC2Y4e1+HGr9lThyzGZw==}
+    engines: {node: '>=18'}
 
   locate-path@3.0.0:
     resolution: {integrity: sha512-7AO748wWnIhNqAuaty2ZWHkQHRSNfPVIsPIfwEOWO22AmaoVrWavlOcMR5nzTLNYvp36X220/maaRsrec1G65A==}
@@ -4366,6 +4373,8 @@ snapshots:
       lightningcss-linux-x64-musl: 1.33.0
       lightningcss-win32-arm64-msvc: 1.33.0
       lightningcss-win32-x64-msvc: 1.33.0
+
+  live-currency-rates@1.1.14: {}
 
   locate-path@3.0.0:
     dependencies:

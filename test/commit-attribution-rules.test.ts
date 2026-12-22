@@ -289,6 +289,10 @@ describe("commitAttribution 设置归一化", () => {
       includeSwitchedModels: true,
       mainTemplate: "bot-{model}",
       subagentTemplate: "sub-{model}",
+      showTokenUsage: true,
+      showCost: true,
+      costCurrency: "USD",
+      usageTemplate: "",
       defaultEmail: "fallback@example.com",
       rules: [{ keywords: ["DeepSeek"], email: "d@example.com" }],
     })

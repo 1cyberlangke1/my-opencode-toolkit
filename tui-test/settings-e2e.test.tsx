@@ -267,7 +267,7 @@ describe("SettingsPanel 单窗设置中心 E2E", () => {
   test("共同提交页超长邮箱单行截断，不挤换行、不把标签劈成两行", async () => {
     const { app } = await mountToolkitSettings({
       width: 84,
-      height: 28,
+      height: 38,
       lang: "zh",
       initialTabId: "commitAttribution",
     })

@@ -172,4 +172,40 @@ describe("buildSettingsTabs (single-window two-pane)", () => {
     expect(ids).toContain("provider-deepseek")
     expect(ids).toContain("provider-add")
   })
+
+  test("共同提交分页：token 与花费独立开关、币种选择与自定义模板", async () => {
+    const h = makeTabsHarness(DEFAULT_SETTINGS, "zh")
+    const tokenRow = h.findRow("commitAttribution.showTokenUsage")
+    expect(tokenRow.kind).toBe("toggle")
+    if (tokenRow.kind === "toggle") {
+      expect(tokenRow.value).toBe(true)
+      await tokenRow.onToggle()
+      expect(h.getCurrent().commitAttribution.showTokenUsage).toBe(false)
+      expect(h.getCurrent().commitAttribution.showCost).toBe(true)
+    }
+
+    const currencyRow = h.findRow("commitAttribution.costCurrency")
+    expect(currencyRow.kind).toBe("select")
+    if (currencyRow.kind === "select") {
+      expect(currencyRow.dimmed).toBe(false)
+      await currencyRow.onChange("CNY")
+      expect(h.getCurrent().commitAttribution.costCurrency).toBe("CNY")
+    }
+
+    const costRow = h.findRow("commitAttribution.showCost")
+    if (costRow.kind === "toggle") {
+      await costRow.onToggle()
+      expect(h.getCurrent().commitAttribution.showCost).toBe(false)
+    }
+    const dimmedCurrency = h.findRow("commitAttribution.costCurrency")
+    expect(dimmedCurrency.dimmed).toBe(true)
+
+    const tplRow = h.findRow("commitAttribution.usageTemplate")
+    expect(tplRow.kind).toBe("text")
+    if (tplRow.kind === "text") {
+      expect(tplRow.dimmed).toBe(true)
+      await tplRow.onCommit("{total_tokens} tokens / {cost}")
+      expect(h.getCurrent().commitAttribution.usageTemplate).toBe("{total_tokens} tokens / {cost}")
+    }
+  })
 })

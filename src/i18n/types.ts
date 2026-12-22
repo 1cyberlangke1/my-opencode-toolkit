@@ -113,6 +113,12 @@ export type Messages = {
     readonly commitAttributionRestored: string
     readonly commitAttributionMainTemplate: string
     readonly commitAttributionSubagentTemplate: string
+    readonly commitAttributionShowTokenUsage: string
+    readonly commitAttributionShowCost: string
+    readonly commitAttributionCostCurrency: string
+    readonly commitAttributionUsageTemplate: string
+    readonly commitAttributionUsageTemplateAuto: string
+    readonly commitAttributionUsageTemplateHint: string
     readonly commitAttributionTemplateHint: string
     readonly commitAttributionDefaultEmail: string
     readonly commitAttributionRules: string
@@ -395,5 +401,23 @@ export type Messages = {
     readonly summaryStats: (files: number, lines: number, tokens: string) => string
     readonly footerHint: string
     readonly footerHintEditing: string
+  }
+  /** 提交前模型 Token 消耗与花费的内置多语言格式化。 */
+  readonly commitUsage: {
+    readonly format: (input: {
+      readonly showTokens: boolean
+      readonly showCost: boolean
+      readonly totalTokens: string
+      readonly inputTokens: string
+      readonly outputTokens: string
+      readonly reasoningTokens?: string
+      readonly cacheReadTokens: string
+      readonly cacheWriteTokens: string
+      readonly hasCache: boolean
+      readonly subagentCount: number
+      readonly subagentTokens: string
+      readonly cost: string
+      readonly subagentCost: string
+    }) => string
   }
 }
