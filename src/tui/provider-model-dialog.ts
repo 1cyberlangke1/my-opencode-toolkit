@@ -124,12 +124,13 @@ async function editSingleModelDialog(
 ): Promise<void> {
   const { context, client, copy, rpcOptions } = opts
   let current: CustomModelConfig = { ...initialModel }
-  const apply = async (patch: Partial<CustomModelConfig>): Promise<void> => {
+  const apply = async (patch: Partial<CustomModelConfig>): Promise<boolean> => {
     const prev = current
     const next = { ...current, ...patch }
     current = next
     const ok = await onUpdate(next)
     if (!ok) current = prev
+    return ok
   }
 
   for (;;) {
@@ -191,15 +192,15 @@ async function editSingleModelDialog(
     } else if (choice === "rematch") {
       try {
         const { model } = await client.providerModelMatch({ modelID: current.id }, rpcOptions())
-        await apply({ name: model.name, limit: model.limit, capabilities: model.capabilities })
-        context.ui.toast.show({ message: text.provider.refetchSuccess(1), variant: "success" })
+        if (await apply({ name: model.name, limit: model.limit, capabilities: model.capabilities })) {
+          context.ui.toast.show({ message: text.provider.refetchSuccess(1), variant: "success" })
+        }
       } catch (err) {
         const msg = err instanceof Error ? err.message : text.provider.unknownError
         context.ui.toast.show({ message: `${text.provider.refetchFailed}: ${msg}`, variant: "error" })
       }
     } else if (choice === "delete") {
-      await onDelete()
-      return
+      if (await onDelete()) return
     }
   }
 }

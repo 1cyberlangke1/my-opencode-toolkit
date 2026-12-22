@@ -192,8 +192,8 @@ export async function saveCustomProvider(
         existingModel !== undefined && isRecord(existingModel["capabilities"]) ? existingModel["capabilities"] : {}
       const nextLimit = {
         ...existingLimit,
-        context: m.limit?.context ?? FALLBACK_LIMIT.context,
-        output: m.limit?.output ?? FALLBACK_LIMIT.output,
+        context: positiveNumber(m.limit?.context, FALLBACK_LIMIT.context),
+        output: positiveNumber(m.limit?.output, FALLBACK_LIMIT.output),
       }
       const nextCaps = {
         ...existingCaps,

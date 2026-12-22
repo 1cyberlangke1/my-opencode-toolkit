@@ -82,6 +82,7 @@ export async function openSessionMenu(opts: SessionMenuOptions): Promise<void> {
       hint: text.menu.footerHintEditing,
     })
 
+  let dialogOpen = false
   try {
     for (;;) {
       const text = copy()
@@ -91,6 +92,10 @@ export async function openSessionMenu(opts: SessionMenuOptions): Promise<void> {
 
       const listed = await client.sessionsList({ includeArchived: true }, rpcOptions())
       if (!listed.ok) {
+        if (dialogOpen) {
+          context.ui.dialog.clear()
+          dialogOpen = false
+        }
         toast(listed.error ?? text.panel.error, "error")
         return
       }
@@ -124,7 +129,11 @@ export async function openSessionMenu(opts: SessionMenuOptions): Promise<void> {
         hint: text.menu.footerHintPicker,
       })
 
-      if (choice === undefined) return
+      if (choice === undefined) {
+        dialogOpen = false
+        return
+      }
+      dialogOpen = true
 
       if (choice === PRUNE_ACTION_VALUE) {
         const preview = await client.sessionsPrune(
@@ -149,18 +158,20 @@ export async function openSessionMenu(opts: SessionMenuOptions): Promise<void> {
           text.sessions.pruneRunning(0, preview.matchedCount),
           0,
         )
-        const offProgress = client.events.on("sessionsPruneProgress", (event) => {
-          const { done, total } = event.data
-          progress.update(text.sessions.pruneRunning(done, total), total > 0 ? done / total : 1)
-        })
+        dialogOpen = false
+        let offProgress: (() => void) | undefined
         let result
         try {
+          offProgress = client.events.on("sessionsPruneProgress", (event) => {
+            const { done, total } = event.data
+            progress.update(text.sessions.pruneRunning(done, total), total > 0 ? done / total : 1)
+          })
           result = await client.sessionsPrune(
             { retentionDays, dryRun: false, excludeSessionIDs },
             rpcOptions(),
           )
         } finally {
-          offProgress()
+          offProgress?.()
           progress.close()
         }
         toast(
@@ -196,6 +207,9 @@ export async function openSessionMenu(opts: SessionMenuOptions): Promise<void> {
       )
     }
   } catch (error) {
+    if (dialogOpen) {
+      context.ui.dialog.clear()
+    }
     toast(errorMessage(error), "error")
   }
 }

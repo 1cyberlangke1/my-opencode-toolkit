@@ -181,7 +181,7 @@ export function createTimePulse(
     } else {
       const last = lastInjectedAt.get(sessionID)
       // 若已有记录且流逝时间不足设定秒数，则静默跳过；首次记录或达标时注入
-      if (last !== undefined && now - last < settings.intervalSeconds * 1000) return
+      if (last !== undefined && now >= last && now - last < settings.intervalSeconds * 1000) return
       hadPrevLast = lastInjectedAt.has(sessionID)
       prevLast = last
       setBounded(lastInjectedAt, sessionID, now, SESSION_STATE_MAX)

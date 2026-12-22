@@ -250,7 +250,7 @@ export function createTraceRecorder(now: () => number = Date.now): TraceRecorder
             bodyText.length > 0
               ? bodyText
               : reasoningText.length > 0
-                ? `[思考] ${reasoningText}`
+                ? reasoningText
                 : toolParts.length > 0
                   ? toolParts
                       .map((tp) => (typeof tp["name"] === "string" ? tp["name"] : "tool"))

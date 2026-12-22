@@ -75,10 +75,14 @@ export function createUpdateMenu(
     if (!confirmed) return false
 
     const progress = showUnifiedProgress(context, text.update.title, text.update.running)
-    const finished = await deps.run(progress.update).catch(
-      (): UpdateStartResult => ({ ok: false, command: updateCommandLine() }),
-    )
-    progress.close()
+    let finished: UpdateStartResult
+    try {
+      finished = await Promise.resolve()
+        .then(() => deps.run(progress.update))
+        .catch((): UpdateStartResult => ({ ok: false, command: updateCommandLine() }))
+    } finally {
+      progress.close()
+    }
     context.ui.toast.show({
       title: text.update.title,
       message: finished.ok ? text.update.succeeded : `${text.update.runFailed} ${finished.command}`,

@@ -32,10 +32,11 @@ export async function fetchRemoteModels(
     if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
       return { ok: false, error: `Unsupported protocol: ${parsedUrl.protocol}` }
     }
-    if (!parsedUrl.pathname.endsWith("/models")) {
-      parsedUrl.pathname = parsedUrl.pathname.endsWith("/")
-        ? `${parsedUrl.pathname}models`
-        : `${parsedUrl.pathname}/models`
+    const trimmedPath = parsedUrl.pathname.replace(/\/+$/, "")
+    if (!trimmedPath.endsWith("/models")) {
+      parsedUrl.pathname = `${trimmedPath}/models`
+    } else if (parsedUrl.pathname !== trimmedPath) {
+      parsedUrl.pathname = trimmedPath
     }
     const url = parsedUrl.toString()
 

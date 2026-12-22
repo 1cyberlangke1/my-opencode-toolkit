@@ -82,8 +82,14 @@ export function matchModelCapabilities(
   if (bestKnown !== undefined) {
     bestScore = 1.0
   } else {
+    const extractVersionToken = (lower: string): string | undefined => /\bv(\d+(?:\.\d+)*)\b/.exec(lower)?.[1]
+    const queryVersion = extractVersionToken(queryLower)
     const queryStrip = queryLower.replace(/[^a-z0-9]/g, "")
     for (const entry of index.entries) {
+      const idVersion = extractVersionToken(entry.idLower)
+      if (queryVersion !== undefined && idVersion !== undefined && queryVersion !== idVersion) continue
+      const nameVersion = extractVersionToken(entry.nameLower)
+      if (queryVersion !== undefined && nameVersion !== undefined && queryVersion !== nameVersion) continue
       const minScore = Math.max(0.5, bestScore)
       const scoreId = similarityScoreLower(queryLower, entry.idLower, minScore, queryStrip, entry.idStrip)
       if (scoreId > bestScore) {

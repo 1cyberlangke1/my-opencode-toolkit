@@ -338,7 +338,7 @@ const PROGRESS_PARTIAL_BLOCKS = [" ", "▏", "▎", "▍", "▌", "▋", "▊", 
 
 /** 按 1/8 格亚字符精度拼出已填充段与剩余段，保证进度条平滑推进。 */
 function formatProgressBar(ratio: number, cells: number): { readonly filled: string; readonly rest: string; readonly pct: string } {
-  const clamped = Math.min(1, Math.max(0, ratio))
+  const clamped = Number.isFinite(ratio) ? Math.min(1, Math.max(0, ratio)) : 0
   const total = Math.max(8, cells)
   const exact = clamped * total
   const full = Math.floor(exact)

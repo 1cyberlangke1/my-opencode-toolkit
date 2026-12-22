@@ -34,6 +34,7 @@ export async function editProviderDialog(
     context.ui.toast.show({ message, variant })
   }
 
+  let persisted = !isNew
   const persist = async (): Promise<boolean> => {
     try {
       const saveRes = await client.providerSave({ provider: draft }, rpcOptions())
@@ -41,6 +42,7 @@ export async function editProviderDialog(
         toast(`${copy().provider.saveFailed}: ${saveRes.error ?? copy().provider.unknownError}`, "error")
         return false
       }
+      persisted = true
       return true
     } catch (err) {
       const msg = err instanceof Error ? err.message : copy().provider.unknownError
@@ -65,7 +67,7 @@ export async function editProviderDialog(
       { title: text.provider.fieldBaseUrl, value: "baseURL", detail: draft.options.baseURL },
       { title: text.provider.fieldApiKey, value: "apiKey", detail: draft.options.apiKey && draft.options.apiKey.length > 0 ? "******" : text.provider.notSet },
       { title: text.provider.fieldNpm, value: "npm", detail: draft.npm },
-      ...(!isNew ? [{ title: text.provider.delete, value: "delete", tone: "danger" as const }] : []),
+      ...(persisted ? [{ title: text.provider.delete, value: "delete", tone: "danger" as const }] : []),
     ]
 
     const choice = await showUnifiedSelect<string>(context, {

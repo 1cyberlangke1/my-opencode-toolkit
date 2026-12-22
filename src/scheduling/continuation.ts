@@ -105,7 +105,12 @@ export function createSchedulingContinuation(args: {
    */
   const beatLocationKeepAlive = async (): Promise<void> => {
     try {
-      const created = await ctx.session.create({ location: { directory: ctx.location.directory } })
+      const created = await ctx.session.create({
+        location: {
+          directory: ctx.location.directory,
+          ...(ctx.location.workspaceID === undefined ? {} : { workspaceID: ctx.location.workspaceID }),
+        },
+      })
       await ctx.session.remove({ sessionID: created.id })
     } catch {
       // 保活是尽力而为，失败不打断任务触发。

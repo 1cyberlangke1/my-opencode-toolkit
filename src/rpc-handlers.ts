@@ -248,7 +248,7 @@ export async function registerToolkitRpc(args: ToolkitRpcArgs) {
       const rawProvider = asRecord(asRecord(input)?.["provider"])
       if (rawProvider === undefined) return { ok: false, error: "Missing provider payload" }
       const id = typeof rawProvider["id"] === "string" ? rawProvider["id"].trim() : ""
-      const npm = typeof rawProvider["npm"] === "string" ? rawProvider["npm"] : undefined
+      const npm = typeof rawProvider["npm"] === "string" ? rawProvider["npm"].trim() : ""
       const options = asRecord(rawProvider["options"])
       const baseURL = typeof options?.["baseURL"] === "string" ? options["baseURL"].trim() : ""
       const models = asRecord(rawProvider["models"])
@@ -260,7 +260,7 @@ export async function registerToolkitRpc(args: ToolkitRpcArgs) {
         id === "__proto__" ||
         id === "constructor" ||
         id === "prototype" ||
-        npm === undefined ||
+        npm.length === 0 ||
         baseURL.length === 0 ||
         !modelsValid
       ) {
@@ -278,7 +278,7 @@ export async function registerToolkitRpc(args: ToolkitRpcArgs) {
       return saveRes
     },
     providerDelete: async (input) => {
-      const providerID = readString(input, "providerID")
+      const providerID = readString(input, "providerID").trim()
       if (
         providerID.length === 0 ||
         providerID === "__proto__" ||

@@ -136,7 +136,13 @@ export async function readRuleFileEntry(args: {
     if (!info.isFile()) return emptyRuleEntry(absPath, displayPath, args.scope)
     const raw = await readFile(absPath)
     const truncated = raw.byteLength > MAX_CONTENT_BYTES
-    const text = (truncated ? raw.subarray(0, MAX_CONTENT_BYTES) : raw).toString("utf8")
+    let sliceEnd = MAX_CONTENT_BYTES
+    if (truncated) {
+      while (sliceEnd > 0 && ((raw[sliceEnd] ?? 0) & 0b1100_0000) === 0b1000_0000) {
+        sliceEnd -= 1
+      }
+    }
+    const text = (truncated ? raw.subarray(0, sliceEnd) : raw).toString("utf8")
     return {
       id: absPath,
       path: absPath,

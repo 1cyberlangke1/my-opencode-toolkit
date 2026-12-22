@@ -36,8 +36,8 @@ export function parseModelOverride(value: string): { providerID: string; modelID
   const slash = withoutVariant.indexOf("/")
   if (slash === -1) return { providerID: "", modelID: withoutVariant }
   if (slash === 0) return undefined
-  const providerID = withoutVariant.slice(0, slash)
-  const modelID = withoutVariant.slice(slash + 1)
+  const providerID = withoutVariant.slice(0, slash).trim()
+  const modelID = withoutVariant.slice(slash + 1).trim()
   if (providerID.length === 0 || modelID.length === 0) return undefined
   return { providerID, modelID }
 }

@@ -175,16 +175,21 @@ function appendStatementEdits(
   idx += 1
 
   // 跳过 git 全局参数，找到子命令。
+  let hasTrailerIfExists = false
   for (;;) {
     const token = tokens[idx]
     if (token === undefined) return
     const value = token.value
     if (value === "-h" || value === "--help") return
     if (GLOBAL_FLAGS_WITH_ARG.has(value)) {
+      if (value === "-c" && /^trailer\.ifExists=/i.test(tokens[idx + 1]?.value ?? "")) {
+        hasTrailerIfExists = true
+      }
       idx += 2
       continue
     }
     if (GLOBAL_FLAGS_NO_ARG.has(value) || GLOBAL_FLAGS_WITH_ARG_PREFIXES.some((prefix) => value.startsWith(prefix))) {
+      if (/^-ctrailer\.ifExists=/i.test(value)) hasTrailerIfExists = true
       idx += 1
       continue
     }
@@ -238,10 +243,10 @@ function appendStatementEdits(
   }
   if (trailerArgs.length === 0) return
 
-  edits.push(
-    { at: subcommand.start, text: DEDUPE_CONFIG_PREFIX },
-    { at: subcommand.end, text: trailerArgs },
-  )
+  if (!hasTrailerIfExists) {
+    edits.push({ at: subcommand.start, text: DEDUPE_CONFIG_PREFIX })
+  }
+  edits.push({ at: subcommand.end, text: trailerArgs })
 }
 
 /** 输入：任意字符串；输出：POSIX 单引号包裹的安全字面量。 */
