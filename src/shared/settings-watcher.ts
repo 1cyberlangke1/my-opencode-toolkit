@@ -114,7 +114,7 @@ export function pruneExpiredSelfSaved(
   ttlMs: number = SELF_SAVED_TTL_MS,
 ): void {
   for (const [filePath, savedAt] of selfSavedAt) {
-    if (nowMs - savedAt >= ttlMs) selfSavedAt.delete(filePath)
+    if (nowMs < savedAt || nowMs - savedAt >= ttlMs) selfSavedAt.delete(filePath)
   }
 }
 
@@ -215,7 +215,9 @@ export function watchConfigFiles(options: SettingsWatcherOptions): SettingsWatch
 
   const isSelfSaved = (filePath: string): boolean => {
     const lastSaved = selfSavedAt.get(filePath)
-    return lastSaved !== undefined && Date.now() - lastSaved < SELF_SAVED_TTL_MS
+    if (lastSaved === undefined) return false
+    const age = Date.now() - lastSaved
+    return age >= 0 && age < SELF_SAVED_TTL_MS
   }
 
   const attachDirWatcher = (dir: string): void => {

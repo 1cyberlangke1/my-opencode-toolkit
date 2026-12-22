@@ -95,7 +95,8 @@ function cacheFor(ctx: Plugin.Context): Map<string, OwnershipEntry> {
 function isFresh(entry: OwnershipEntry): boolean {
   if (entry.value === undefined) return true
   if (entry.value) return true
-  return Date.now() - entry.at < SESSION_OWNERSHIP_NEGATIVE_TTL_MS
+  const age = Date.now() - entry.at
+  return age >= 0 && age < SESSION_OWNERSHIP_NEGATIVE_TTL_MS
 }
 
 /**

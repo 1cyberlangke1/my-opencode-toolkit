@@ -98,8 +98,9 @@ async function loadSettingsInternal(
   const key = cacheKey(paths)
   const hit = settingsCache.get(key)
   if (hit !== undefined) {
-    // 普通热路径先吃短 TTL；prompt 边界等场景直接校验指纹，外部改了文件立刻重读。
-    if (!validateFingerprint && Date.now() - hit.at < SETTINGS_CACHE_TTL_MS) return hit.value
+    // 普通热路径先吃短 TTL（含时钟回拨保护）；prompt 边界等场景直接校验指纹，外部改了文件立刻重读。
+    const age = Date.now() - hit.at
+    if (!validateFingerprint && age >= 0 && age < SETTINGS_CACHE_TTL_MS) return hit.value
     const current = await fingerprintAll(paths)
     if (sameFingerprints(hit.fingerprints, current)) {
       hit.at = Date.now()

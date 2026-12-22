@@ -232,9 +232,8 @@ export function buildCoauthorTrailers(
 
   if (switchedMains.length > 0) {
     for (const model of switchedMains) push(model, settings.mainTemplate)
-  } else if (main !== undefined) {
-    push(main, settings.mainTemplate)
   }
+  if (main !== undefined) push(main, settings.mainTemplate)
   for (const subagent of subagents) push(subagent, settings.subagentTemplate)
   return trailers
 }

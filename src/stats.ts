@@ -150,7 +150,8 @@ export function createSubagentListCache(
     async list(sessionID) {
       const cached = entries.get(sessionID)
       if (cached !== undefined) {
-        if (cached.expiresAt > now()) return cached.list
+        const current = now()
+        if (cached.expiresAt > current && cached.expiresAt - current <= ttlMs) return cached.list
         entries.delete(sessionID)
       }
 

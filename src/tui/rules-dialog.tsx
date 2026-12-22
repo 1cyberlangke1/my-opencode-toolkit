@@ -172,7 +172,7 @@ export function RulesDialogView(props: RulesDialogProps) {
       const fresh = await props.onRefresh()
       if (!isDisposed()) setData(fresh)
     } catch {
-      if (!isDisposed()) props.context.ui.toast.show({ message: r().saveFailed, variant: "warning" })
+      if (!isDisposed()) props.context.ui.toast.show({ message: r().loadFailed, variant: "warning" })
     }
     return !isDisposed()
   }
@@ -237,7 +237,7 @@ export function RulesDialogView(props: RulesDialogProps) {
         setData(fresh)
         props.context.ui.toast.show({ message: r().refreshedToast, variant: "info" })
       } catch {
-        if (!isDisposed()) props.context.ui.toast.show({ message: r().saveFailed, variant: "warning" })
+        if (!isDisposed()) props.context.ui.toast.show({ message: r().loadFailed, variant: "warning" })
       }
     })
   }
