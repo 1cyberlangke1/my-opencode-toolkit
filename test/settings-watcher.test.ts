@@ -39,6 +39,8 @@ async function withWatcher(
     },
   })
   try {
+    // 给 macOS FSEvents/kqueue 留出注册缓冲，避免新建临时目录后立即写入丢失首个事件喵。
+    await new Promise((resolve) => setTimeout(resolve, 50))
     await run({ watcher, changed })
   } finally {
     watcher.dispose()
