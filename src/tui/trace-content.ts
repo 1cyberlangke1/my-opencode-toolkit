@@ -47,7 +47,7 @@ export function buildOverviewRows(args: {
         ]
           .filter(Boolean)
           .join(" · "),
-        Math.max(12, contentW - 8),
+        Math.max(1, contentW - 8),
       ),
     })
   }
@@ -65,7 +65,7 @@ export function buildOverviewRows(args: {
       label: t.fieldTokens,
       value: fitSingleLine(
         `${String(entry.tokens.total ?? 0)} tok (in:${String(entry.tokens.input ?? 0)} out:${String(entry.tokens.output ?? 0)}${cachePart})`,
-        Math.max(12, contentW - 8),
+        Math.max(1, contentW - 8),
       ),
     })
   }
@@ -113,7 +113,7 @@ export function buildOverviewRows(args: {
       onClick: args.onToggleThinking,
     })
     if (args.thinkingExpanded) {
-      for (const line of wrapTextLines(entry.reasoning, Math.max(14, contentW - 2)).slice(0, 12)) {
+      for (const line of wrapTextLines(entry.reasoning, Math.max(1, contentW - 2)).slice(0, 12)) {
         rows.push({ kind: "line", text: `│ ${line}`, fg: PALETTE.mutedText })
       }
     }

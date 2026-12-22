@@ -91,22 +91,26 @@ export function matchModelCapabilities(
     const queryStrip = queryLower.replace(/[^a-z0-9]/g, "")
     for (const entry of index.entries) {
       const idGen = extractGenTokens(entry.idLower)
-      if (queryGen.length > 0 && idGen.length > 0 && queryGen !== idGen) continue
+      const idGenOk = queryGen.length === 0 || idGen.length === 0 || queryGen === idGen
       const nameGen = extractGenTokens(entry.nameLower)
-      if (queryGen.length > 0 && nameGen.length > 0 && queryGen !== nameGen) continue
-      const minScore = Math.max(0.5, bestScore)
-      const scoreId = similarityScoreLower(queryLower, entry.idLower, minScore, queryStrip, entry.idStrip)
-      if (scoreId > bestScore) {
-        bestScore = scoreId
-        bestKnown = entry.ref
-        if (bestScore === 1.0) break
+      const nameGenOk = queryGen.length === 0 || nameGen.length === 0 || queryGen === nameGen
+      if (idGenOk) {
+        const minScore = Math.max(0.5, bestScore)
+        const scoreId = similarityScoreLower(queryLower, entry.idLower, minScore, queryStrip, entry.idStrip)
+        if (scoreId > bestScore) {
+          bestScore = scoreId
+          bestKnown = entry.ref
+          if (bestScore === 1.0) break
+        }
       }
-      const minScoreName = Math.max(0.5, bestScore)
-      const scoreName = similarityScoreLower(queryLower, entry.nameLower, minScoreName, queryStrip, entry.nameStrip)
-      if (scoreName > bestScore) {
-        bestScore = scoreName
-        bestKnown = entry.ref
-        if (bestScore === 1.0) break
+      if (nameGenOk) {
+        const minScoreName = Math.max(0.5, bestScore)
+        const scoreName = similarityScoreLower(queryLower, entry.nameLower, minScoreName, queryStrip, entry.nameStrip)
+        if (scoreName > bestScore) {
+          bestScore = scoreName
+          bestKnown = entry.ref
+          if (bestScore === 1.0) break
+        }
       }
     }
   }

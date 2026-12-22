@@ -68,19 +68,21 @@ export function resolveTraceLayout(
   detailOpen: boolean,
   contentRows?: number,
 ): TraceLayout {
-  const safeW = Math.max(48, Math.floor(termWidth))
-  const safeH = Math.max(18, Math.floor(termHeight))
+  const rawW = Number.isFinite(termWidth) && termWidth > 0 ? Math.floor(termWidth) : 80
+  const rawH = Number.isFinite(termHeight) && termHeight > 0 ? Math.floor(termHeight) : 24
+  const safeW = Math.max(16, rawW)
+  const safeH = Math.max(10, rawH)
   // 大弹窗宽度（占终端 ~94%），高度按实际内容自适应收缩并在内容多时展开至 ~92% 满高，避免底部大块空白
-  const dialogWidth = Math.max(46, Math.min(safeW - 2, Math.floor(safeW * 0.94)))
-  const maxDialogHeight = Math.max(16, Math.min(safeH - 2, Math.floor(safeH * 0.92)))
+  const dialogWidth = Math.min(safeW, Math.max(46, Math.min(safeW - 2, Math.floor(safeW * 0.94))))
+  const maxDialogHeight = Math.min(safeH, Math.max(16, Math.min(safeH - 2, Math.floor(safeH * 0.92))))
   // 弹窗内部可用高度：总高 - 上下边框(2) - 顶栏(1) - 工具栏(1) - 三泳道(3) - 分隔线(1) - 底栏(1) = dialogHeight - 9
-  const maxBodyHeight = Math.max(6, maxDialogHeight - 9)
+  const maxBodyHeight = Math.max(1, maxDialogHeight - 9)
   const minBodyHeight = Math.min(maxBodyHeight, 10)
   const bodyHeight =
-    contentRows !== undefined
+    contentRows !== undefined && Number.isFinite(contentRows)
       ? Math.max(minBodyHeight, Math.min(maxBodyHeight, Math.ceil(contentRows) + 1))
       : maxBodyHeight
-  const dialogHeight = bodyHeight + 9
+  const dialogHeight = Math.min(safeH, bodyHeight + 9)
   // 弹窗内部可用宽度：总宽 - 左右边框(2) - 左右内边距(2) = dialogWidth - 4
   const innerWidth = Math.max(40, dialogWidth - 4)
   const timelineWidth = Math.max(20, innerWidth - 7)
@@ -188,7 +190,7 @@ export function buildSwimlaneGrid(args: {
   readonly matchedIndices: ReadonlySet<number>
   readonly hasSearch: boolean
 }): SwimlaneGrid {
-  const width = Math.max(8, Math.floor(args.width))
+  const width = Number.isFinite(args.width) ? Math.max(8, Math.floor(args.width)) : 8
   const emptyLane = (): SwimlaneCell[] => Array.from({ length: width }, () => ({ char: " " }))
   const lanes: [SwimlaneCell[], SwimlaneCell[], SwimlaneCell[]] = [emptyLane(), emptyLane(), emptyLane()]
 
@@ -199,7 +201,7 @@ export function buildSwimlaneGrid(args: {
 
   const weights = entries.map((entry) => {
     if (args.mode === "sequence") return 1
-    const ms = entry.durationMs ?? 0
+    const ms = entry.durationMs !== undefined && Number.isFinite(entry.durationMs) ? entry.durationMs : 0
     return ms > 0 ? Math.max(120, ms) : 120
   })
   const totalWeight = weights.reduce((acc, w) => acc + w, 0)
@@ -239,7 +241,12 @@ export function buildSwimlaneGrid(args: {
           : 0
     const reasoningCols = spanCols >= 2 && reasoningRatio > 0 ? Math.max(1, Math.round(spanCols * reasoningRatio)) : 0
 
-    const targetLane = lanes[entry.lane]
+    const laneIdx: number = entry.lane
+    const targetLane = laneIdx === 0 || laneIdx === 1 || laneIdx === 2 ? lanes[laneIdx] : undefined
+    if (targetLane === undefined) {
+      cursor = nextCursor
+      continue
+    }
     for (let col = colStart; col < colEnd; col += 1) {
       // 保留紧邻块之间 1 列空隙（仅在块宽 >= 3 且非末尾列时），增强 DeepSeek Harness 分块感
       if (spanCols >= 3 && col === colEnd - 1 && !selected) continue
@@ -279,7 +286,9 @@ export function detailTabsForEntry(
 
 /** 格式化毫秒时间戳为 `YYYY-MM-DD HH:mm:ss.SSS`。 */
 export function formatTraceTimestamp(ms: number): string {
+  if (!Number.isFinite(ms)) return "-"
   const d = new Date(ms)
+  if (!Number.isFinite(d.getTime())) return "-"
   const pad = (n: number, len = 2): string => String(n).padStart(len, "0")
   return `${String(d.getFullYear())}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}.${pad(d.getMilliseconds(), 3)}`
 }
@@ -293,17 +302,19 @@ export function formatTraceDuration(ms: number | undefined): string {
 
 /** 计算输出吞吐量（tok/s）。 */
 export function formatThroughput(entry: TraceEntry): string | undefined {
-  if (entry.durationMs === undefined || entry.durationMs <= 0) return undefined
+  if (entry.durationMs === undefined || !Number.isFinite(entry.durationMs) || entry.durationMs <= 0) return undefined
   const outTokens = (entry.tokens?.output ?? 0) + (entry.tokens?.reasoning ?? 0)
-  if (outTokens <= 0) return undefined
+  if (!Number.isFinite(outTokens) || outTokens <= 0) return undefined
   const sec = entry.durationMs / 1000
-  if (sec <= 0) return undefined
-  return `${(outTokens / sec).toFixed(1)} tok/s`
+  if (!Number.isFinite(sec) || sec <= 0) return undefined
+  const rate = outTokens / sec
+  if (!Number.isFinite(rate)) return undefined
+  return `${rate.toFixed(1)} tok/s`
 }
 
 /** 按显示宽度将长文本拆成可滚动的物理行，兼顾 CJK 宽字符与长 JSON 行。 */
 export function wrapTextLines(text: string, maxWidth: number): readonly string[] {
-  const limit = Math.max(12, Math.floor(maxWidth))
+  const limit = Number.isFinite(maxWidth) ? Math.max(12, Math.floor(maxWidth)) : 12
   const rawLines = text.replace(/\r\n/g, "\n").split("\n")
   const out: string[] = []
   for (const line of rawLines) {

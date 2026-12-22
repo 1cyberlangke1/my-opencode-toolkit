@@ -49,13 +49,23 @@ export function collapsePreview(raw: string): string {
     }
     if (inWs) {
       if (out.length >= PREVIEW_LIMIT) {
-        return `${out.slice(0, PREVIEW_LIMIT - 1)}…`
+        let end = PREVIEW_LIMIT - 1
+        if (end > 0) {
+          const prev = out.charCodeAt(end - 1)
+          if (prev >= 0xd800 && prev <= 0xdbff) end -= 1
+        }
+        return `${out.slice(0, end)}…`
       }
       out += " "
       inWs = false
     }
     if (out.length >= PREVIEW_LIMIT) {
-      return `${out.slice(0, PREVIEW_LIMIT - 1)}…`
+      let end = PREVIEW_LIMIT - 1
+      if (end > 0) {
+        const prev = out.charCodeAt(end - 1)
+        if (prev >= 0xd800 && prev <= 0xdbff) end -= 1
+      }
+      return `${out.slice(0, end)}…`
     }
     const start = i
     const limit = Math.min(n, start + (PREVIEW_LIMIT - out.length))

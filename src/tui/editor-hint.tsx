@@ -16,9 +16,9 @@ export function EditorHint(props: {
   readonly mode?: string
 }) {
   const [hovered, setHovered] = createSignal(false)
-  const theme = props.context.theme
-  const base = () => theme.text.base
-  const muted = () => theme.text.muted
+  const theme = () => props.context.theme
+  const base = () => theme().text.base
+  const muted = () => theme().text.muted
 
   /** 输入：无；输出：当前绑定的外部编辑器快捷键文本。预期：读取合法快捷键，未指定时为默认快捷键。 */
   const shortcut = (): string => {
@@ -31,6 +31,7 @@ export function EditorHint(props: {
 
   /** 输入：无；输出：无。预期：点击底栏提示直接派发唤起外部编辑器命令。 */
   const handleClick = (): void => {
+    setHovered(false)
     props.context.keymap.dispatch("prompt.editor")
   }
 

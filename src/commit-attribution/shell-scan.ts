@@ -400,6 +400,12 @@ function skipBacktick(command: string, start: number): number {
       index += 2
       continue
     }
+    if (code === 39) {
+      const end = command.indexOf("'", index + 1)
+      if (end === -1) return -1
+      index = end + 1
+      continue
+    }
     if (code === 96) return index + 1
     index += 1
   }

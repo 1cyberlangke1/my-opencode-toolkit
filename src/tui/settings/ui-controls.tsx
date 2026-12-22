@@ -82,7 +82,7 @@ export function SettingsRowControl(props: {
     return (
       <box flexDirection="row" gap={1} flexShrink={0}>
         <text fg={valueFg()} wrapMode="none" selectable={false}>
-          {fitSingleLine(row.display, Math.max(8, props.maxValueCols - 2))}
+          {fitSingleLine(row.display, Math.max(1, props.maxValueCols - 2))}
         </text>
         <text
           fg={props.rowHovered() ? theme().text.feedback.info.base : theme().text.muted}
@@ -127,7 +127,7 @@ export function SettingsRowControl(props: {
   }
 
   const detail = () =>
-    row.detail !== undefined ? fitSingleLine(row.detail, Math.max(8, props.maxValueCols - 2)) : undefined
+    row.detail !== undefined ? fitSingleLine(row.detail, Math.max(1, props.maxValueCols - 2)) : undefined
   return (
     <box flexDirection="row" gap={1} flexShrink={0}>
       <Show when={detail() !== undefined}>

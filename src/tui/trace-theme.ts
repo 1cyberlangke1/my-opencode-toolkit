@@ -61,6 +61,12 @@ export type SwimlaneRun = {
   readonly entryIndex?: number
 }
 
+function lookupPill(kind: string) {
+  return Object.hasOwn(PALETTE.pills, kind)
+    ? PALETTE.pills[kind as keyof typeof PALETTE.pills]
+    : PALETTE.pills.system
+}
+
 function cellColor(cell: SwimlaneCell): { readonly fg: string; readonly bg?: string } {
   if (cell.isDivider === true) return { fg: PALETTE.border }
   if (cell.kind === undefined) return { fg: PALETTE.border }
@@ -72,7 +78,7 @@ function cellColor(cell: SwimlaneCell): { readonly fg: string; readonly bg?: str
   if (cell.kind === "assistant" && cell.isReasoning === true) {
     return { fg: PALETTE.pills.assistant.barReasoning }
   }
-  return { fg: PALETTE.pills[cell.kind].bar }
+  return { fg: lookupPill(cell.kind).bar }
 }
 
 /** 把相邻同色单元格合并成段，大幅减少 OpenTUI 文本节点数。 */
@@ -116,7 +122,7 @@ export function roleLabel(kind: TraceEntryKind, copy: Messages["trace"]): string
 
 export function roleStyle(entry: TraceEntry): { readonly fg: string; readonly bg: string } {
   if (entry.isError === true) return PALETTE.pills.error
-  return PALETTE.pills[entry.kind]
+  return lookupPill(entry.kind)
 }
 
 export function tabLabel(tab: TraceDetailTabId, copy: Messages["trace"]): string {
@@ -147,10 +153,10 @@ export function statusLabel(entry: TraceEntry, copy: Messages["trace"]): string 
 export function formatEntryMetric(entry: TraceEntry): string {
   const parts: string[] = []
   const tok = entry.tokens?.total
-  if (tok !== undefined && tok > 0) {
+  if (tok !== undefined && Number.isFinite(tok) && tok > 0) {
     parts.push(tok >= 1000 ? `${(tok / 1000).toFixed(1)}k` : String(tok))
   }
-  if (entry.durationMs !== undefined && entry.durationMs > 0) {
+  if (entry.durationMs !== undefined && Number.isFinite(entry.durationMs) && entry.durationMs > 0) {
     parts.push(formatTraceDuration(entry.durationMs))
   }
   return parts.join(" · ")

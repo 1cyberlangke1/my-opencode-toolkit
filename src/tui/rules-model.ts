@@ -31,16 +31,18 @@ export function resolveRulesLayout(
   termHeight: number,
   contentRows?: number,
 ): RulesLayout {
-  const safeW = Math.max(44, termWidth)
-  const safeH = Math.max(16, termHeight)
-  const width = Math.max(44, Math.min(safeW - 4, Math.floor(safeW * 0.92)))
-  const maxHeight = Math.max(14, Math.min(safeH - 2, Math.floor(safeH * 0.9)))
+  const rawW = Number.isFinite(termWidth) && termWidth > 0 ? Math.floor(termWidth) : 80
+  const rawH = Number.isFinite(termHeight) && termHeight > 0 ? Math.floor(termHeight) : 24
+  const safeW = Math.max(16, rawW)
+  const safeH = Math.max(10, rawH)
+  const width = Math.min(safeW, Math.max(44, Math.min(safeW - 4, Math.floor(safeW * 0.92))))
+  const maxHeight = Math.min(safeH, Math.max(14, Math.min(safeH - 2, Math.floor(safeH * 0.9))))
   // Chrome: 边框(2) + 顶栏(1) + 搜索栏(1) + 底栏(1) + 3 处 gap(3) = 8 行
   const chromeRows = 8
-  const maxBodyHeight = Math.max(8, maxHeight - chromeRows)
+  const maxBodyHeight = Math.max(1, maxHeight - chromeRows)
   const bodyHeight =
-    contentRows !== undefined
-      ? Math.min(maxBodyHeight, Math.max(10, contentRows))
+    contentRows !== undefined && Number.isFinite(contentRows)
+      ? Math.min(maxBodyHeight, Math.max(Math.min(10, maxBodyHeight), contentRows))
       : maxBodyHeight
   const height = Math.min(maxHeight, bodyHeight + chromeRows)
   const wide = width >= RULES_WIDE_BREAKPOINT
@@ -76,7 +78,7 @@ export type PreviewLine = {
 
 /** 把多行文本按终端显示宽度折行，首行保留 1-based 行号、续行留空对齐。 */
 export function wrapPreviewLines(content: string, maxCols: number): readonly PreviewLine[] {
-  const budget = Math.max(12, maxCols)
+  const budget = Number.isFinite(maxCols) ? Math.max(12, maxCols) : 12
   if (content.length === 0) return []
   const rawLines = content.split("\n")
   const out: PreviewLine[] = []
@@ -126,15 +128,16 @@ export function wrapPreviewLines(content: string, maxCols: number): readonly Pre
 
 /** 格式化估算 token（如 ~680t / ~2.4kt）。 */
 export function formatRuleTokens(tokens: number): string {
-  if (tokens <= 0) return "0t"
+  if (!Number.isFinite(tokens) || tokens <= 0) return "0t"
   if (tokens >= 1000) return `~${(tokens / 1000).toFixed(1)}kt`
   return `~${String(tokens)}t`
 }
 
 /** 格式化规则文件最后修改时间（YYYY-MM-DD HH:mm）。 */
 export function formatRuleUpdatedAt(ms: number): string {
-  if (ms <= 0) return "-"
+  if (!Number.isFinite(ms) || ms <= 0) return "-"
   const d = new Date(ms)
+  if (!Number.isFinite(d.getTime())) return "-"
   const pad = (n: number): string => String(n).padStart(2, "0")
   return `${String(d.getFullYear())}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
 }

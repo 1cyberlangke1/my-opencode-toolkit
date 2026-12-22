@@ -44,8 +44,13 @@ export function moreLabel(hidden: number, format: (count: number) => string = (c
  */
 /** 输入：当前偏移、步长、总行数、视口行数；输出：夹紧后的新滚动偏移。 */
 export function stepScrollOffset(offset: number, delta: number, total: number, viewportSize: number): number {
-  const maxOffset = Math.max(0, total - viewportSize)
-  return Math.max(0, Math.min(maxOffset, offset + delta))
+  const safeTotal = Number.isFinite(total) ? Math.max(0, total) : 0
+  const safeViewport = Number.isFinite(viewportSize) ? Math.max(0, viewportSize) : 0
+  const safeOffset = Number.isFinite(offset) ? offset : 0
+  const safeDelta = Number.isFinite(delta) ? delta : 0
+  if (safeViewport <= 0) return 0
+  const maxOffset = Math.max(0, safeTotal - safeViewport)
+  return Math.max(0, Math.min(maxOffset, safeOffset + safeDelta))
 }
 
 export function clampViewportOffset(
@@ -54,9 +59,14 @@ export function clampViewportOffset(
   total: number,
   viewportSize: number,
 ): number {
-  const maxOffset = Math.max(0, total - viewportSize)
-  let next = Math.max(0, Math.min(offset, maxOffset))
-  if (cursor < next) next = cursor
-  else if (cursor >= next + viewportSize) next = cursor - viewportSize + 1
+  const safeTotal = Number.isFinite(total) ? Math.max(0, total) : 0
+  const safeViewport = Number.isFinite(viewportSize) ? Math.max(0, viewportSize) : 0
+  const safeOffset = Number.isFinite(offset) ? offset : 0
+  const safeCursor = Number.isFinite(cursor) ? cursor : 0
+  if (safeViewport <= 0) return 0
+  const maxOffset = Math.max(0, safeTotal - safeViewport)
+  let next = Math.max(0, Math.min(safeOffset, maxOffset))
+  if (safeCursor < next) next = safeCursor
+  else if (safeCursor >= next + safeViewport) next = safeCursor - safeViewport + 1
   return Math.max(0, Math.min(next, maxOffset))
 }

@@ -272,10 +272,10 @@ export async function registerSchedulingTools(
             tool: "schedule_wakeup",
             code: "WAKEUP_REJECTED",
             summary: result.error,
-            at: "input.delaySeconds",
-            expected: "60..3600 seconds with an active dynamic loop",
-            got: String(input.delaySeconds),
-            fix: "start a dynamic loop first and pass delaySeconds within 60-3600",
+            at: "input.prompt",
+            expected: "the prompt of an active dynamic loop",
+            got: JSON.stringify(input.prompt),
+            fix: "start a dynamic loop first and pass its matching prompt",
           })
         }
         return {
