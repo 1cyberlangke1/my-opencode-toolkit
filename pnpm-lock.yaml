@@ -20,7 +20,7 @@ importers:
         version: 10.0.1(eslint@10.13.0)
       '@opencode/plugin':
         specifier: ^2.2.5
-        version: 2.2.5(@opencode/theme@2.1.2(typescript@6.0.3)(web-tree-sitter@0.25.10))(@opentelemetry/semantic-conventions@1.43.0)(@opentui/core@0.8.0(typescript@6.0.3)(web-tree-sitter@0.25.10))(@opentui/solid@0.8.0(solid-js@1.9.20)(typescript@6.0.3)(web-tree-sitter@0.25.10))(redis@6.3.0(@opentelemetry/api@1.9.0))(solid-js@1.9.20)(vite@8.3.5(@types/node@26.6.5))
+        version: 2.2.5(@opencode/theme@2.1.2(typescript@6.0.3)(web-tree-sitter@0.25.10))(@opentelemetry/semantic-conventions@1.43.0)(@opentui/core@0.8.0(typescript@6.0.3)(web-tree-sitter@0.25.10))(@opentui/solid@0.8.0(solid-js@1.9.21)(typescript@6.0.3)(web-tree-sitter@0.25.10))(redis@6.3.0(@opentelemetry/api@1.9.0))(solid-js@1.9.21)(vite@8.3.5(@types/node@26.6.5))
       '@opencode/theme':
         specifier: 2.1.2
         version: 2.1.2(typescript@6.0.3)(web-tree-sitter@0.25.10)
@@ -29,7 +29,7 @@ importers:
         version: 0.8.0(typescript@6.0.3)(web-tree-sitter@0.25.10)
       '@opentui/solid':
         specifier: 0.8.0
-        version: 0.8.0(solid-js@1.9.20)(typescript@6.0.3)(web-tree-sitter@0.25.10)
+        version: 0.8.0(solid-js@1.9.21)(typescript@6.0.3)(web-tree-sitter@0.25.10)
       '@types/node':
         specifier: ^26.6.5
         version: 26.6.5
@@ -40,8 +40,8 @@ importers:
         specifier: ^10.13.0
         version: 10.13.0
       solid-js:
-        specifier: 1.9.20
-        version: 1.9.20
+        specifier: 1.9.21
+        version: 1.9.21
       typescript:
         specifier: ^6.0.3
         version: 6.0.3
@@ -2170,8 +2170,8 @@ packages:
     resolution: {integrity: sha512-e0VyvkVTwVYViNovRkZ9aodhxVlyoMn7eJhVUPxZ+eK9P/7CBkxvvsBOHqFPEH416726W8tLXXXjKwqgTErrCQ==}
     engines: {node: '>= 10.0.0', npm: '>= 3.0.0'}
 
-  solid-js@1.9.20:
-    resolution: {integrity: sha512-7zEbPxRU5/hHX8O/rYtQ34p/wq44w09gv0u4+myOW5Ode8unKhoG5FbcGlqRXKqqDuDW9yOJ1OXoHgUUl/1f3Q==}
+  solid-js@1.9.21:
+    resolution: {integrity: sha512-KN9H1aPHJHJG3si1y1PUJVohSellzJ2U2ls7HyfaRgYhBuVcXt7djyrLrEShDERfF1V0KfRvNa/QoMowawQbVQ==}
 
   source-map-js@1.2.2:
     resolution: {integrity: sha512-KGj/8Y43x35aZVDtt+J4mK1hoLGHULMYfSkODJNQjNDC3oW1PqPoxMwo0pLUsWM/UEGzON/NxeHywEfNXNP3Vw==}
@@ -3149,19 +3149,19 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@opencode/client@2.2.5(effect@4.0.6)(solid-js@1.9.20)':
+  '@opencode/client@2.2.5(effect@4.0.6)(solid-js@1.9.21)':
     dependencies:
       '@opencode/protocol': 2.2.5
       '@opencode/schema': 2.2.5
     optionalDependencies:
       effect: 4.0.6
-      solid-js: 1.9.20
+      solid-js: 1.9.21
 
-  '@opencode/plugin@2.2.5(@opencode/theme@2.1.2(typescript@6.0.3)(web-tree-sitter@0.25.10))(@opentelemetry/semantic-conventions@1.43.0)(@opentui/core@0.8.0(typescript@6.0.3)(web-tree-sitter@0.25.10))(@opentui/solid@0.8.0(solid-js@1.9.20)(typescript@6.0.3)(web-tree-sitter@0.25.10))(redis@6.3.0(@opentelemetry/api@1.9.0))(solid-js@1.9.20)(vite@8.3.5(@types/node@26.6.5))':
+  '@opencode/plugin@2.2.5(@opencode/theme@2.1.2(typescript@6.0.3)(web-tree-sitter@0.25.10))(@opentelemetry/semantic-conventions@1.43.0)(@opentui/core@0.8.0(typescript@6.0.3)(web-tree-sitter@0.25.10))(@opentui/solid@0.8.0(solid-js@1.9.21)(typescript@6.0.3)(web-tree-sitter@0.25.10))(redis@6.3.0(@opentelemetry/api@1.9.0))(solid-js@1.9.21)(vite@8.3.5(@types/node@26.6.5))':
     dependencies:
       '@ai-sdk/provider': 3.0.8
       '@opencode/ai': 2.2.5
-      '@opencode/client': 2.2.5(effect@4.0.6)(solid-js@1.9.20)
+      '@opencode/client': 2.2.5(effect@4.0.6)(solid-js@1.9.21)
       '@opencode/protocol': 2.2.5
       '@opencode/schema': 2.2.5
       '@opencode/util': 2.2.5(@opentelemetry/semantic-conventions@1.43.0)(redis@6.3.0(@opentelemetry/api@1.9.0))
@@ -3169,8 +3169,8 @@ snapshots:
     optionalDependencies:
       '@opencode/theme': 2.1.2(typescript@6.0.3)(web-tree-sitter@0.25.10)
       '@opentui/core': 0.8.0(typescript@6.0.3)(web-tree-sitter@0.25.10)
-      '@opentui/solid': 0.8.0(solid-js@1.9.20)(typescript@6.0.3)(web-tree-sitter@0.25.10)
-      solid-js: 1.9.20
+      '@opentui/solid': 0.8.0(solid-js@1.9.21)(typescript@6.0.3)(web-tree-sitter@0.25.10)
+      solid-js: 1.9.21
       vite: 8.3.5(@types/node@26.6.5)
     transitivePeerDependencies:
       - '@opentelemetry/sdk-trace-web'
@@ -3394,16 +3394,16 @@ snapshots:
     transitivePeerDependencies:
       - typescript
 
-  '@opentui/solid@0.8.0(solid-js@1.9.20)(typescript@6.0.3)(web-tree-sitter@0.25.10)':
+  '@opentui/solid@0.8.0(solid-js@1.9.21)(typescript@6.0.3)(web-tree-sitter@0.25.10)':
     dependencies:
       '@babel/core': 7.29.7
       '@babel/preset-typescript': 7.27.1(@babel/core@7.29.7)
       '@opentui/core': 0.8.0(typescript@6.0.3)(web-tree-sitter@0.25.10)
       babel-plugin-module-resolver: 5.0.2
-      babel-preset-solid: 1.9.16(@babel/core@7.29.7)(solid-js@1.9.20)
+      babel-preset-solid: 1.9.16(@babel/core@7.29.7)(solid-js@1.9.21)
       entities: 7.0.1
       s-js: 0.4.9
-      solid-js: 1.9.20
+      solid-js: 1.9.21
     transitivePeerDependencies:
       - supports-color
       - typescript
@@ -3780,12 +3780,12 @@ snapshots:
       reselect: 4.1.7
       resolve: 1.22.13
 
-  babel-preset-solid@1.9.16(@babel/core@7.29.7)(solid-js@1.9.20):
+  babel-preset-solid@1.9.16(@babel/core@7.29.7)(solid-js@1.9.21):
     dependencies:
       '@babel/core': 7.29.7
       babel-plugin-jsx-dom-expressions: 0.40.11(@babel/core@7.29.7)
     optionalDependencies:
-      solid-js: 1.9.20
+      solid-js: 1.9.21
 
   balanced-match@1.0.0: {}
 
@@ -4802,7 +4802,7 @@ snapshots:
       ip-address: 10.7.4
       smart-buffer: 4.2.0
 
-  solid-js@1.9.20:
+  solid-js@1.9.21:
     dependencies:
       csstype: 3.2.3
       seroval: 1.6.12
