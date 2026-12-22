@@ -18,7 +18,7 @@ import type { UpdateCheckResult } from "../shared/update.ts"
 import { PLUGIN_VERSION } from "../shared/version.ts"
 import { editProviderDialog } from "./provider-edit-dialog.ts"
 import { startAddProviderWizard } from "./provider-menu.ts"
-import { readNativeUsagePlans } from "./quota-section.tsx"
+import { localizeQuotaPlanLabel, readNativeUsagePlans } from "./quota-section.tsx"
 import { openSessionMenu } from "./session-menu.ts"
 import { setActiveDialogLocale } from "./settings/dialog-shell.tsx"
 import type { HeaderUpdateBadge } from "./settings/kit-types.ts"
@@ -294,7 +294,7 @@ export function createSettingsMenu(deps: SettingsMenuDeps): {
           ...detected.map((plan) => {
             const isDisabled = disabledSet.has(plan.id.toLowerCase())
             return {
-              title: `${isDisabled ? "[ ]" : "[x]"} ${plan.label}`,
+              title: `${isDisabled ? "[ ]" : "[x]"} ${localizeQuotaPlanLabel(plan, text)}`,
               value: plan.id,
               description: isDisabled ? text.menu.quotaPlansDisabled : text.menu.quotaPlansEnabled,
             }

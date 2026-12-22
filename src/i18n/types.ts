@@ -161,6 +161,11 @@ export type Messages = {
   readonly panel: {
     readonly quota: string
     readonly quotaLimited: string
+    readonly quotaPlanClaude: string
+    readonly quotaPlanOpenAI: string
+    readonly quotaPlanConsole: string
+    readonly quotaWindowBudget: string
+    readonly quotaWindowPremium: string
     readonly noTools: string
     readonly scheduling: string
     readonly sessionCleanup: string

@@ -150,6 +150,11 @@ export const zh: Messages = {
   panel: {
     quota: "套餐配额",
     quotaLimited: "已限流",
+    quotaPlanClaude: "Claude 套餐",
+    quotaPlanOpenAI: "OpenAI 套餐",
+    quotaPlanConsole: "OpenCode 预算",
+    quotaWindowBudget: "预算",
+    quotaWindowPremium: "高级",
     noTools: "无工具调用",
     scheduling: "定时",
     sessionCleanup: "自动清理",

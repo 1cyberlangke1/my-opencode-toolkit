@@ -1,6 +1,7 @@
 import type { Context } from "@opencode/plugin/tui/context"
 import { For, Show, createEffect, createMemo, createSignal, onCleanup } from "solid-js"
 
+import type { Messages } from "../i18n/index.ts"
 import {
   filterVisibleQuotaPlans,
   formatQuotaReset,
@@ -93,6 +94,25 @@ function readCurrentModel(context: Context): ActiveModelRef | undefined {
   } catch {
     return undefined
   }
+}
+
+/**
+ * 输入：套餐快照 + 当前语言文案。
+ * 输出：本地化后的套餐显示名称（品牌专有名词保持原名，通用后缀随语言切换）。
+ */
+export function localizeQuotaPlanLabel(plan: QuotaPlanSnapshot, copy: Messages): string {
+  const id = plan.id.toLowerCase()
+  if (id === "anthropic-oauth" && plan.label === "Claude Plan") return copy.panel.quotaPlanClaude
+  if (id === "openai-codex" && plan.label === "OpenAI Plan") return copy.panel.quotaPlanOpenAI
+  if (id === "opencode-budgets" && plan.label === "OpenCode Console") return copy.panel.quotaPlanConsole
+  return plan.label
+}
+
+function localizeQuotaWindowLabel(win: QuotaWindow, copy: Messages): string {
+  if (win.label === "budget") return copy.panel.quotaWindowBudget
+  if (win.label.startsWith("budget#")) return `${copy.panel.quotaWindowBudget}${win.label.slice("budget".length)}`
+  if (win.label === "Prem") return copy.panel.quotaWindowPremium
+  return win.label
 }
 
 /**
@@ -203,27 +223,30 @@ export function QuotaSection(props: {
     return success()
   }
 
-  const renderWindowRow = (win: QuotaWindow, prefix?: string) => {
+  const renderWindowRow = (win: QuotaWindow, prefix?: () => string) => {
     const bar = renderProgressBar(win.percent, 6)
-    const color = meterColor(win)
-    const label = prefix ?? padRight(win.label, 3)
+    const color = () => meterColor(win)
+    const label = () => (prefix !== undefined ? prefix() : padRight(localizeQuotaWindowLabel(win, copy()), 3))
     const pctText = `${String(Math.round(win.percent)).padStart(2, " ")}%`
-    const remaining = win.resetsAt !== undefined ? win.resetsAt - now() : undefined
-    const resetText = !win.limited && remaining !== undefined && remaining > 0 ? formatQuotaReset(remaining) : ""
+    const resetText = () => {
+      if (win.limited || win.resetsAt === undefined) return ""
+      const remaining = win.resetsAt - now()
+      return remaining > 0 ? formatQuotaReset(remaining) : ""
+    }
     return (
       <text>
-        <Show when={prefix !== undefined} fallback={<span style={{ fg: muted() }}>{label} </span>}>
+        <Show when={prefix !== undefined} fallback={<span style={{ fg: muted() }}>{label()} </span>}>
           <span style={{ fg: base() }}>
-            <b>{label}</b>{" "}
+            <b>{label()}</b>{" "}
           </span>
         </Show>
-        <span style={{ fg: color }}>{bar}</span>
-        <span style={{ fg: color }}>{` ${pctText}`}</span>
+        <span style={{ fg: color() }}>{bar}</span>
+        <span style={{ fg: color() }}>{` ${pctText}`}</span>
         <Show when={win.limited}>
           <span style={{ fg: error() }}>{` ${copy().panel.quotaLimited}`}</span>
         </Show>
-        <Show when={resetText.length > 0}>
-          <span style={{ fg: muted() }}>{` ${resetText}`}</span>
+        <Show when={resetText().length > 0}>
+          <span style={{ fg: muted() }}>{` ${resetText()}`}</span>
         </Show>
         <Show when={win.detail !== undefined}>
           <span style={{ fg: muted() }}>{` ${win.detail ?? ""}`}</span>
@@ -236,7 +259,7 @@ export function QuotaSection(props: {
 
   const headerTitle = createMemo(() => {
     const only = singlePlan()
-    return only === undefined ? copy().panel.quota : `${copy().panel.quota} · ${only.label}`
+    return only === undefined ? copy().panel.quota : `${copy().panel.quota} · ${localizeQuotaPlanLabel(only, copy())}`
   })
 
   return (
@@ -260,13 +283,13 @@ export function QuotaSection(props: {
                       fallback={
                         <box flexDirection="column" gap={0}>
                           <text fg={base()}>
-                            <b>{plan.label}</b>
+                            <b>{localizeQuotaPlanLabel(plan, copy())}</b>
                           </text>
                           <For each={plan.windows}>{(win) => renderWindowRow(win)}</For>
                         </box>
                       }
                     >
-                      {(onlyWin) => renderWindowRow(onlyWin(), plan.label)}
+                      {(onlyWin) => renderWindowRow(onlyWin(), () => localizeQuotaPlanLabel(plan, copy()))}
                     </Show>
                   )}
                 </For>

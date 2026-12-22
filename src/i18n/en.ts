@@ -150,6 +150,11 @@ export const en: Messages = {
   panel: {
     quota: "Plan quota",
     quotaLimited: "limited",
+    quotaPlanClaude: "Claude Plan",
+    quotaPlanOpenAI: "OpenAI Plan",
+    quotaPlanConsole: "OpenCode Console",
+    quotaWindowBudget: "budget",
+    quotaWindowPremium: "Prem",
     noTools: "No tool calls",
     scheduling: "Scheduled",
     sessionCleanup: "Auto-prune",

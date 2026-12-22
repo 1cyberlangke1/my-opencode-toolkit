@@ -258,4 +258,64 @@ describe("quota sidebar section", () => {
 
     await app.dispose()
   })
+
+  test("中英文 i18n 本地化套餐名与窗口标签（预算 / 高级 / Claude 套餐）", async () => {
+    const [lang, setLang] = createSignal<"zh" | "en">("zh")
+    const [settings] = createSignal<Settings>({
+      ...DEFAULT_SETTINGS,
+      quota: { displayMode: "always", disabledPlans: [] },
+    })
+    const quota: QuotaSnapshotResponse = {
+      ok: true,
+      fetchedAt: Date.now(),
+      plans: [
+        {
+          id: "anthropic-oauth",
+          providerIDs: ["anthropic"],
+          label: "Claude Plan",
+          source: "oauth",
+          fetchedAt: Date.now(),
+          windows: [{ id: "five_hour", label: "5h", percent: 50, limited: false }],
+        },
+        {
+          id: "github-copilot",
+          providerIDs: ["github-copilot"],
+          label: "GitHub Copilot",
+          source: "oauth",
+          fetchedAt: Date.now(),
+          windows: [
+            { id: "premium", label: "Prem", percent: 40, limited: false },
+            { id: "b1", label: "budget", percent: 25, limited: false },
+          ],
+        },
+      ],
+    }
+    const ctx = makeQuotaContext({ quota })
+    const app = await testRender(
+      () => (
+        <Sidebar
+          context={ctx}
+          sessionID="ses_i18n"
+          settings={settings}
+          copy={() => resolveMessages(lang())}
+          section="quota"
+          readQuota={() => Promise.resolve(quota)}
+        />
+      ),
+      { width: 60, height: 12 },
+    )
+
+    const zhFrame = await app.waitForFrame(
+      (text) => text.includes("Claude 套餐") && text.includes("高级") && text.includes("预算"),
+    )
+    expect(zhFrame).toContain("套餐配额")
+
+    setLang("en")
+    const enFrame = await app.waitForFrame(
+      (text) => text.includes("Claude Plan") && text.includes("Prem") && text.includes("budget"),
+    )
+    expect(enFrame).toContain("Plan quota")
+
+    await app.dispose()
+  })
 })
