@@ -213,13 +213,16 @@ describe("Round-5 regressions (RED -> GREEN)", () => {
     const outsideFile = join(outside, "secret.md")
     writeFileSync(outsideFile, "secret", "utf8")
     const linkPath = join(workspace, "escape.md")
-    symlinkSync(outsideFile, linkPath)
-
-    expect(isAllowedRulePath(linkPath, workspace)).toBe(false)
+    try {
+      symlinkSync(outsideFile, linkPath)
+      expect(isAllowedRulePath(linkPath, workspace)).toBe(false)
+    } catch (error) {
+      if (!(process.platform === "win32" && (error as NodeJS.ErrnoException).code === "EPERM")) throw error
+    }
 
     // Non-existent target under a symlinked directory escaping outside root
     const linkDir = join(workspace, "escape-dir")
-    symlinkSync(outside, linkDir)
+    symlinkSync(outside, linkDir, process.platform === "win32" ? "junction" : undefined)
     expect(isAllowedRulePath(join(linkDir, "new.md"), workspace)).toBe(false)
   })
 

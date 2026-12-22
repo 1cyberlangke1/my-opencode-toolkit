@@ -69,9 +69,14 @@ describe("Round-6 regressions (RED -> GREEN)", () => {
     const linkPkg = join(root, "sneaky-pkg.md")
     const linkEnv = join(root, "sneaky-env.md")
     const linkMd = join(root, "ok-link.md")
-    symlinkSync(join(root, "package.json"), linkPkg)
-    symlinkSync(join(root, ".env"), linkEnv)
-    symlinkSync(join(root, "real.md"), linkMd)
+    try {
+      symlinkSync(join(root, "package.json"), linkPkg)
+      symlinkSync(join(root, ".env"), linkEnv)
+      symlinkSync(join(root, "real.md"), linkMd)
+    } catch (error) {
+      if (process.platform === "win32" && (error as NodeJS.ErrnoException).code === "EPERM") return
+      throw error
+    }
 
     expect(isAllowedRulePath(linkPkg, root, env)).toBe(false)
     expect(isAllowedRulePath(linkEnv, root, env)).toBe(false)
@@ -85,7 +90,12 @@ describe("Round-6 regressions (RED -> GREEN)", () => {
     const env = { HOME: home, XDG_CONFIG_HOME: join(home, ".config") }
 
     const absDangling = join(root, "dangling-abs.md")
-    symlinkSync(join(outside, "missing.md"), absDangling)
+    try {
+      symlinkSync(join(outside, "missing.md"), absDangling)
+    } catch (error) {
+      if (process.platform === "win32" && (error as NodeJS.ErrnoException).code === "EPERM") return
+      throw error
+    }
     expect(isAllowedRulePath(absDangling, root, env)).toBe(false)
 
     const relDangling = join(root, "dangling-rel.md")
