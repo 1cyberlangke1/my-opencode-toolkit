@@ -3,6 +3,7 @@ import type { Plugin } from "@opencode/plugin"
 import { sameLocation, type SessionIdentity, type SessionLocation } from "../shared/session.ts"
 import type { SessionRoles } from "../shared/session-role.ts"
 import { lastMessageIsUserInput } from "../shared/messages.ts"
+import { sendSyntheticPrompt } from "../shared/synthetic.ts"
 
 /** 输入：定位函数、当前实例 location、会话 ID；输出：归属状态（owner / unknown / foreign）。 */
 export async function sessionOwnershipOf(
@@ -67,12 +68,10 @@ export function createSyntheticInjector(input: {
         return "claim-lost"
       }
       if (onBeforeSynthetic !== undefined) await onBeforeSynthetic()
-      await input.ctx.session.synthetic({
+      await sendSyntheticPrompt(input.ctx, {
         sessionID,
         ...(id === undefined ? {} : { id }),
         text,
-        description: text,
-        delivery: "steer",
         resume: true,
         metadata: { [input.marker]: true },
       })

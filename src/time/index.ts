@@ -6,6 +6,7 @@ import { readEventSessionID, type PluginEvent } from "../shared/events.ts"
 import { globalRegistry } from "../shared/serial.ts"
 import { ownsSession } from "../shared/session.ts"
 import type { TimeSettings } from "../shared/settings.ts"
+import { sendSyntheticPrompt } from "../shared/synthetic.ts"
 
 /** 时区格式化器缓存上限。时区是有限枚举，几十个足够覆盖所有真实配置。 */
 const FORMATTER_CACHE_MAX = 32
@@ -193,15 +194,11 @@ export function createTimePulse(
     // 用方括号包裹时间串，形成不可误读的元数据锚点（与 [context-reminder] 同风格）。
     // 注入给模型的文本末尾带换行符，避免与随后进入的用户提问粘连成无间隔字符串；
     // TUI 的 description 同样带外壳，保持单行显示。
-    const wrapped = `[${timeStr}]`
-    const text = `${wrapped}\n`
+    const text = `[${timeStr}]\n`
     try {
-      await ctx.session.synthetic({
+      await sendSyntheticPrompt(ctx, {
         sessionID,
         text,
-        description: wrapped,
-        delivery: "steer",
-        resume: false,
         metadata: { timePulse: true },
       })
     } catch (error) {

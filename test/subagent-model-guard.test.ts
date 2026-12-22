@@ -526,4 +526,24 @@ describe("listAvailableModels", () => {
       { providerID: "openai", id: "gpt-5.4", name: "GPT-5.4", variants: ["low", "medium", "high"] },
     ])
   })
+
+  it("exposes the raw injected prompt text as description via unified sendSyntheticPrompt (never an opaque label)", async () => {
+    const { ctx, synthetic } = createMockContext()
+    const guard = createSubagentModelGuard({
+      ctx,
+      roles: { isSubagent: () => Promise.resolve(false), forget: vi.fn() },
+      readSettings: () =>
+        Promise.resolve({
+          enabled: true,
+          allowedModels: ["openai/gpt-5.4-mini"],
+          pruneUnavailableModels: false,
+        }),
+    })
+    await guard.triggerPrompt("ses_raw_desc")
+    expect(synthetic).toHaveBeenCalledTimes(1)
+    const call = synthetic.mock.calls[0]?.[0] as { readonly text?: string; readonly description?: string } | undefined
+    expect(call?.text).toContain("[Subagent Model Policy]")
+    expect(call?.description).toBe(call?.text?.trimEnd())
+    expect(call?.description).not.toBe("subagent-model-guard")
+  })
 })

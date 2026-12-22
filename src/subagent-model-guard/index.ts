@@ -5,6 +5,7 @@ import { asRecord, firstNonEmptyString, formatModelRef } from "../shared/json.ts
 import { ownsSession } from "../shared/session.ts"
 import type { SessionRoles } from "../shared/session-role.ts"
 import type { SubagentModelGuardSettings } from "../shared/settings.ts"
+import { sendSyntheticPrompt } from "../shared/synthetic.ts"
 
 const MAX_TRACKED_SESSIONS = 1024
 /** 提供商可用模型列表短缓存 TTL；收到 model.updated / provider.updated 事件会立即失效。 */
@@ -295,12 +296,9 @@ export function createSubagentModelGuard(deps: {
 
   const sendNotice = async (sessionID: string, text: string): Promise<boolean> => {
     try {
-      await ctx.session.synthetic({
+      await sendSyntheticPrompt(ctx, {
         sessionID,
         text,
-        description: "subagent-model-guard",
-        delivery: "steer",
-        resume: false,
         metadata: { subagentModelGuard: true },
       })
       return true
