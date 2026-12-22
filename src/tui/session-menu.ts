@@ -149,6 +149,7 @@ export async function openSessionMenu(opts: SessionMenuOptions): Promise<void> {
           continue
         }
         if (!(await confirmDelete(text, text.sessions.pruneAction(retentionDays), text.sessions.pruneConfirm(preview.matchedCount, retentionDays)))) {
+          dialogOpen = false
           continue
         }
 
@@ -191,10 +192,12 @@ export async function openSessionMenu(opts: SessionMenuOptions): Promise<void> {
         continue
       }
       if (!(await confirmDelete(text, text.sessions.deleteTitle, text.sessions.deleteConfirm(selected.title, selected.id)))) {
+        dialogOpen = false
         continue
       }
 
       const progress = showUnifiedProgress(context, text.sessions.deleteTitle, text.sessions.deleting(selected.title))
+      dialogOpen = false
       let delRes
       try {
         delRes = await client.sessionDelete({ sessionID: selected.id }, rpcOptions())

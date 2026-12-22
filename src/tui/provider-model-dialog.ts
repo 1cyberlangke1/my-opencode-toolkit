@@ -80,6 +80,11 @@ export async function manageModelsDialog(
       })
       if (modelID !== undefined && modelID.trim().length > 0) {
         const cleanID = modelID.trim()
+        const existingModel = Object.hasOwn(draft.models, cleanID) ? draft.models[cleanID] : undefined
+        if (existingModel !== undefined) {
+          await openModelEditor(cleanID, existingModel)
+          continue
+        }
         try {
           const matchRes = await client.providerModelMatch({ modelID: cleanID }, rpcOptions())
           const addedModel: CustomModelConfig = {

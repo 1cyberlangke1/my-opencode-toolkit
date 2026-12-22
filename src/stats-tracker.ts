@@ -118,7 +118,7 @@ export function createStatsTracker(ctx: Plugin.Context): StatsTracker {
         if (entry.dirty) await persist(sessionID, entry)
         if (!entry.dirty) dropBuffer(sessionID)
       })
-      return
+      if (buffers.size < MAX_BUFFERED_SESSIONS) return
     }
   }
 
@@ -197,15 +197,10 @@ export function createStatsTracker(ctx: Plugin.Context): StatsTracker {
       if (existing !== undefined && existing.stats.steps > rebuiltStats.steps) {
         return copyStats(existing.stats)
       }
-      const fallbackLastInput =
-        existing !== undefined && existing.stats.steps > rebuiltStats.steps ? existing.stats.lastInput : undefined
       const fallbackLastCachedAt = existing?.stats.lastCachedAt ?? stored?.lastCachedAt
       const fallbackLastTool = existing?.stats.lastTool ?? stored?.lastTool
       const merged: SessionStats = {
         ...rebuiltStats,
-        ...(rebuiltStats.lastInput === undefined && fallbackLastInput !== undefined
-          ? { lastInput: fallbackLastInput }
-          : {}),
         ...(fallbackLastCachedAt !== undefined ? { lastCachedAt: fallbackLastCachedAt } : {}),
         ...(rebuiltStats.lastTool === undefined && fallbackLastTool !== undefined
           ? { lastTool: fallbackLastTool }

@@ -366,9 +366,9 @@ export async function registerToolkitRpc(args: ToolkitRpcArgs) {
     ruleOpenExternal: async (input) => {
       const targetPath = readString(input, "path")
       if (targetPath.length === 0) return { ok: false, error: "Missing path" }
-      const explicit = readString(input, "editorCommand")
+      const explicit = readString(input, "editorCommand").trim()
       const settings = await loadSettings(ctx)
-      const editorCommand = explicit.length > 0 ? explicit : (settings.editor.enabled ? settings.editor.command : "")
+      const editorCommand = explicit.length > 0 ? explicit : (settings.editor.enabled ? settings.editor.command.trim() : "")
       return openRuleInExternalEditor(ctx.location.directory, targetPath, editorCommand)
     },
   })

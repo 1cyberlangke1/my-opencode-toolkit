@@ -80,6 +80,7 @@ export function formatTime(at: Date, format: string, timezone: string): string {
  * 预期：只有时区错误才回落；模板本身没有可失败的部分。
  */
 export function formatTimeSafe(at: Date, format: string, timezone: string): string {
+  if (!Number.isFinite(at.getTime())) return ""
   if (timezone.length === 0) return formatTime(at, format, "")
   try {
     return formatTime(at, format, timezone)

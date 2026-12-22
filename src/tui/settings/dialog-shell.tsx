@@ -46,6 +46,7 @@ export function openOverlayDialog(
 ): Promise<void> {
   return new Promise<void>((resolve) => {
     let settled = false
+    let hostClosed = false
     let disposeSlot: (() => void) | undefined
     const close = (): void => {
       if (settled) return
@@ -54,7 +55,7 @@ export function openOverlayDialog(
         if (disposeSlot !== undefined) {
           disposeSlot()
           disposeSlot = undefined
-        } else {
+        } else if (!hostClosed) {
           context.ui.dialog.clear()
         }
         resolve()
@@ -72,6 +73,7 @@ export function openOverlayDialog(
     context.ui.dialog.show(
       () => render(close, false),
       () => {
+        hostClosed = true
         if (settled) return
         settled = true
         resolve()

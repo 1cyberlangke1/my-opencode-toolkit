@@ -82,14 +82,18 @@ export function matchModelCapabilities(
   if (bestKnown !== undefined) {
     bestScore = 1.0
   } else {
-    const extractVersionToken = (lower: string): string | undefined => /\bv(\d+(?:\.\d+)*)\b/.exec(lower)?.[1]
-    const queryVersion = extractVersionToken(queryLower)
+    const extractGenTokens = (lower: string): string => {
+      const noDate = lower.replace(/(?:^|[-_])20\d{6}(?=$|[-_])/g, "")
+      const tokens = noDate.match(/\b(?:v|r)\d+(?:\.\d+)*\b|\b\d+(?:[.-]\d+)*[a-z]?\b/g)
+      return tokens === null ? "" : tokens.map((t) => t.replaceAll("-", ".")).join("|")
+    }
+    const queryGen = extractGenTokens(queryLower)
     const queryStrip = queryLower.replace(/[^a-z0-9]/g, "")
     for (const entry of index.entries) {
-      const idVersion = extractVersionToken(entry.idLower)
-      if (queryVersion !== undefined && idVersion !== undefined && queryVersion !== idVersion) continue
-      const nameVersion = extractVersionToken(entry.nameLower)
-      if (queryVersion !== undefined && nameVersion !== undefined && queryVersion !== nameVersion) continue
+      const idGen = extractGenTokens(entry.idLower)
+      if (queryGen.length > 0 && idGen.length > 0 && queryGen !== idGen) continue
+      const nameGen = extractGenTokens(entry.nameLower)
+      if (queryGen.length > 0 && nameGen.length > 0 && queryGen !== nameGen) continue
       const minScore = Math.max(0.5, bestScore)
       const scoreId = similarityScoreLower(queryLower, entry.idLower, minScore, queryStrip, entry.idStrip)
       if (scoreId > bestScore) {
@@ -197,12 +201,12 @@ export function formatCapabilitiesEmoji(model: {
 export function defaultProviderNameFromUrl(urlStr: string): string {
   try {
     const raw = urlStr.trim()
-    const withProto = raw.startsWith("http://") || raw.startsWith("https://") ? raw : `https://${raw}`
+    const withProto = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`
     const url = new URL(withProto)
     const host = url.hostname
 
-    // IP 地址：保留 host 与端口
-    if (/^\d+\.\d+\.\d+\.\d+$/.test(host) || host === "localhost") {
+    // IP 地址（含 IPv6）：保留 host 与端口
+    if (/^\d+\.\d+\.\d+\.\d+$/.test(host) || host.startsWith("[") || host.includes(":") || host === "localhost") {
       return url.port.length > 0 ? `${host}:${url.port}` : host
     }
 

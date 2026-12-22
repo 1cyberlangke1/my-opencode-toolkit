@@ -90,6 +90,7 @@ export async function loadCustomProviders(
     const rawModels = rawEntry["models"]
     if (isRecord(rawModels)) {
       for (const [modelID, rawModel] of Object.entries(rawModels)) {
+        if (modelID === "__proto__" || modelID === "constructor" || modelID === "prototype") continue
         if (!isRecord(rawModel)) continue
         const rawLimit = rawModel["limit"]
         const rawCaps = rawModel["capabilities"]

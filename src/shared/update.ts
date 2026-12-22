@@ -2,6 +2,7 @@ import { spawn } from "node:child_process"
 import type { Readable } from "node:stream"
 import { stripVTControlCharacters } from "node:util"
 
+import { setBounded } from "./bounded.ts"
 import { truncate } from "./format.ts"
 import { capTimerDelay } from "./timer.ts"
 import { PLUGIN_PACKAGE, PLUGIN_VERSION } from "./version.ts"
@@ -108,7 +109,8 @@ export async function checkLatestVersion(
   const key = `${url}|${currentVersion}`
   const cache = cacheFor(updateCaches, fetcher)
   const cached = cache.get(key)
-  if (options.fresh !== true && cached !== undefined && Date.now() - cached.at < UPDATE_CACHE_TTL_MS) {
+  const cacheAge = cached === undefined ? -1 : Date.now() - cached.at
+  if (options.fresh !== true && cached !== undefined && cacheAge >= 0 && cacheAge < UPDATE_CACHE_TTL_MS) {
     return cached.result
   }
   const inflightMap = cacheFor(updateInflight, fetcher)
@@ -123,7 +125,7 @@ export async function checkLatestVersion(
     ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
   })
     .then((result) => {
-      if (result.kind !== "failed") cache.set(key, { at: Date.now(), result })
+      if (result.kind !== "failed") setBounded(cache, key, { at: Date.now(), result }, 32)
       return result
     })
     .finally(() => {
@@ -296,6 +298,9 @@ export function startUpdate(
         drain(false)
       })
       stream.on("end", () => {
+        drain(true)
+      })
+      stream.on("error", () => {
         drain(true)
       })
       flush.push(() => {

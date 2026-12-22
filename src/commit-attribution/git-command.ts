@@ -188,8 +188,12 @@ function appendStatementEdits(
       idx += 2
       continue
     }
+    if (/^-ctrailer\.ifExists=/i.test(value)) {
+      hasTrailerIfExists = true
+      idx += 1
+      continue
+    }
     if (GLOBAL_FLAGS_NO_ARG.has(value) || GLOBAL_FLAGS_WITH_ARG_PREFIXES.some((prefix) => value.startsWith(prefix))) {
-      if (/^-ctrailer\.ifExists=/i.test(value)) hasTrailerIfExists = true
       idx += 1
       continue
     }

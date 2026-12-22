@@ -127,7 +127,7 @@ export function RulesDialogView(props: RulesDialogProps) {
     const clamped = Math.max(0, Math.min(list.length - 1, index))
     const target = list[clamped]
     if (target === undefined) return
-    if (editing()) setEditing(false)
+    if (editing()) cancelInlineEdit()
     setSelectedPath(target.path)
     setPreviewScroll(0)
   }
@@ -193,10 +193,11 @@ export function RulesDialogView(props: RulesDialogProps) {
     await runBusy(async () => {
       const content = editorRef !== undefined && !editorRef.isDestroyed ? editorRef.plainText : draft()
       if (!(await saveAndRefresh(entry.path, content)) || isDisposed()) return
-      setSelectedPath(entry.path)
-      setEditing(false)
-      setPreviewScroll(0)
-      blurFocusedRenderable(props.context)
+      if (editing() && selectedPath() === entry.path) {
+        setEditing(false)
+        setPreviewScroll(0)
+        blurFocusedRenderable(props.context)
+      }
       props.context.ui.toast.show({ message: r().savedToast(entry.displayPath), variant: "success" })
     })
   }
