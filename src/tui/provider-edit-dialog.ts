@@ -135,9 +135,7 @@ export async function editProviderDialog(
         toast(`${text.provider.refetchFailed}: ${msg}`, "warning")
       }
     } else if (choice === "models") {
-      await manageModelsDialog(opts, draft, async () => {
-        await persist()
-      })
+      await manageModelsDialog(opts, draft, () => persist())
     } else if (choice === "delete") {
       const confirmed = await showUnifiedConfirm(context, {
         title: text.provider.delete,

@@ -13,7 +13,7 @@ import { showUnifiedPrompt, showUnifiedSelect } from "./settings/sub-dialogs.tsx
 export async function manageModelsDialog(
   opts: ProviderMenuOptions,
   draft: MutableProviderDraft,
-  persist: () => Promise<void>,
+  persist: () => Promise<boolean>,
 ): Promise<void> {
   const { context, client, copy, rpcOptions } = opts
 
@@ -46,13 +46,29 @@ export async function manageModelsDialog(
       editSingleModelDialog(
         opts,
         model,
-        (updated) => {
+        async (updated) => {
+          const prevModels = { ...draft.models }
           draft.models[id] = updated
-          void persist()
+          try {
+            const ok = await persist()
+            if (!ok) draft.models = prevModels
+            return ok
+          } catch {
+            draft.models = prevModels
+            return false
+          }
         },
-        () => {
+        async () => {
+          const prevModels = { ...draft.models }
           Reflect.deleteProperty(draft.models, id)
-          void persist()
+          try {
+            const ok = await persist()
+            if (!ok) draft.models = prevModels
+            return ok
+          } catch {
+            draft.models = prevModels
+            return false
+          }
         },
       )
 
@@ -73,8 +89,13 @@ export async function manageModelsDialog(
             limit: matchRes.model.limit,
             capabilities: matchRes.model.capabilities,
           }
+          const prevModels = { ...draft.models }
           draft.models[cleanID] = addedModel
-          await persist()
+          const ok = await persist().catch(() => false)
+          if (!ok) {
+            draft.models = prevModels
+            continue
+          }
           await openModelEditor(cleanID, addedModel)
         } catch (err) {
           const msg = err instanceof Error ? err.message : text.provider.unknownError
@@ -98,14 +119,17 @@ const DEFAULT_MODEL_LIMIT = { context: 128000, output: 4096 } as const
 async function editSingleModelDialog(
   opts: ProviderMenuOptions,
   initialModel: CustomModelConfig,
-  onUpdate: (updated: CustomModelConfig) => void,
-  onDelete: () => void,
+  onUpdate: (updated: CustomModelConfig) => Promise<boolean>,
+  onDelete: () => Promise<boolean>,
 ): Promise<void> {
   const { context, client, copy, rpcOptions } = opts
   let current: CustomModelConfig = { ...initialModel }
-  const apply = (patch: Partial<CustomModelConfig>): void => {
-    current = { ...current, ...patch }
-    onUpdate(current)
+  const apply = async (patch: Partial<CustomModelConfig>): Promise<void> => {
+    const prev = current
+    const next = { ...current, ...patch }
+    current = next
+    const ok = await onUpdate(next)
+    if (!ok) current = prev
   }
 
   for (;;) {
@@ -137,14 +161,14 @@ async function editSingleModelDialog(
     }
 
     if (choice === "enabled") {
-      apply({ enabled: current.enabled === false })
+      await apply({ enabled: current.enabled === false })
     } else if (choice === "name") {
       const newName = await showUnifiedPrompt(context, {
         title: text.provider.modelName,
         ...(current.name !== undefined ? { value: current.name } : {}),
         hint: text.menu.footerHintEditing,
       })
-      if (newName !== undefined) apply({ name: newName.trim() })
+      if (newName !== undefined) await apply({ name: newName.trim() })
     } else if (choice === "context" || choice === "output") {
       const isContext = choice === "context"
       const rawNum = await showUnifiedPrompt(context, {
@@ -154,7 +178,7 @@ async function editSingleModelDialog(
       })
       if (rawNum !== undefined && /^\d+$/.test(rawNum.trim())) {
         const num = Number.parseInt(rawNum.trim(), 10)
-        apply({ limit: isContext ? { context: num, output: limit.output } : { context: limit.context, output: num } })
+        await apply({ limit: isContext ? { context: num, output: limit.output } : { context: limit.context, output: num } })
       }
     } else if (choice === "tools" || choice === "vision" || choice === "audio" || choice === "video") {
       const prev = current.capabilities
@@ -163,18 +187,18 @@ async function editSingleModelDialog(
         choice === "tools"
           ? (prev?.input ?? ["text"])
           : toggleInputModality(prev, choice === "vision" ? "image" : choice)
-      apply({ capabilities: { tools, input, output: prev?.output ?? ["text"] } })
+      await apply({ capabilities: { tools, input, output: prev?.output ?? ["text"] } })
     } else if (choice === "rematch") {
       try {
         const { model } = await client.providerModelMatch({ modelID: current.id }, rpcOptions())
-        apply({ name: model.name, limit: model.limit, capabilities: model.capabilities })
+        await apply({ name: model.name, limit: model.limit, capabilities: model.capabilities })
         context.ui.toast.show({ message: text.provider.refetchSuccess(1), variant: "success" })
       } catch (err) {
         const msg = err instanceof Error ? err.message : text.provider.unknownError
         context.ui.toast.show({ message: `${text.provider.refetchFailed}: ${msg}`, variant: "error" })
       }
     } else if (choice === "delete") {
-      onDelete()
+      await onDelete()
       return
     }
   }

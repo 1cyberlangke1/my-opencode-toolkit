@@ -203,7 +203,8 @@ export function createSchedulingContinuation(args: {
     if (isDisposed()) return
     const at = now()
     const expectedNext = job.nextRunAt
-    const recurring = job.recurring === true && !isRecurringTaskAged(job, at)
+    const agedRecurring = job.recurring === true && isRecurringTaskAged(job, at)
+    const recurring = job.recurring === true && !agedRecurring
 
     // 归属检查必须抢在任何共享 store 写入之前：否则非归属实例会先 postpone，
     // 把属于别的 location 的任务改写掉（缺归属实例反而看不到最新 nextRunAt）。
@@ -225,6 +226,11 @@ export function createSchedulingContinuation(args: {
 
     if (await isPlanSession(ctx, job.sessionID)) {
       if (isDisposed()) return
+      if (agedRecurring) {
+        await store.removeJobs([job.id])
+        armTimers()
+        return
+      }
       notifySkipped?.("cron", job.sessionID)
       // 跳过本次注入：recurring 只跳过这一拍；one-shot 必须顺延而不是删除，
       // 否则用户切回 build agent 后这个一次性任务就永远消失了。

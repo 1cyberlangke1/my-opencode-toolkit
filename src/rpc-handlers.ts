@@ -14,7 +14,7 @@ import {
   type SessionsPruneProgressEvent,
 } from "./shared/rpc.ts"
 import { clearSettingsCache, loadSettings, saveSettings } from "./shared/settings-store.ts"
-import { applyEditorEnvironment, normalizeSettings, type Settings } from "./shared/settings.ts"
+import { applyEditorEnvironment, MIN_SESSION_RETENTION_DAYS, normalizeSettings, type Settings } from "./shared/settings.ts"
 import { ownsSession } from "./shared/session.ts"
 import { MS_PER_DAY } from "./shared/timer.ts"
 import type { TraceRecorder } from "./trace/index.ts"
@@ -252,6 +252,9 @@ export async function registerToolkitRpc(args: ToolkitRpcArgs) {
       const options = asRecord(rawProvider["options"])
       const baseURL = typeof options?.["baseURL"] === "string" ? options["baseURL"].trim() : ""
       const models = asRecord(rawProvider["models"])
+      const modelsValid =
+        models !== undefined &&
+        Object.values(models).every((entry) => asRecord(entry) !== undefined)
       if (
         id.length === 0 ||
         id === "__proto__" ||
@@ -259,11 +262,17 @@ export async function registerToolkitRpc(args: ToolkitRpcArgs) {
         id === "prototype" ||
         npm === undefined ||
         baseURL.length === 0 ||
-        models === undefined
+        !modelsValid
       ) {
         return { ok: false, error: "Invalid provider payload" }
       }
-      const provider = rawProvider as unknown as CustomProviderConfig
+      const provider = {
+        ...rawProvider,
+        id,
+        npm,
+        options: { ...options, baseURL },
+        models,
+      } as unknown as CustomProviderConfig
       const saveRes = await providerService.saveProvider(provider)
       if (saveRes.ok) await reloadAll()
       return saveRes
@@ -319,7 +328,9 @@ export async function registerToolkitRpc(args: ToolkitRpcArgs) {
       const settings = await loadSettings(ctx)
       const rawRetention = record?.["retentionDays"]
       const retentionDays =
-        typeof rawRetention === "number" && Number.isFinite(rawRetention) && rawRetention >= 0
+        typeof rawRetention === "number" &&
+        Number.isFinite(rawRetention) &&
+        rawRetention >= MIN_SESSION_RETENTION_DAYS
           ? rawRetention
           : settings.sessionCleanup.retentionDays
       const dryRun = record?.["dryRun"] === true
