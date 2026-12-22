@@ -14,6 +14,7 @@ import {
   diffModelLists,
   formatAllowedModelsNotice,
   isModelAllowed,
+  parseAllowedModelsFromPolicyText,
 } from "../src/subagent-model-guard/index.ts"
 
 function createMockContext(opts?: {
@@ -21,12 +22,16 @@ function createMockContext(opts?: {
   readonly sessionModels?: Record<string, { readonly providerID: string; readonly id: string } | undefined>
   readonly ownedSessionIDs?: ReadonlySet<string>
   readonly listedModels?: readonly unknown[]
+  readonly contextMessages?: Record<string, readonly unknown[] | undefined>
 }) {
   const synthetic = vi.fn().mockResolvedValue(undefined)
   const ctx = {
     location: { directory: "/repo" },
     session: {
       synthetic,
+      context: vi.fn().mockImplementation(({ sessionID }: { readonly sessionID: string }) =>
+        Promise.resolve(opts?.contextMessages?.[sessionID] ?? []),
+      ),
       get: vi.fn().mockImplementation(({ sessionID }: { readonly sessionID: string }) => {
         if (opts?.ownedSessionIDs !== undefined && !opts.ownedSessionIDs.has(sessionID)) {
           return Promise.reject(new Error("not owned"))
@@ -545,5 +550,95 @@ describe("listAvailableModels", () => {
     expect(call?.text).toContain("[Subagent Model Policy]")
     expect(call?.description).toBe(call?.text?.trimEnd())
     expect(call?.description).not.toBe("subagent-model-guard")
+  })
+
+  it("hydrates previously sent policy from session context after plugin restart (structured and legacy) without re-sending", async () => {
+    const legacyText = formatAllowedModelsNotice(["openai/gpt-5.4-mini", "google/gemini-2.5-flash"], false)
+    expect(parseAllowedModelsFromPolicyText(legacyText)).toEqual(["openai/gpt-5.4-mini", "google/gemini-2.5-flash"])
+
+    const { ctx, synthetic } = createMockContext({
+      contextMessages: {
+        ses_structured: [
+          {
+            type: "synthetic",
+            text: formatAllowedModelsNotice(["openai/gpt-5.4-mini"], false),
+            metadata: {
+              subagentModelGuard: true,
+              subagentModelGuardHash: "openai/gpt-5.4-mini",
+              subagentModelGuardAllowed: ["openai/gpt-5.4-mini"],
+            },
+          },
+        ],
+        ses_legacy: [
+          {
+            type: "synthetic",
+            text: legacyText,
+            metadata: { subagentModelGuard: true },
+          },
+        ],
+        ses_after_compaction: [
+          {
+            type: "synthetic",
+            text: legacyText,
+            metadata: { subagentModelGuard: true },
+          },
+          { type: "compaction", status: "completed" },
+        ],
+      },
+    })
+    const roles = { isSubagent: () => Promise.resolve(false), forget: vi.fn() }
+
+    const guardStructured = createSubagentModelGuard({
+      ctx,
+      roles,
+      readSettings: () =>
+        Promise.resolve({ enabled: true, allowedModels: ["openai/gpt-5.4-mini"], pruneUnavailableModels: false }),
+    })
+    await guardStructured.triggerPrompt("ses_structured")
+    expect(synthetic).toHaveBeenCalledTimes(0)
+
+    const guardLegacy = createSubagentModelGuard({
+      ctx,
+      roles,
+      readSettings: () =>
+        Promise.resolve({
+          enabled: true,
+          allowedModels: ["openai/gpt-5.4-mini", "google/gemini-2.5-flash"],
+          pruneUnavailableModels: false,
+        }),
+    })
+    await guardLegacy.triggerPrompt("ses_legacy")
+    expect(synthetic).toHaveBeenCalledTimes(0)
+
+    // 压缩之后旧策略已失效，重启后仍需补发一次
+    await guardLegacy.triggerPrompt("ses_after_compaction")
+    expect(synthetic).toHaveBeenCalledTimes(1)
+  })
+
+  it("keeps lastKnownBaseSet on transient model.list failure after invalidateAvailableModels instead of re-sending policy", async () => {
+    const { ctx, synthetic } = createMockContext()
+    let call = 0
+    const guard = createSubagentModelGuard({
+      ctx,
+      roles: { isSubagent: () => Promise.resolve(false), forget: vi.fn() },
+      readSettings: () =>
+        Promise.resolve({
+          enabled: true,
+          allowedModels: ["openai/gpt-5.4-mini", "fake/delisted"],
+          pruneUnavailableModels: true,
+        }),
+      listAvailableModelRefs: () => {
+        call += 1
+        if (call === 1) return Promise.resolve(["openai/gpt-5.4-mini"])
+        return Promise.resolve(undefined)
+      },
+    })
+
+    await guard.triggerPrompt("ses_flaky_models")
+    expect(synthetic).toHaveBeenCalledTimes(1)
+
+    guard.invalidateAvailableModels()
+    await guard.triggerPrompt("ses_flaky_models")
+    expect(synthetic).toHaveBeenCalledTimes(1)
   })
 })

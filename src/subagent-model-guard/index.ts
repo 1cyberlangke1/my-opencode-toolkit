@@ -247,6 +247,91 @@ function readInputString(input: Record<string, unknown>, ...keys: readonly strin
   return firstNonEmptyString(...keys.map((key) => input[key])) ?? ""
 }
 
+/** 计算白名单的规范化哈希（大小写不敏感，按条目换行拼接）。 */
+function hashAllowedModels(models: readonly string[]): string {
+  return models.map((m) => m.trim().toLowerCase()).join("\n")
+}
+
+/**
+ * 输入：历史中已注入的策略声明文本（兼容旧版未写结构化 metadata 的消息）。
+ * 输出：解析出的允许模型列表；无法识别时返回 undefined。
+ */
+export function parseAllowedModelsFromPolicyText(text: string): readonly string[] | undefined {
+  if (!text.includes("[Subagent Model Policy")) return undefined
+  if (text.includes("No allowed models for the `subagent` tool are currently available.")) {
+    return []
+  }
+  const match = /(?:only use these allowed models|for the `subagent` tool are now):\s*(`[^`]+`(?:,\s*`[^`]+`)*)/.exec(
+    text,
+  )
+  if (match === null) return undefined
+  const segment = match[1] ?? ""
+  const models: string[] = []
+  for (const hit of segment.matchAll(/`([^`]+)`/g)) {
+    const model = hit[1]?.trim()
+    if (model !== undefined && model.length > 0) models.push(model)
+  }
+  return models.length > 0 ? models : undefined
+}
+
+function readMessageText(message: Record<string, unknown>): string {
+  if (typeof message["text"] === "string") return message["text"]
+  const content = message["content"]
+  if (typeof content === "string") return content
+  if (Array.isArray(content)) {
+    return content
+      .map((part) => {
+        const rec = asRecord(part)
+        return typeof rec?.["text"] === "string" ? rec["text"] : ""
+      })
+      .join("\n")
+  }
+  return ""
+}
+
+/**
+ * 输入：插件上下文与会话 ID。
+ * 输出：从当前活跃上下文（最近一次已完成压缩之后）恢复出的最新策略快照；无活跃策略时返回 undefined。
+ * 预期：OpenCode 重启或插件重载后，避免对同一会话重复注入完全相同的 `[Subagent Model Policy]`。
+ */
+async function restoreLastNotifiedFromContext(
+  ctx: Plugin.Context,
+  sessionID: string,
+): Promise<SessionPolicyState | undefined> {
+  const contextFn = asRecord(ctx.session)?.["context"]
+  if (typeof contextFn !== "function") return undefined
+  const messages = await (contextFn as (arg: { readonly sessionID: string }) => Promise<unknown>)
+    .call(ctx.session, { sessionID })
+    .catch(() => undefined)
+  if (!Array.isArray(messages)) return undefined
+
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const msg = asRecord(messages[i])
+    if (msg === undefined) continue
+    if (msg["type"] === "compaction") {
+      const status = msg["status"]
+      if (status === undefined || status === "completed") return undefined
+      continue
+    }
+    const meta = asRecord(msg["metadata"])
+    if (meta?.["subagentModelGuard"] !== true) continue
+    const text = readMessageText(msg)
+    if (meta["subagentModelGuardDisabled"] === true || text.includes("restriction has been disabled")) {
+      return undefined
+    }
+    const rawAllowed = meta["subagentModelGuardAllowed"]
+    const allowedFromMeta = Array.isArray(rawAllowed)
+      ? rawAllowed.filter((item): item is string => typeof item === "string" && item.trim().length > 0)
+      : undefined
+    const allowedModels = allowedFromMeta ?? parseAllowedModelsFromPolicyText(text)
+    if (allowedModels === undefined) continue
+    const rawHash = meta["subagentModelGuardHash"]
+    const hash = typeof rawHash === "string" ? rawHash : hashAllowedModels(allowedModels)
+    return { allowedModels, hash }
+  }
+  return undefined
+}
+
 /**
  * 创建子代理模型白名单守卫。
  *
@@ -268,7 +353,9 @@ export function createSubagentModelGuard(deps: {
   const getAvailableModelRefs = deps.listAvailableModelRefs ?? (() => readAvailableModelRefs(ctx))
   const ttlMs = deps.availableModelsTtlMs ?? DEFAULT_AVAILABLE_MODELS_TTL_MS
   const lastNotified = new Map<string, SessionPolicyState>()
+  const hydratedSessions = new Set<string>()
   let availableCache: AvailableModelsCacheEntry | undefined
+  let lastKnownBaseSet: ReadonlySet<string> | undefined
   let cacheEpoch = 0
 
   const getAvailableBaseSet = async (): Promise<ReadonlySet<string> | undefined> => {
@@ -279,10 +366,13 @@ export function createSubagentModelGuard(deps: {
     }
     const epoch = cacheEpoch
     const baseSet = toAvailableBaseSet(await getAvailableModelRefs())
-    if (baseSet !== undefined && ttlMs > 0 && epoch === cacheEpoch) {
-      availableCache = { baseSet, at: now }
+    if (baseSet !== undefined && epoch === cacheEpoch) {
+      lastKnownBaseSet = baseSet
+      if (ttlMs > 0) {
+        availableCache = { baseSet, at: now }
+      }
     }
-    return baseSet
+    return baseSet ?? lastKnownBaseSet
   }
 
   const resolveEffective = async (
@@ -295,12 +385,16 @@ export function createSubagentModelGuard(deps: {
     return pruneWithBaseSet(settings.allowedModels, baseSet)
   }
 
-  const sendNotice = async (sessionID: string, text: string): Promise<boolean> => {
+  const sendNotice = async (
+    sessionID: string,
+    text: string,
+    extraMetadata?: Readonly<Record<string, unknown>>,
+  ): Promise<boolean> => {
     try {
       await sendSyntheticPrompt(ctx, {
         sessionID,
         text,
-        metadata: { subagentModelGuard: true },
+        metadata: { subagentModelGuard: true, ...extraMetadata },
       })
       return true
     } catch {
@@ -309,25 +403,45 @@ export function createSubagentModelGuard(deps: {
     }
   }
 
+  const ensureHydrated = async (sessionID: string): Promise<SessionPolicyState | undefined> => {
+    const existing = lastNotified.get(sessionID)
+    if (existing !== undefined || hydratedSessions.has(sessionID)) return existing
+    hydratedSessions.add(sessionID)
+    if (hydratedSessions.size > MAX_TRACKED_SESSIONS) {
+      const oldest = hydratedSessions.values().next().value
+      if (oldest !== undefined) hydratedSessions.delete(oldest)
+    }
+    const restored = await restoreLastNotifiedFromContext(ctx, sessionID)
+    if (restored !== undefined) {
+      setBounded(lastNotified, sessionID, restored, MAX_TRACKED_SESSIONS)
+    }
+    return restored
+  }
+
   const triggerPrompt = async (sessionID: string): Promise<void> => {
     const settings = await readSettings()
-    const previous = lastNotified.get(sessionID)
+    const isGuardActive = settings.enabled && settings.allowedModels.length > 0
 
-    if (!settings.enabled || settings.allowedModels.length === 0) {
+    if (!isGuardActive && !lastNotified.has(sessionID) && hydratedSessions.has(sessionID)) return
+    if (await roles.isSubagent(sessionID)) return
+    if (!(await ownsSession(ctx, sessionID))) return
+
+    const previous = await ensureHydrated(sessionID)
+
+    if (!isGuardActive) {
       if (previous === undefined) return
-      if (await roles.isSubagent(sessionID)) return
-      if (!(await ownsSession(ctx, sessionID))) return
-      if (await sendNotice(sessionID, formatPolicyDisabledNotice(previous.allowedModels))) {
+      if (
+        await sendNotice(sessionID, formatPolicyDisabledNotice(previous.allowedModels), {
+          subagentModelGuardDisabled: true,
+        })
+      ) {
         lastNotified.delete(sessionID)
       }
       return
     }
 
-    if (await roles.isSubagent(sessionID)) return
-    if (!(await ownsSession(ctx, sessionID))) return
-
     const { effective, pruned } = await resolveEffective(settings)
-    const hash = effective.map((m) => m.trim().toLowerCase()).join("\n")
+    const hash = hashAllowedModels(effective)
     if (previous?.hash === hash) return
 
     const isUpdate = previous !== undefined
@@ -338,7 +452,12 @@ export function createSubagentModelGuard(deps: {
       removedUnavailable: pruned,
     })
 
-    if (await sendNotice(sessionID, text)) {
+    if (
+      await sendNotice(sessionID, text, {
+        subagentModelGuardHash: hash,
+        subagentModelGuardAllowed: [...effective],
+      })
+    ) {
       setBounded(lastNotified, sessionID, { allowedModels: effective, hash }, MAX_TRACKED_SESSIONS)
     }
   }
@@ -400,11 +519,14 @@ export function createSubagentModelGuard(deps: {
     },
     forget: (sessionID) => {
       lastNotified.delete(sessionID)
+      hydratedSessions.add(sessionID)
     },
     dispose: () => {
       cacheEpoch += 1
       availableCache = undefined
+      lastKnownBaseSet = undefined
       lastNotified.clear()
+      hydratedSessions.clear()
     },
   }
 }
