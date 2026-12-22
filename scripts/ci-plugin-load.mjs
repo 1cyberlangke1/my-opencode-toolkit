@@ -29,8 +29,8 @@ const registry = "https://registry.npmjs.org"
 /** 输入：命令名与参数；输出：可直接交给 Bun.spawn 的 argv。预期：Windows 经 cmd.exe。 */
 function argv(bin, args) {
   if (process.platform !== "win32") return [bin, ...args]
-  const quoted = [bin, ...args].map((arg) => (/\s/.test(arg) ? `"${arg}"` : arg))
-  return ["cmd.exe", "/d", "/s", "/c", quoted.join(" ")]
+  const joined = [bin, ...args].map((arg) => (/\s/.test(arg) ? `"${arg}"` : arg)).join(" ")
+  return ["cmd.exe", "/d", "/s", "/c", `"${joined}"`]
 }
 
 /** 输入：命令与工作目录；输出：stdout 文本。预期：非零退出直接抛错并带上 stderr。 */

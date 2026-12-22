@@ -38,6 +38,7 @@ const GLOBAL_FLAGS_WITH_ARG_PREFIXES = [
   "--super-prefix=",
   "--config-env=",
   "--attr-source=",
+  "--exec-path=",
 ]
 
 const GLOBAL_FLAGS_NO_ARG = new Set([

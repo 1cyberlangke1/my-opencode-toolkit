@@ -76,6 +76,7 @@ export async function loadCustomProviders(
 
   const providers: CustomProviderConfig[] = []
   for (const [id, rawEntry] of Object.entries(rawProviders)) {
+    if (id === "__proto__" || id === "constructor" || id === "prototype") continue
     if (!isRecord(rawEntry)) continue
     const options = rawEntry["options"]
     if (!isRecord(options)) continue

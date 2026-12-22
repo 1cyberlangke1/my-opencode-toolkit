@@ -57,9 +57,47 @@ function resolveRelative(fromFile, spec) {
 }
 
 function stripComments(source) {
-  return source
-    .replace(/\/\*[\s\S]*?\*\//g, "")
-    .replace(/(^|[^:])\/\/.*$/gm, "$1")
+  let out = ""
+  let i = 0
+  const n = source.length
+  while (i < n) {
+    const ch = source[i]
+    const next = source[i + 1]
+    if (ch === '"' || ch === "'" || ch === "`") {
+      const quote = ch
+      out += ch
+      i += 1
+      while (i < n) {
+        const c = source[i]
+        out += c
+        i += 1
+        if (c === "\\" && i < n) {
+          out += source[i]
+          i += 1
+        } else if (c === quote) {
+          break
+        }
+      }
+      continue
+    }
+    if (ch === "/" && next === "/") {
+      i += 2
+      while (i < n && source[i] !== "\n") i += 1
+      continue
+    }
+    if (ch === "/" && next === "*") {
+      i += 2
+      while (i < n && !(source[i] === "*" && source[i + 1] === "/")) {
+        if (source[i] === "\n") out += "\n"
+        i += 1
+      }
+      i += 2
+      continue
+    }
+    out += ch
+    i += 1
+  }
+  return out
 }
 
 function main() {

@@ -168,7 +168,16 @@ export function showUnifiedSelect<V extends string>(
                   const highlighted = () => active() || hovered()
                   const isAdd = item.tone === "add" || item.title.trimStart().startsWith("+")
                   const isDanger = item.tone === "danger"
-                  const maxDetailCols = () => Math.max(0, width() - 2 - displayWidth(item.title) - 8)
+                  const hasDetail = item.detail !== undefined && item.detail.length > 0
+                  const innerWidth = () => Math.max(8, width() - 6)
+                  const reservedDetailCols = () =>
+                    hasDetail ? Math.min(Math.max(8, displayWidth(item.detail ?? "")), Math.floor(innerWidth() * 0.4)) : 0
+                  const maxTitleCols = () => Math.max(8, innerWidth() - (hasDetail ? reservedDetailCols() + 2 : 0))
+                  const maxDetailCols = () => {
+                    if (!hasDetail) return 0
+                    const titleUsed = Math.min(displayWidth(item.title), maxTitleCols())
+                    return Math.max(0, innerWidth() - titleUsed - 2)
+                  }
                   const titleFg = () => {
                     if (isDanger) return highlighted() ? theme().text.feedback.error.base : theme().text.feedback.warning.base
                     if (isAdd) return highlighted() ? theme().text.feedback.success.base : theme().text.feedback.info.base
@@ -188,6 +197,7 @@ export function showUnifiedSelect<V extends string>(
                       }}
                       title={item.title}
                       titleFg={titleFg}
+                      maxTitleCols={maxTitleCols}
                       detail={item.detail}
                       maxDetailCols={maxDetailCols}
                     />
@@ -371,7 +381,7 @@ export function showUnifiedProgress(
     context.ui.dialog.clear()
   }
   context.ui.dialog.show(() => {
-    const width = () => resolveDialogWidth(context)
+    const width = () => resolveDialogWidth(context, 58)
     const barCells = () => Math.max(12, Math.min(36, width() - 12))
     const bar = () => {
       const current = ratio()

@@ -80,6 +80,9 @@ export async function manageModelsDialog(
       })
       if (modelID !== undefined && modelID.trim().length > 0) {
         const cleanID = modelID.trim()
+        if (cleanID === "__proto__" || cleanID === "constructor" || cleanID === "prototype") {
+          continue
+        }
         const existingModel = Object.hasOwn(draft.models, cleanID) ? draft.models[cleanID] : undefined
         if (existingModel !== undefined) {
           await openModelEditor(cleanID, existingModel)

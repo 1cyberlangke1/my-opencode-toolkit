@@ -80,6 +80,8 @@ function findForbidden(source) {
     /["']react["']/,
     /["']react\/jsx-runtime["']/,
     /["']react\/jsx-dev-runtime["']/,
+    /["']@opentui\/solid\/jsx-runtime["']/,
+    /["']@opentui\/solid\/jsx-dev-runtime["']/,
     ...HOST_MODULES.map((specifier) => new RegExp(`["']${specifier.replaceAll("/", "\\/")}["']`)),
   ]
   return patterns.find((pattern) => pattern.test(source))

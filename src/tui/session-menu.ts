@@ -33,7 +33,7 @@ type SessionMenuOptions = {
 
 /** 格式化会话最近活跃的相对时间。 */
 function formatRelativeAge(updatedAt: number, nowMs: number, copy: Messages): string {
-  if (updatedAt <= 0) return copy.sessions.ageUnknown
+  if (!Number.isFinite(updatedAt) || !Number.isFinite(nowMs) || updatedAt <= 0) return copy.sessions.ageUnknown
   const diff = Math.max(0, nowMs - updatedAt)
   if (diff < MS_PER_MINUTE) return copy.sessions.ageJustNow
   if (diff < MS_PER_HOUR) return copy.sessions.ageMinutes(Math.floor(diff / MS_PER_MINUTE))
@@ -42,7 +42,7 @@ function formatRelativeAge(updatedAt: number, nowMs: number, copy: Messages): st
 }
 
 function formatCompactTokens(tokens: number): string {
-  if (tokens <= 0) return ""
+  if (!Number.isFinite(tokens) || tokens <= 0) return ""
   if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(1)}M tok`
   if (tokens >= 1_000) return `${(tokens / 1_000).toFixed(1)}k tok`
   return `${String(tokens)} tok`
