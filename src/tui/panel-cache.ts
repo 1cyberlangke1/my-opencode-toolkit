@@ -2,7 +2,7 @@ import type { Context } from "@opencode/plugin/tui/context"
 import { createSignal, onCleanup, type Accessor } from "solid-js"
 
 import { resolveMessages } from "../i18n/index.ts"
-import { readEventSessionID } from "../shared/events.ts"
+import { readEventData, readEventSessionID } from "../shared/events.ts"
 import { toolkitRpc, type PanelData, type ToolkitRpcClient } from "../shared/rpc.ts"
 import { unrefTimer } from "../shared/timer.ts"
 
@@ -168,8 +168,29 @@ export function createTuiRuntime(input: {
   let offListen: () => void = () => undefined
   try {
     const off = input.context.data.listen(({ details }) => {
-      if (!isOwnSessionEvent(details, input.sessionID)) return
-      schedule()
+      if (isOwnSessionEvent(details, input.sessionID)) {
+        schedule()
+        return
+      }
+      if (
+        details.type === "session.created" ||
+        details.type === "session.deleted" ||
+        details.type === "session.archived"
+      ) {
+        const data = readEventData(details)
+        const parentID = typeof data?.["parentID"] === "string" ? data["parentID"] : undefined
+        if (parentID === input.sessionID) {
+          schedule()
+          return
+        }
+        const eventSessionID = readEventSessionID(details)
+        if (
+          eventSessionID !== undefined &&
+          (panel()?.subagents.some((sub) => sub.id === eventSessionID) ?? false)
+        ) {
+          schedule()
+        }
+      }
     })
     if (typeof off === "function") offListen = off
   } catch {

@@ -5,6 +5,7 @@ import { extractUsageDeltaFromStepData } from "./commit-attribution/usage-traile
 import { createSessionRoles } from "./shared/session-role.ts"
 import { createNotifier } from "./notification/index.ts"
 import { ProviderService } from "./provider/service.ts"
+import { createQuotaService } from "./quota/index.ts"
 import { listKnownModels, registerToolkitRpc } from "./rpc-handlers.ts"
 import { registerScheduling } from "./scheduling/index.ts"
 import { createSessionPruneScheduler } from "./sessions/index.ts"
@@ -75,10 +76,12 @@ export default Plugin.define({
     const providerService = new ProviderService({
       listKnownModels: () => listKnownModels(ctx),
     })
+    const quotaService = createQuotaService()
 
     const traceRecorder = createTraceRecorder()
     const rpc = await registerToolkitRpc({
       traceRecorder,
+      quotaService,
       ctx,
       scheduling,
       stats,
@@ -219,6 +222,13 @@ export default Plugin.define({
         if (event.type === "model.updated" || event.type === "provider.updated") {
           subagentModelGuard.invalidateAvailableModels()
         }
+        if (
+          event.type === "provider.updated" ||
+          event.type === "credential.updated" ||
+          event.type === "credential.switched"
+        ) {
+          quotaService.invalidate()
+        }
         return Promise.resolve()
       },
       (event) => timePulse.handle(event),
@@ -267,6 +277,22 @@ export default Plugin.define({
           panelEmitter.emit(sessionID)
           return
         }
+        if (event.type === "session.created") {
+          subagentCache.invalidateAll()
+          const parentID = readEventData(event)?.["parentID"]
+          if (typeof parentID === "string" && parentID.length > 0) {
+            panelEmitter.emit(parentID)
+          }
+          return
+        }
+        if (event.type === "session.archived") {
+          subagentCache.invalidateAll()
+          const parentID = readEventData(event)?.["parentID"]
+          if (typeof parentID === "string" && parentID.length > 0) {
+            panelEmitter.emit(parentID)
+          }
+          return
+        }
         if (event.type === "session.deleted") {
           subagentModelGuard.forget(sessionID)
           timePulse.forget(sessionID)
@@ -275,7 +301,11 @@ export default Plugin.define({
           traceRecorder.forget(sessionID)
           forgetSessionOwnership(ctx, sessionID)
           panelEmitter.forget(sessionID)
-          subagentCache.forget(sessionID)
+          subagentCache.invalidateAll()
+          const parentID = readEventData(event)?.["parentID"]
+          if (typeof parentID === "string" && parentID.length > 0) {
+            panelEmitter.emit(parentID)
+          }
           await stats.deleteSession(sessionID)
           return
         }

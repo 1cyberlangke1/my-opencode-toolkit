@@ -113,6 +113,17 @@ export type SubagentModelGuardSettings = {
   readonly pruneUnavailableModels: boolean
 }
 
+/** 套餐配额侧边栏显示模式：默认仅在使用套餐模型（含未清理子代理）时显示。 */
+export type QuotaDisplayMode = "plan-only" | "always" | "off"
+
+/** 套餐配额侧边栏设置。 */
+export type QuotaSettings = {
+  /** 显示模式：`plan-only`（默认）/ `always` / `off`。 */
+  readonly displayMode: QuotaDisplayMode
+  /** 用户在设置里主动隐藏的套餐 ID 列表；空数组表示所有已登录套餐默认开启。 */
+  readonly disabledPlans: readonly string[]
+}
+
 /** 插件全部设置。 */
 export type Settings = {
   readonly lang: Lang
@@ -131,6 +142,8 @@ export type Settings = {
   readonly sessionCleanup: SessionCleanupSettings
   /** 子代理模型白名单守卫设置。 */
   readonly subagentModelGuard: SubagentModelGuardSettings
+  /** 套餐配额侧边栏设置。 */
+  readonly quota: QuotaSettings
 }
 
 /**
@@ -188,6 +201,10 @@ export const DEFAULT_SETTINGS: Settings = {
     allowedModels: [],
     pruneUnavailableModels: true,
   },
+  quota: {
+    displayMode: "plan-only",
+    disabledPlans: [],
+  },
 }
 
 /**
@@ -208,6 +225,7 @@ export function normalizeSettings(raw: unknown): Settings {
   const commitAttribution = asRecord(record["commitAttribution"]) ?? {}
   const sessionCleanup = asRecord(record["sessionCleanup"]) ?? {}
   const subagentModelGuard = asRecord(record["subagentModelGuard"]) ?? {}
+  const quota = asRecord(record["quota"]) ?? {}
 
   return {
     lang: readEnum(record["lang"], ["auto", "zh", "en"], d.lang),
@@ -284,6 +302,10 @@ export function normalizeSettings(raw: unknown): Settings {
         subagentModelGuard["pruneUnavailableModels"],
         d.subagentModelGuard.pruneUnavailableModels,
       ),
+    },
+    quota: {
+      displayMode: readEnum(quota["displayMode"], ["plan-only", "always", "off"], d.quota.displayMode),
+      disabledPlans: readModelList(quota["disabledPlans"], d.quota.disabledPlans),
     },
   }
 }

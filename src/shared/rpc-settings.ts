@@ -145,6 +145,15 @@ const SettingsFields = {
     required: ["enabled", "allowedModels", "pruneUnavailableModels"],
     additionalProperties: false,
   },
+  quota: {
+    type: "object",
+    properties: {
+      displayMode: { type: "string", enum: ["plan-only", "always", "off"] },
+      disabledPlans: { type: "array", items: { type: "string" } },
+    },
+    required: ["displayMode", "disabledPlans"],
+    additionalProperties: false,
+  },
 } as const
 
 const SettingsRequired = [
@@ -160,6 +169,7 @@ const SettingsRequired = [
   "commitAttribution",
   "sessionCleanup",
   "subagentModelGuard",
+  "quota",
 ] as const
 
 /** 设置写入的输入：完整设置 + 层路径。 */

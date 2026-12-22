@@ -18,7 +18,9 @@ export const SIDEBAR_HUB_SYMBOL = Symbol.for("my-opencode-sidebar-hub:v1")
 
 /** 约定优先级常量，供各插件对齐交织顺序。 */
 export const SIDEBAR_PRIORITY = {
-  /** 上下文占用显示（最高优先级）。 */
+  /** 套餐配额进度条（侧边栏最高优先级）。 */
+  QUOTA: 5,
+  /** 上下文占用显示。 */
   CONTEXT: 10,
   /** 压缩实时进度条（仅次于上下文占用，压缩时显示）。 */
   COMPACTION_PROGRESS: 12,

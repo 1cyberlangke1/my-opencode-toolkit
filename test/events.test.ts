@@ -15,7 +15,9 @@ const EVENT: PluginEvent = { type: "session.execution.succeeded", data: { sessio
 describe("HANDLED_EVENT_TYPES", () => {
   it("包含所有 handler 会分支处理的事件", () => {
     const required = [
+      "session.created",
       "session.deleted",
+      "session.archived",
       "session.status",
       "session.execution.succeeded",
       "session.execution.failed",
@@ -28,6 +30,8 @@ describe("HANDLED_EVENT_TYPES", () => {
       "permission.asked",
       "model.updated",
       "provider.updated",
+      "credential.updated",
+      "credential.switched",
     ]
     for (const type of required) {
       expect(isHandledEventType(type)).toBe(true)
@@ -42,7 +46,6 @@ describe("HANDLED_EVENT_TYPES", () => {
       "session.tool.input.delta",
       "session.step.streamed",
       "filesystem.changed",
-      "session.created",
     ]) {
       expect(isHandledEventType(type)).toBe(false)
     }

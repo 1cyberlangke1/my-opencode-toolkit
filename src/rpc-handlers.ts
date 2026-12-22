@@ -2,6 +2,7 @@ import type { Plugin } from "@opencode/plugin"
 
 import type { ProviderService } from "./provider/service.ts"
 import type { CustomProviderConfig, KnownModelRef } from "./provider/types.ts"
+import type { QuotaService } from "./quota/index.ts"
 import type { SchedulingHandle } from "./scheduling/index.ts"
 import { DEFAULT_MAX_AGE_DAYS } from "./scheduling/types.ts"
 import { discoverRules, openRuleInExternalEditor, saveRuleFile } from "./rules/index.ts"
@@ -164,6 +165,8 @@ export type ToolkitRpcArgs = {
   readonly getSessionPruneNextAt?: () => number | undefined
   /** 当前会话上下文轨迹记录器。 */
   readonly traceRecorder?: TraceRecorder
+  /** 已登录套餐配额查询服务。 */
+  readonly quotaService?: QuotaService
 }
 
 /**
@@ -370,6 +373,12 @@ export async function registerToolkitRpc(args: ToolkitRpcArgs) {
       const settings = await loadSettings(ctx)
       const editorCommand = explicit.length > 0 ? explicit : (settings.editor.enabled ? settings.editor.command.trim() : "")
       return openRuleInExternalEditor(ctx.location.directory, targetPath, editorCommand)
+    },
+    quotaGet: async () => {
+      if (args.quotaService === undefined) {
+        return { ok: true, plans: [], fetchedAt: Date.now() }
+      }
+      return args.quotaService.getSnapshot()
     },
   })
 }

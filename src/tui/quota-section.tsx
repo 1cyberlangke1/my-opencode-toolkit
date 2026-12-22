@@ -1,0 +1,244 @@
+import type { Context } from "@opencode/plugin/tui/context"
+import { For, Show, createEffect, createMemo, createSignal, onCleanup } from "solid-js"
+
+import {
+  filterVisibleQuotaPlans,
+  mergeQuotaPlans,
+  normalizeUsageLimitsToPlans,
+  renderProgressBar,
+  summarizeQuotaPeak,
+  type ActiveModelRef,
+  type NativeUsageLimitsLike,
+  type QuotaPlanSnapshot,
+  type QuotaSnapshotResponse,
+  type QuotaWindow,
+} from "../shared/quota.ts"
+import { toolkitRpc } from "../shared/rpc.ts"
+import { unrefTimer } from "../shared/timer.ts"
+import { formatCountdown, padRight } from "./format.ts"
+import { panelRpcOptions } from "./panel-cache.ts"
+import type { SidebarSectionView } from "./sidebar-sections.tsx"
+
+/** TUI 侧栏配额自动刷新间隔（60 秒；服务端自带 30 秒 TTL 缓存）。 */
+const QUOTA_POLL_INTERVAL_MS = 60_000
+
+const CREDENTIAL_EVENTS = new Set(["credential.updated", "credential.switched", "provider.updated"])
+
+/**
+ * 输入：TUI 上下文。
+ * 输出：OpenCode 原生 `usage.limits` 归一化后的套餐列表。
+ * 预期：安全兼容测试 mock（缺失 `data.location.usage` 时返回空数组，不抛异常）。
+ */
+export function readNativeUsagePlans(context: Context, now: number): readonly QuotaPlanSnapshot[] {
+  try {
+    const usage = (context.data as {
+      readonly location?: {
+        readonly usage?: {
+          readonly limits?: (location?: { readonly directory: string }) => NativeUsageLimitsLike | null | undefined
+        }
+      }
+    }).location?.usage
+    if (usage?.limits === undefined) return []
+    const loc = context.location?.directory === undefined ? undefined : { directory: context.location.directory }
+    const raw = usage.limits(loc)
+    return normalizeUsageLimitsToPlans(raw, now)
+  } catch {
+    return []
+  }
+}
+
+/**
+ * 输入：TUI 上下文。
+ * 输出：触发原生 `usage.sync()`（非阻塞，测试 mock 缺失时静默跳过）。
+ */
+function triggerNativeUsageSync(context: Context): void {
+  try {
+    const usage = (context.data as {
+      readonly location?: {
+        readonly usage?: {
+          readonly sync?: (location?: { readonly directory: string }) => Promise<unknown>
+        }
+      }
+    }).location?.usage
+    if (usage?.sync === undefined) return
+    const loc = context.location?.directory === undefined ? undefined : { directory: context.location.directory }
+    void usage.sync(loc).catch(() => undefined)
+  } catch {
+    // 宿主不支持或 mock 缺失时忽略
+  }
+}
+
+/**
+ * 输入：TUI 上下文。
+ * 输出：当前主会话激活的模型引用；读取失败时返回 `undefined`。
+ */
+function readCurrentModel(context: Context): ActiveModelRef | undefined {
+  try {
+    const current = (context.ui as {
+      readonly model?: {
+        readonly current?: () => { readonly providerID?: string; readonly modelID?: string; readonly id?: string } | undefined
+      }
+    }).model?.current?.()
+    if (current === undefined) return undefined
+    const providerID = typeof current.providerID === "string" ? current.providerID.trim() : ""
+    const modelID =
+      typeof current.modelID === "string" && current.modelID.trim().length > 0
+        ? current.modelID.trim()
+        : typeof current.id === "string"
+          ? current.id.trim()
+          : ""
+    if (providerID.length === 0) return undefined
+    return { providerID, modelID }
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * 输入：TUI 上下文 + 侧栏视图 + 可选服务端配额读取器（测试注入用）。
+ * 输出：可折叠的套餐配额侧边栏分区（侧边栏最高优先级）。
+ * 预期：
+ *   - 合并 OpenCode 原生 `usage.limits` 与服务端已登录第三方套餐配额；
+ *   - 默认 `plan-only` 模式仅在使用套餐模型（主会话或未清理子代理）时显示，子代理全部清理后自动隐藏；
+ *   - 支持 `always` / `off` 以及按套餐开关过滤；进度条按占用率自动着色。
+ */
+export function QuotaSection(props: {
+  readonly context: Context
+  readonly view: SidebarSectionView
+  readonly readQuota?: () => Promise<QuotaSnapshotResponse>
+}) {
+  const { settings, copy, quotaOpen, toggleQuota, sectionHeader, subagents, base, muted, success, warning, error, now } =
+    props.view
+
+  const [serverPlans, setServerPlans] = createSignal<readonly QuotaPlanSnapshot[]>([])
+  let disposed = false
+
+  const fetchServerQuota = (): void => {
+    if (disposed || settings().quota.displayMode === "off") return
+    const loader =
+      props.readQuota ??
+      (() => {
+        try {
+          const rpc = toolkitRpc(props.context.client)
+          return rpc.quotaGet({}, panelRpcOptions(props.context))
+        } catch {
+          return Promise.resolve<QuotaSnapshotResponse>({ ok: true, plans: [], fetchedAt: Date.now() })
+        }
+      })
+    void loader()
+      .then((res) => {
+        if (!disposed && res.ok) setServerPlans(res.plans)
+      })
+      .catch(() => undefined)
+  }
+
+  // 当显示模式从 off 切到 plan-only/always 时立即拉取一次最新配额。
+  createEffect(() => {
+    const mode = settings().quota.displayMode
+    if (mode === "off") return
+    triggerNativeUsageSync(props.context)
+    fetchServerQuota()
+  })
+
+  const pollTimer = setInterval(() => {
+    if (disposed || settings().quota.displayMode === "off") return
+    triggerNativeUsageSync(props.context)
+    fetchServerQuota()
+  }, QUOTA_POLL_INTERVAL_MS)
+  unrefTimer(pollTimer)
+
+  let offListen: () => void = () => undefined
+  try {
+    const off = props.context.data.listen(({ details }) => {
+      if (!CREDENTIAL_EVENTS.has(details.type)) return
+      triggerNativeUsageSync(props.context)
+      fetchServerQuota()
+    })
+    if (typeof off === "function") offListen = off
+  } catch {
+    // 测试 mock 未提供 data.listen 时静默跳过
+  }
+
+  onCleanup(() => {
+    disposed = true
+    clearInterval(pollTimer)
+    try {
+      offListen()
+    } catch {
+      // 忽略清理异常
+    }
+  })
+
+  const mergedPlans = createMemo(() =>
+    mergeQuotaPlans(readNativeUsagePlans(props.context, now()), serverPlans()),
+  )
+
+  const visiblePlans = createMemo(() => {
+    const activeModel = readCurrentModel(props.context)
+    return filterVisibleQuotaPlans({
+      plans: mergedPlans(),
+      settings: settings().quota,
+      ...(activeModel === undefined ? {} : { activeModel }),
+      subagents: subagents(),
+    })
+  })
+
+  const peak = createMemo(() => summarizeQuotaPeak(visiblePlans()))
+
+  const meterColor = (win: { readonly percent: number; readonly limited: boolean }) => {
+    if (win.limited || win.percent >= 90) return error()
+    if (win.percent >= 70) return warning()
+    return success()
+  }
+
+  const renderWindowRow = (win: QuotaWindow) => {
+    const bar = renderProgressBar(win.percent, 10)
+    const color = meterColor(win)
+    const label = padRight(win.label, 6)
+    const pctText = `${String(Math.round(win.percent))}%`
+    const remaining = win.resetsAt !== undefined ? win.resetsAt - now() : undefined
+    return (
+      <text>
+        <span style={{ fg: muted() }}>{label} </span>
+        <span style={{ fg: color }}>{bar}</span>
+        <span style={{ fg: color }}>{` ${pctText}`}</span>
+        <Show when={win.limited}>
+          <span style={{ fg: error() }}>{` ${copy().panel.quotaLimited}`}</span>
+        </Show>
+        <Show when={!win.limited && remaining !== undefined && remaining > 0}>
+          <span style={{ fg: muted() }}>{` · ${formatCountdown(remaining ?? 0)}`}</span>
+        </Show>
+        <Show when={win.detail !== undefined}>
+          <span style={{ fg: muted() }}>{` (${win.detail ?? ""})`}</span>
+        </Show>
+      </text>
+    )
+  }
+
+  return (
+    <Show when={visiblePlans().length > 0}>
+      <box flexDirection="column" gap={0}>
+        {sectionHeader(
+          copy().panel.quota,
+          quotaOpen(),
+          toggleQuota,
+          <text fg={meterColor(peak())}>{`(${String(Math.round(peak().percent))}%)`}</text>,
+        )}
+        <Show when={quotaOpen()}>
+          <box paddingLeft={2} flexDirection="column" gap={0}>
+            <For each={visiblePlans()}>
+              {(plan) => (
+                <box flexDirection="column" gap={0}>
+                  <text fg={base()}>
+                    <b>{plan.label}</b>
+                  </text>
+                  <For each={plan.windows}>{(win) => renderWindowRow(win)}</For>
+                </box>
+              )}
+            </For>
+          </box>
+        </Show>
+      </box>
+    </Show>
+  )
+}

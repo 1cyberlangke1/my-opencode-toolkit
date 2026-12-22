@@ -1,0 +1,349 @@
+import { describe, expect, it } from "vitest"
+
+import { DEFAULT_QUOTA_ADAPTERS, type QuotaFetch } from "../src/quota/adapters.ts"
+import { parseAuthJson, type StoredProviderCredential } from "../src/quota/auth-store.ts"
+import { createQuotaService } from "../src/quota/index.ts"
+import {
+  collectActiveModelRefs,
+  filterVisibleQuotaPlans,
+  mergeQuotaPlans,
+  normalizeUsageLimitsToPlans,
+  renderProgressBar,
+  summarizeQuotaPeak,
+  type QuotaPlanSnapshot,
+} from "../src/shared/quota.ts"
+import { DEFAULT_SETTINGS, normalizeSettings } from "../src/shared/settings.ts"
+
+function mockResponse(body: unknown, status = 200) {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    json: () => Promise.resolve(body),
+  }
+}
+
+describe("quota settings normalization", () => {
+  it("默认启用 plan-only 模式且不隐藏任何已登录套餐", () => {
+    expect(DEFAULT_SETTINGS.quota).toEqual({
+      displayMode: "plan-only",
+      disabledPlans: [],
+    })
+    const normalized = normalizeSettings({
+      quota: {
+        displayMode: "invalid-mode",
+        disabledPlans: ["  anthropic-oauth ", "ANTHROPIC-OAUTH", "", "openai-codex"],
+      },
+    })
+    expect(normalized.quota.displayMode).toBe("plan-only")
+    expect(normalized.quota.disabledPlans).toEqual(["anthropic-oauth", "openai-codex"])
+  })
+
+  it("支持 always 与 off 模式", () => {
+    expect(normalizeSettings({ quota: { displayMode: "always" } }).quota.displayMode).toBe("always")
+    expect(normalizeSettings({ quota: { displayMode: "off" } }).quota.displayMode).toBe("off")
+  })
+})
+
+describe("normalizeUsageLimitsToPlans & mergeQuotaPlans", () => {
+  it("归一化 OpenCode Go 与 Console Budgets 并把秒级时间戳转为毫秒", () => {
+    const plans = normalizeUsageLimitsToPlans(
+      {
+        go: {
+          rolling: { percent: 42.34, limited: false, resetsAt: 1_800_000_000 },
+          weekly: { percent: 80, limited: false, resetsAt: 1_800_500_000_000 },
+          monthly: { percent: 100, limited: true, resetsAt: 0 },
+        },
+        budgets: [
+          {
+            id: "b1",
+            limit: 50,
+            spent: 12.5,
+            coverage: "models",
+            models: [{ providerID: "Anthropic", modelID: "claude-sonnet-4", name: "Claude Sonnet 4" }],
+            resetsAt: 1_800_900_000,
+          },
+        ],
+      },
+      1_700_000_000_000,
+    )
+
+    expect(plans).toHaveLength(2)
+    expect(plans[0]?.id).toBe("opencode-go")
+    expect(plans[0]?.windows[0]).toEqual({
+      id: "rolling",
+      label: "5h",
+      percent: 42.3,
+      limited: false,
+      resetsAt: 1_800_000_000_000,
+    })
+    expect(plans[0]?.windows[2]?.limited).toBe(true)
+    expect(plans[0]?.windows[2]?.resetsAt).toBeUndefined()
+
+    expect(plans[1]?.id).toBe("opencode-budgets")
+    expect(plans[1]?.modelIDs).toEqual(["anthropic/claude-sonnet-4"])
+    expect(plans[1]?.windows[0]?.percent).toBe(25)
+    expect(plans[1]?.windows[0]?.detail).toBe("$12.50/$50.00")
+  })
+
+  it("合并时原生套餐优先且按 id 去重", () => {
+    const nativePlan: QuotaPlanSnapshot = {
+      id: "opencode-go",
+      providerIDs: ["opencode"],
+      label: "OpenCode Go (native)",
+      source: "native",
+      windows: [{ id: "rolling", label: "5h", percent: 15, limited: false }],
+      fetchedAt: 1,
+    }
+    const serverDuplicate: QuotaPlanSnapshot = {
+      ...nativePlan,
+      label: "OpenCode Go (server)",
+      source: "api",
+    }
+    const claudePlan: QuotaPlanSnapshot = {
+      id: "anthropic-oauth",
+      providerIDs: ["anthropic"],
+      label: "Claude",
+      source: "oauth",
+      windows: [{ id: "five_hour", label: "5h", percent: 55, limited: false }],
+      fetchedAt: 1,
+    }
+    const merged = mergeQuotaPlans([nativePlan], [serverDuplicate, claudePlan])
+    expect(merged.map((p) => p.label)).toEqual(["OpenCode Go (native)", "Claude"])
+  })
+})
+
+describe("filterVisibleQuotaPlans", () => {
+  const goPlan: QuotaPlanSnapshot = {
+    id: "opencode-go",
+    providerIDs: ["opencode", "opencode-go"],
+    label: "OpenCode Go",
+    source: "native",
+    windows: [{ id: "rolling", label: "5h", percent: 35, limited: false }],
+    fetchedAt: 1,
+  }
+  const claudePlan: QuotaPlanSnapshot = {
+    id: "anthropic-oauth",
+    providerIDs: ["anthropic"],
+    label: "Claude",
+    source: "oauth",
+    windows: [{ id: "five_hour", label: "5h", percent: 60, limited: false }],
+    fetchedAt: 1,
+  }
+  const modelScopedBudget: QuotaPlanSnapshot = {
+    id: "opencode-budgets",
+    providerIDs: ["openai"],
+    modelIDs: ["openai/gpt-5"],
+    label: "OpenCode Console",
+    source: "native",
+    windows: [{ id: "b1", label: "budget", percent: 50, limited: false }],
+    fetchedAt: 1,
+  }
+
+  it("plan-only 默认模式：主会话命中对应套餐才显示", () => {
+    const visible = filterVisibleQuotaPlans({
+      plans: [goPlan, claudePlan],
+      settings: { displayMode: "plan-only", disabledPlans: [] },
+      activeModel: { providerID: "anthropic", modelID: "claude-sonnet-4" },
+      subagents: [],
+    })
+    expect(visible.map((p) => p.id)).toEqual(["anthropic-oauth"])
+  })
+
+  it("plan-only 模式：主会话未用套餐模型，但有存活子代理调用套餐模型时显示；子代理全部清理后立即隐藏", () => {
+    const withSubagent = filterVisibleQuotaPlans({
+      plans: [goPlan, claudePlan],
+      settings: { displayMode: "plan-only", disabledPlans: [] },
+      activeModel: { providerID: "deepseek", modelID: "deepseek-chat" },
+      subagents: [{ providerID: "anthropic", modelID: "claude-sonnet-4" }],
+    })
+    expect(withSubagent.map((p) => p.id)).toEqual(["anthropic-oauth"])
+
+    const afterCleared = filterVisibleQuotaPlans({
+      plans: [goPlan, claudePlan],
+      settings: { displayMode: "plan-only", disabledPlans: [] },
+      activeModel: { providerID: "deepseek", modelID: "deepseek-chat" },
+      subagents: [],
+    })
+    expect(afterCleared).toEqual([])
+  })
+
+  it("modelIDs 限定型预算只匹配指定模型", () => {
+    const unmatched = filterVisibleQuotaPlans({
+      plans: [modelScopedBudget],
+      settings: { displayMode: "plan-only", disabledPlans: [] },
+      activeModel: { providerID: "openai", modelID: "gpt-4o-mini" },
+      subagents: [],
+    })
+    expect(unmatched).toEqual([])
+
+    const matched = filterVisibleQuotaPlans({
+      plans: [modelScopedBudget],
+      settings: { displayMode: "plan-only", disabledPlans: [] },
+      activeModel: { providerID: "openai", modelID: "gpt-5" },
+      subagents: [],
+    })
+    expect(matched.map((p) => p.id)).toEqual(["opencode-budgets"])
+  })
+
+  it("always 模式显示全部未禁用套餐；disabledPlans 可按套餐关闭；off 模式全部隐藏", () => {
+    const always = filterVisibleQuotaPlans({
+      plans: [goPlan, claudePlan],
+      settings: { displayMode: "always", disabledPlans: ["opencode-go"] },
+      activeModel: { providerID: "deepseek", modelID: "deepseek-chat" },
+      subagents: [],
+    })
+    expect(always.map((p) => p.id)).toEqual(["anthropic-oauth"])
+
+    const off = filterVisibleQuotaPlans({
+      plans: [goPlan, claudePlan],
+      settings: { displayMode: "off", disabledPlans: [] },
+      activeModel: { providerID: "anthropic", modelID: "claude-sonnet-4" },
+      subagents: [],
+    })
+    expect(off).toEqual([])
+  })
+
+  it("collectActiveModelRefs 去重并忽略空 providerID", () => {
+    const refs = collectActiveModelRefs(
+      { providerID: "Anthropic", modelID: "claude-sonnet-4" },
+      [
+        { providerID: "anthropic", modelID: "claude-sonnet-4" },
+        { providerID: "openai", modelID: "gpt-5" },
+        { providerID: "" },
+      ],
+    )
+    expect(refs).toEqual([
+      { providerID: "anthropic", modelID: "claude-sonnet-4" },
+      { providerID: "openai", modelID: "gpt-5" },
+    ])
+  })
+})
+
+describe("auth-store & third-party adapters & quotaService", () => {
+  it("parseAuthJson 解析多种凭证形状并忽略非法字段", () => {
+    const map = parseAuthJson(
+      JSON.stringify({
+        Anthropic: { type: "oauth", access: "ant-tok", expires: 9999999999999 },
+        openai: { type: "oauth", access: "oai-tok", accountId: "acct_1" },
+        "github-copilot": { type: "oauth", access: "gh-tok" },
+        opencode: { type: "api", key: "oc-key" },
+        broken: { type: "oauth", access: "   " },
+      }),
+    )
+    expect(map.get("anthropic")?.token).toBe("ant-tok")
+    expect(map.get("openai")?.accountId).toBe("acct_1")
+    expect(map.get("github-copilot")?.token).toBe("gh-tok")
+    expect(map.get("opencode")?.token).toBe("oc-key")
+    expect(map.has("broken")).toBe(false)
+  })
+
+  it("createQuotaService 并发查询四个已登录适配器并隔离单点失败、支持 TTL 缓存与失效", async () => {
+    const calls: string[] = []
+    let nowValue = 1_700_000_000_000
+    const creds = new Map<string, StoredProviderCredential>([
+      ["opencode", { providerID: "opencode", type: "api", token: "oc-key" }],
+      ["anthropic", { providerID: "anthropic", type: "oauth", token: "ant-tok" }],
+      ["openai", { providerID: "openai", type: "oauth", token: "oai-tok", accountId: "acct_1" }],
+      ["github-copilot", { providerID: "github-copilot", type: "oauth", token: "gh-tok" }],
+    ])
+
+    const fetchImpl: QuotaFetch = (url) => {
+      calls.push(url)
+      if (url.includes("opencode.ai")) {
+        return Promise.resolve(
+          mockResponse({
+            rolling: { percent: 20, limited: false, resetsAt: 1_700_003_600 },
+            weekly: { percent: 45, limited: false, resetsAt: 1_700_500_000 },
+          }),
+        )
+      }
+      if (url.includes("api.anthropic.com")) {
+        return Promise.resolve(
+          mockResponse({
+            five_hour: { utilization: 62.5, resets_at: "2026-12-22T12:00:00Z" },
+            seven_day: { utilization: 31, resets_at: "2026-12-28T00:00:00Z" },
+          }),
+        )
+      }
+      if (url.includes("chatgpt.com")) {
+        // 模拟单点失败：不得影响其余 3 个套餐
+        return Promise.resolve(mockResponse({}, 401))
+      }
+      if (url.includes("api.github.com")) {
+        return Promise.resolve(
+          mockResponse({
+            quota_reset_date_utc: "2027-01-01T00:00:00Z",
+            quota_snapshots: {
+              premium_interactions: {
+                entitlement: 300,
+                remaining: 150,
+                percent_remaining: 50,
+                unlimited: false,
+              },
+            },
+          }),
+        )
+      }
+      return Promise.resolve(mockResponse({}, 404))
+    }
+
+    const service = createQuotaService({
+      adapters: DEFAULT_QUOTA_ADAPTERS,
+      readAuth: () => Promise.resolve(creds),
+      fetchImpl,
+      ttlMs: 30_000,
+      now: () => nowValue,
+    })
+
+    // 并发去重：同时发两次请求，每个适配器只打一次上游
+    const [r1, r2] = await Promise.all([service.getSnapshot(), service.getSnapshot()])
+    expect(r1).toEqual(r2)
+    expect(calls).toHaveLength(4)
+    expect(r1.plans.map((p) => p.id)).toEqual(["opencode-go", "anthropic-oauth", "github-copilot"])
+    expect(r1.plans[1]?.windows[0]?.percent).toBe(62.5)
+    expect(r1.plans[2]?.windows[0]?.percent).toBe(50)
+    expect(r1.plans[2]?.windows[0]?.detail).toBe("150/300")
+
+    // TTL 内命中缓存，不再请求上游
+    nowValue += 10_000
+    await service.getSnapshot()
+    expect(calls).toHaveLength(4)
+
+    // invalidate 后重新拉取
+    service.invalidate()
+    await service.getSnapshot()
+    expect(calls).toHaveLength(8)
+  })
+})
+
+describe("renderProgressBar & summarizeQuotaPeak", () => {
+  it("按宽度渲染等宽进度条并钳制边界", () => {
+    expect(renderProgressBar(0, 10)).toBe("░░░░░░░░░░")
+    expect(renderProgressBar(50, 10)).toBe("█████░░░░░")
+    expect(renderProgressBar(100, 10)).toBe("██████████")
+    expect(renderProgressBar(140, 10)).toBe("██████████")
+    expect(renderProgressBar(-5, 10)).toBe("░░░░░░░░░░")
+  })
+
+  it("计算多套餐中的最高占用率与限流标志", () => {
+    const peak = summarizeQuotaPeak([
+      {
+        id: "p1",
+        providerIDs: ["a"],
+        label: "A",
+        source: "oauth",
+        windows: [{ id: "w1", label: "5h", percent: 42, limited: false }],
+        fetchedAt: 1,
+      },
+      {
+        id: "p2",
+        providerIDs: ["b"],
+        label: "B",
+        source: "oauth",
+        windows: [{ id: "w2", label: "7d", percent: 91.4, limited: true }],
+        fetchedAt: 1,
+      },
+    ])
+    expect(peak).toEqual({ percent: 91.4, limited: true })
+  })
+})

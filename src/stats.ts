@@ -100,10 +100,18 @@ export async function listSubagents(
       const cache = session.tokens.cache
       const updated = count(session.time.updated)
       const cacheRead = count(cache.read)
+      const providerID = typeof session.model?.providerID === "string" && session.model.providerID.length > 0
+        ? session.model.providerID
+        : undefined
+      const modelID = typeof session.model?.id === "string" && session.model.id.length > 0
+        ? session.model.id
+        : undefined
       return {
         id: session.id,
         title: session.title ?? session.id,
         ...(session.agent === undefined ? {} : { agent: session.agent }),
+        ...(providerID === undefined ? {} : { providerID }),
+        ...(modelID === undefined ? {} : { modelID }),
         ...(session.outcome === undefined ? {} : { outcome: session.outcome }),
         updatedAt: updated,
         input: count(session.tokens.input) + cacheRead + count(cache.write),
@@ -128,6 +136,8 @@ export type SubagentListCache = {
   list(sessionID: string): Promise<readonly PanelSubagent[]>
   /** 输入：父会话 ID；输出：无。预期：丢弃该会话缓存，下次读取重新翻页。 */
   invalidate(sessionID: string): void
+  /** 输入：无；输出：无。预期：子代理被删除/归档时清空所有父会话缓存，立即反映最新存活列表。 */
+  invalidateAll(): void
   /** 输入：父会话 ID；输出：无。预期：会话删除时同时释放缓存。 */
   forget(sessionID: string): void
 }
@@ -167,6 +177,10 @@ export function createSubagentListCache(
     invalidate(sessionID) {
       generation += 1
       entries.delete(sessionID)
+    },
+    invalidateAll() {
+      generation += 1
+      entries.clear()
     },
     forget(sessionID) {
       generation += 1

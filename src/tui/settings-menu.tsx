@@ -11,12 +11,14 @@ import { createMemo, createSignal, onCleanup } from "solid-js"
 import type { Messages } from "../i18n/index.ts"
 import type { CustomProviderConfig } from "../provider/types.ts"
 import { DEFAULT_COMMIT_ATTRIBUTION_SETTINGS, type CoauthorRule } from "../shared/coauthor.ts"
+import { mergeQuotaPlans, type QuotaPlanSnapshot } from "../shared/quota.ts"
 import type { RpcCallOptions, ToolkitRpcClient } from "../shared/rpc.ts"
 import type { Settings } from "../shared/settings.ts"
 import type { UpdateCheckResult } from "../shared/update.ts"
 import { PLUGIN_VERSION } from "../shared/version.ts"
 import { editProviderDialog } from "./provider-edit-dialog.ts"
 import { startAddProviderWizard } from "./provider-menu.ts"
+import { readNativeUsagePlans } from "./quota-section.tsx"
 import { openSessionMenu } from "./session-menu.ts"
 import { setActiveDialogLocale } from "./settings/dialog-shell.tsx"
 import type { HeaderUpdateBadge } from "./settings/kit-types.ts"
@@ -266,6 +268,65 @@ export function createSettingsMenu(deps: SettingsMenuDeps): {
       openPanel("features")
     }
 
+    const onManageQuotaPlans = async (): Promise<void> => {
+      const text = copy()
+      let serverPlans: readonly QuotaPlanSnapshot[] = []
+      try {
+        const res = await rpc.quotaGet({}, rpcOptions())
+        if (isPanelClosed()) return
+        if (res.ok) serverPlans = res.plans
+      } catch {
+        // 服务端拉取失败时仍展示原生已登录套餐
+      }
+      if (isPanelClosed()) return
+      const detected = mergeQuotaPlans(readNativeUsagePlans(context, Date.now()), serverPlans)
+      const knownIds = new Set(detected.map((p) => p.id.toLowerCase()))
+      const extraDisabled = settings().quota.disabledPlans.filter((id) => !knownIds.has(id.toLowerCase()))
+      if (detected.length === 0 && extraDisabled.length === 0) {
+        toast(text.menu.quotaPlansEmpty)
+        openPanel("ui")
+        return
+      }
+      while (!isPanelClosed()) {
+        const current = settings()
+        const disabledSet = new Set(current.quota.disabledPlans.map((id) => id.toLowerCase()))
+        const options: UnifiedSelectOption[] = [
+          ...detected.map((plan) => {
+            const isDisabled = disabledSet.has(plan.id.toLowerCase())
+            return {
+              title: `${isDisabled ? "[ ]" : "[x]"} ${plan.label}`,
+              value: plan.id,
+              description: isDisabled ? text.menu.quotaPlansDisabled : text.menu.quotaPlansEnabled,
+            }
+          }),
+          ...extraDisabled.map((id) => {
+            const isDisabled = disabledSet.has(id.toLowerCase())
+            return {
+              title: `${isDisabled ? "[ ]" : "[x]"} ${id}`,
+              value: id,
+              description: isDisabled ? text.menu.quotaPlansDisabled : text.menu.quotaPlansEnabled,
+            }
+          }),
+        ]
+        const chosen = await showUnifiedSelect<string>(context, {
+          title: text.menu.quotaPlansPickerTitle,
+          description: text.menu.quotaPlansPickerDesc,
+          options,
+          hint: text.menu.footerHintPicker,
+        })
+        if (chosen === undefined) break
+        const lower = chosen.toLowerCase()
+        const nextDisabled = disabledSet.has(lower)
+          ? current.quota.disabledPlans.filter((id) => id.toLowerCase() !== lower)
+          : [...current.quota.disabledPlans, chosen]
+        await update({
+          ...current,
+          quota: { ...current.quota, disabledPlans: nextDisabled },
+        })
+      }
+      if (!isPanelClosed()) openPanel("ui")
+    }
+
     const onTriggerUpdate = async (): Promise<void> => {
       let cancelled = false
       const isCancelled = (): boolean => cancelled
@@ -308,6 +369,7 @@ export function createSettingsMenu(deps: SettingsMenuDeps): {
           onEditProvider,
           onManageSessions,
           onManageSubagentModels,
+          onManageQuotaPlans,
         }),
       )
 

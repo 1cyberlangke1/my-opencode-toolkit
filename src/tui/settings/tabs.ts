@@ -13,7 +13,7 @@
 import type { Messages } from "../../i18n/index.ts"
 import type { CustomProviderConfig } from "../../provider/types.ts"
 import { SUPPORTED_CURRENCIES, type CoauthorRule } from "../../shared/coauthor.ts"
-import type { Lang, Settings, TimeTriggerMode } from "../../shared/settings.ts"
+import type { Lang, QuotaDisplayMode, Settings, TimeTriggerMode } from "../../shared/settings.ts"
 import { isValidTimezone } from "../../time/index.ts"
 import { formatIntervalSeconds, parseIntervalSeconds } from "../format.ts"
 import type { BoundSettingPath } from "../settings-bindings.ts"
@@ -62,6 +62,7 @@ type BuildToolkitTabsInput = {
   readonly onOpenEditorNow: () => void
   readonly onManageSessions?: () => void | Promise<void>
   readonly onManageSubagentModels?: () => void | Promise<void>
+  readonly onManageQuotaPlans?: () => void | Promise<void>
   readonly onAddRule: () => void | Promise<void>
   readonly onEditRule: (index: number, rule: CoauthorRule) => void | Promise<void>
   readonly onRestoreAttribution: () => void | Promise<void>
@@ -87,6 +88,7 @@ type SectionKey =
   | "commitAttribution"
   | "sessionCleanup"
   | "subagentModelGuard"
+  | "quota"
 
 type RowMeta = { readonly indent?: 1; readonly isLastChild?: boolean; readonly dimmed?: boolean }
 
@@ -105,6 +107,8 @@ export function buildSettingsTabs(input: BuildToolkitTabsInput): readonly Settin
   const attrOff = !settings.commitAttribution.enabled
   const cleanupOff = !settings.sessionCleanup.enabled
   const subagentGuardOff = !settings.subagentModelGuard.enabled
+  const quotaOff = settings.quota.displayMode === "off"
+  const disabledQuotaCount = settings.quota.disabledPlans.length
   const allowedSubagentCount = settings.subagentModelGuard.allowedModels.length
 
   const updateSection = <S extends SectionKey>(section: S, patch: Partial<Settings[S]>): Promise<void> =>
@@ -349,6 +353,29 @@ export function buildSettingsTabs(input: BuildToolkitTabsInput): readonly Settin
       copy.menu.subagentModelGuardPruneUnavailable,
       child(subagentGuardOff, true),
     ),
+    "quota.displayMode": {
+      kind: "segment",
+      id: "quota.displayMode",
+      label: copy.menu.quotaDisplayMode,
+      value: settings.quota.displayMode,
+      options: [
+        { value: "plan-only", label: copy.menu.quotaModePlanOnly },
+        { value: "always", label: copy.menu.quotaModeAlways },
+        { value: "off", label: copy.menu.quotaModeOff },
+      ],
+      onChange: (next) => updateSection("quota", { displayMode: next as QuotaDisplayMode }),
+    },
+    "quota.disabledPlans": {
+      kind: "action",
+      id: "quota.disabledPlans",
+      label: copy.menu.quotaPlans,
+      detail:
+        disabledQuotaCount > 0
+          ? copy.menu.quotaPlansDisabledCount(disabledQuotaCount)
+          : copy.menu.quotaPlansAllEnabled,
+      ...child(quotaOff, true),
+      onRun: () => input.onManageQuotaPlans?.(),
+    },
   }
 
   const ruleRows: readonly SettingsRow[] = rules.map((rule, index) => ({
@@ -425,6 +452,8 @@ export function buildSettingsTabs(input: BuildToolkitTabsInput): readonly Settin
       rows: [
         rowByPath.lang,
         { kind: "header", id: "header-sidebar", label: copy.menu.sidebar },
+        rowByPath["quota.displayMode"],
+        rowByPath["quota.disabledPlans"],
         rowByPath["scheduling.showInSidebar"],
         rowByPath["sessionCleanup.showInSidebar"],
         rowByPath["sidebar.showTools"],

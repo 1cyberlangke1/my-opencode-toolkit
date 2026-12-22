@@ -1,0 +1,260 @@
+import { testRender } from "@opentui/solid"
+import { afterEach, describe, expect, test } from "bun:test"
+import type { Context } from "@opencode/plugin/tui/context"
+import { createSignal } from "solid-js"
+
+import { resolveMessages } from "../src/i18n/index.ts"
+import type { NativeUsageLimitsLike, QuotaSnapshotResponse } from "../src/shared/quota.ts"
+import type { PanelData } from "../src/shared/rpc.ts"
+import { DEFAULT_SETTINGS, type Settings } from "../src/shared/settings.ts"
+import { Sidebar } from "../src/tui/main.tsx"
+import {
+  getSidebarHub,
+  registerSidebarItem,
+  resetSidebarHubForTest,
+  SIDEBAR_PRIORITY,
+  SidebarHubHost,
+} from "../src/tui/sidebar-hub.tsx"
+import { fakeTheme } from "./helpers.ts"
+
+const EMPTY_PANEL: PanelData = {
+  loops: [],
+  jobs: [],
+  stats: {
+    steps: 0,
+    input: 0,
+    output: 0,
+    cached: 0,
+    hitRate: 0,
+    subagents: 0,
+    lastTool: null,
+    tools: [],
+  },
+  subagents: [],
+}
+
+const SERVER_QUOTA: QuotaSnapshotResponse = {
+  ok: true,
+  fetchedAt: Date.now(),
+  plans: [
+    {
+      id: "anthropic-oauth",
+      providerIDs: ["anthropic"],
+      label: "Claude",
+      source: "oauth",
+      fetchedAt: Date.now(),
+      windows: [
+        { id: "five_hour", label: "5h", percent: 70, limited: false, resetsAt: Date.now() + 3_600_000 },
+      ],
+    },
+  ],
+}
+
+type ListenHandler = (event: { readonly details: { readonly type: string; readonly data: unknown } }) => void
+
+function makeQuotaContext(input: {
+  readonly activeModel?: () => { readonly providerID: string; readonly modelID: string } | undefined
+  readonly nativeLimits?: () => NativeUsageLimitsLike | null | undefined
+  readonly readPanel?: () => Promise<PanelData>
+  readonly quota?: QuotaSnapshotResponse
+  readonly onListen?: (handler: ListenHandler) => void
+}): Context {
+  return {
+    client: {
+      rpc: () => ({
+        panelGet: () => (input.readPanel ? input.readPanel() : Promise.resolve(EMPTY_PANEL)),
+        subagentGet: () =>
+          Promise.resolve({ steps: 0, input: 0, output: 0, cached: 0, hitRate: 0, tools: [] }),
+        quotaGet: () => Promise.resolve(input.quota ?? SERVER_QUOTA),
+        events: { on: () => () => {} },
+      }),
+    },
+    data: {
+      listen: (handler: ListenHandler) => {
+        input.onListen?.(handler)
+        return () => {}
+      },
+      location: {
+        usage: {
+          limits: () => (input.nativeLimits ? input.nativeLimits() : null),
+          sync: () => Promise.resolve(null),
+        },
+      },
+    },
+    ui: {
+      model: {
+        current: () => (input.activeModel ? input.activeModel() : undefined),
+      },
+      slot: () => () => {},
+    },
+    theme: fakeTheme(),
+  } as unknown as Context
+}
+
+afterEach(() => {
+  resetSidebarHubForTest()
+})
+
+describe("quota sidebar section", () => {
+  test("侧边栏优先级最高：SIDEBAR_PRIORITY.QUOTA 排在 CONTEXT 之前", async () => {
+    expect(SIDEBAR_PRIORITY.QUOTA).toBeLessThan(SIDEBAR_PRIORITY.CONTEXT)
+
+    const ctx = makeQuotaContext({})
+    const dContext = registerSidebarItem(ctx, {
+      id: "cc:context",
+      priority: SIDEBAR_PRIORITY.CONTEXT,
+      render: () => <text>[CONTEXT] 50%</text>,
+    })
+    const dQuota = registerSidebarItem(ctx, {
+      id: "my-opencode-toolkit:quota",
+      priority: SIDEBAR_PRIORITY.QUOTA,
+      render: () => <text>[QUOTA] ███████░░░ 70%</text>,
+    })
+
+    const hub = getSidebarHub()
+    const { captureCharFrame, renderOnce, renderer } = await testRender(
+      () => <SidebarHubHost hub={hub} sessionID="ses_prio" />,
+      { width: 50, height: 10 },
+    )
+    await renderOnce()
+    const frame = captureCharFrame()
+    expect(frame.indexOf("[QUOTA]")).toBeGreaterThanOrEqual(0)
+    expect(frame.indexOf("[CONTEXT]")).toBeGreaterThan(frame.indexOf("[QUOTA]"))
+
+    dQuota()
+    dContext()
+    renderer.destroy()
+  })
+
+  test("默认 plan-only：仅子代理使用套餐模型时显示进度条，子代理全部清理后立即隐藏", async () => {
+    let currentPanel: PanelData = {
+      ...EMPTY_PANEL,
+      subagents: [
+        {
+          id: "sub_claude",
+          title: "review",
+          providerID: "anthropic",
+          modelID: "claude-sonnet-4",
+          updatedAt: Date.now(),
+          input: 100,
+          output: 20,
+          cached: 0,
+        },
+      ],
+    }
+    const listenHandlers: ListenHandler[] = []
+    const ctx = makeQuotaContext({
+      activeModel: () => ({ providerID: "deepseek", modelID: "deepseek-chat" }),
+      readPanel: () => Promise.resolve(currentPanel),
+      onListen: (handler) => {
+        listenHandlers.push(handler)
+      },
+    })
+
+    const [settings] = createSignal<Settings>({ ...DEFAULT_SETTINGS, lang: "zh" })
+    const app = await testRender(
+      () => (
+        <Sidebar
+          context={ctx}
+          sessionID="ses_main"
+          settings={settings}
+          copy={() => resolveMessages("zh")}
+          section="quota"
+          readQuota={() => Promise.resolve(SERVER_QUOTA)}
+        />
+      ),
+      { width: 60, height: 12 },
+    )
+
+    const visibleFrame = await app.waitForFrame((text) => text.includes("Claude") && text.includes("███████░░░"))
+    expect(visibleFrame).toContain("▼")
+    expect(visibleFrame).toContain("套餐配额")
+    expect(visibleFrame).toContain("70%")
+
+    // 清掉所有子代理并派发 session.deleted：配额栏应立即消失
+    currentPanel = EMPTY_PANEL
+    for (const handler of listenHandlers) {
+      handler({
+        details: {
+          type: "session.deleted",
+          data: { sessionID: "sub_claude", parentID: "ses_main" },
+        },
+      })
+    }
+    await Bun.sleep(80)
+
+    const hiddenFrame = await app.waitForFrame((text) => !text.includes("Claude"))
+    expect(hiddenFrame).not.toContain("套餐配额")
+
+    await app.dispose()
+  })
+
+  test("支持点击标题折叠与展开，并兼容 always 与 disabledPlans 配置", async () => {
+    const [settings, setSettings] = createSignal<Settings>({
+      ...DEFAULT_SETTINGS,
+      lang: "en",
+      quota: { displayMode: "always", disabledPlans: [] },
+    })
+    const ctx = makeQuotaContext({
+      activeModel: () => ({ providerID: "deepseek", modelID: "deepseek-chat" }),
+      nativeLimits: () => ({
+        go: {
+          rolling: { percent: 40, limited: false, resetsAt: Date.now() + 1_800_000 },
+          weekly: { percent: 20, limited: false, resetsAt: Date.now() + 86_400_000 },
+          monthly: { percent: 10, limited: false, resetsAt: Date.now() + 86_400_000 * 10 },
+        },
+      }),
+    })
+
+    const app = await testRender(
+      () => (
+        <Sidebar
+          context={ctx}
+          sessionID="ses_toggle"
+          settings={settings}
+          copy={() => resolveMessages("en")}
+          section="quota"
+          readQuota={() => Promise.resolve(SERVER_QUOTA)}
+        />
+      ),
+      { width: 60, height: 14 },
+    )
+
+    const expanded = await app.waitForFrame(
+      (text) => text.includes("OpenCode Go") && text.includes("Claude") && text.includes("████░░░░░░"),
+    )
+    expect(expanded).toContain("▼")
+    expect(expanded).toContain("Plan quota")
+    expect(expanded).toContain("(70%)")
+
+    // 点击标题行折叠
+    await app.mockMouse.click(1, 0)
+    const collapsed = await app.waitForFrame((text) => text.includes("▶") && !text.includes("████░░░░░░"))
+    expect(collapsed).toContain("Plan quota")
+    expect(collapsed).toContain("(70%)")
+
+    // 再次点击展开
+    await app.mockMouse.click(1, 0)
+    await app.waitForFrame((text) => text.includes("▼") && text.includes("OpenCode Go"))
+
+    // 禁用 anthropic-oauth 后仅保留 OpenCode Go
+    setSettings({
+      ...DEFAULT_SETTINGS,
+      lang: "en",
+      quota: { displayMode: "always", disabledPlans: ["anthropic-oauth"] },
+    })
+    const filtered = await app.waitForFrame((text) => text.includes("OpenCode Go") && !text.includes("Claude"))
+    expect(filtered).toContain("OpenCode Go")
+
+    // 切换为 off 后全部隐藏
+    setSettings({
+      ...DEFAULT_SETTINGS,
+      lang: "en",
+      quota: { displayMode: "off", disabledPlans: [] },
+    })
+    const offFrame = await app.waitForFrame((text) => !text.includes("Plan quota"))
+    expect(offFrame).not.toContain("OpenCode Go")
+
+    await app.dispose()
+  })
+})

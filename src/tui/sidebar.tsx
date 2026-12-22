@@ -2,12 +2,14 @@ import type { Context } from "@opencode/plugin/tui/context"
 import { Match, Switch, createMemo, createSignal, onCleanup, type JSX } from "solid-js"
 
 import type { Messages } from "../i18n/index.ts"
+import type { QuotaSnapshotResponse } from "../shared/quota.ts"
 import type { Settings } from "../shared/settings.ts"
 import { toolkitRpc, type PanelData, type PanelJob, type PanelSubagent, type PanelSubagentDetail } from "../shared/rpc.ts"
 import { dim } from "./color.ts"
 import { formatDateTime, padRight } from "./format.ts"
 import { PULSE_PERIOD_MS, panelRpcOptions as rpcOptions, useOrCreateTuiRuntime, type TuiRuntime } from "./panel-cache.ts"
 import { formatCronHuman } from "../scheduling/cron.ts"
+import { QuotaSection } from "./quota-section.tsx"
 import { SchedulingSection, SubagentsSection, ToolsSection, type SidebarSection, type SidebarSectionView } from "./sidebar-sections.tsx"
 
 export type { SidebarSection } from "./sidebar-sections.tsx"
@@ -36,6 +38,8 @@ export function Sidebar(props: {
   readonly section: SidebarSection
   /** 可选的共享面板读取器；不传时自己发 RPC（测试与单独渲染用）。 */
   readonly readPanel?: (context: Context, sessionID: string) => Promise<PanelData>
+  /** 可选的服务端配额读取器；不传时自己发 RPC（测试与单独渲染用）。 */
+  readonly readQuota?: () => Promise<QuotaSnapshotResponse>
   /** 可选的共享运行时；不传时本地新建并随组件卸载清理（测试与单独渲染用）。 */
   readonly runtime?: TuiRuntime
 }) {
@@ -44,6 +48,7 @@ export function Sidebar(props: {
   const panel = runtime.panel
   const now = runtime.now
   const pulse = runtime.pulse
+  const [quotaOpen, setQuotaOpen] = createSignal(true)
   const [schedulingOpen, setSchedulingOpen] = createSignal(true)
   const [toolsOpen, setToolsOpen] = createSignal(true)
   const [subagentsOpen, setSubagentsOpen] = createSignal(true)
@@ -216,6 +221,8 @@ export function Sidebar(props: {
     copy: props.copy,
     now,
     panel,
+    quotaOpen,
+    toggleQuota: () => setQuotaOpen(!quotaOpen()),
     schedulingOpen,
     toggleScheduling: () => setSchedulingOpen(!schedulingOpen()),
     toolsOpen,
@@ -232,6 +239,7 @@ export function Sidebar(props: {
     base,
     muted,
     success,
+    warning,
     error,
     lampColor,
     subagentStatusColor,
@@ -244,6 +252,13 @@ export function Sidebar(props: {
   // 预期：Switch 保证同一时刻只有一个分区挂载，不再靠每个分区自查编号喵。
   return (
     <Switch>
+      <Match when={props.section === "quota"}>
+        <QuotaSection
+          context={props.context}
+          view={view}
+          {...(props.readQuota === undefined ? {} : { readQuota: props.readQuota })}
+        />
+      </Match>
       <Match when={props.section === "scheduling"}>
         <SchedulingSection view={view} />
       </Match>

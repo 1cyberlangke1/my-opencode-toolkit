@@ -35,6 +35,7 @@ import {
   SessionsPruneProgressEventJson,
 } from "./rpc-sessions.ts"
 import { SettingsGetInputJson, SettingsJson, SettingsSetInputJson } from "./rpc-settings.ts"
+import { QuotaGetOutputJson } from "./rpc-quota.ts"
 import type { ToolkitRpcClient } from "./rpc-types.ts"
 
 export type {
@@ -82,6 +83,7 @@ export const ToolkitRpc: Rpc.PortableDefinition = {
     rulesList: { input: EmptyInputJson, output: RulesListOutputJson },
     ruleSave: { input: RuleSaveInputJson, output: RuleSaveOutputJson },
     ruleOpenExternal: { input: RuleOpenExternalInputJson, output: RuleOpenExternalOutputJson },
+    quotaGet: { input: EmptyInputJson, output: QuotaGetOutputJson },
   },
   events: {
     toast: { schema: ToastEventJson },

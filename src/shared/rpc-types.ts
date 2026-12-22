@@ -1,4 +1,5 @@
 import type { Settings } from "./settings.ts"
+import type { QuotaSnapshotResponse } from "./quota.ts"
 import type { ContextTraceData } from "./rpc-trace.ts"
 import type { RuleOpenExternalResult, RuleSaveResult, RulesListData } from "./rpc-rules.ts"
 import type {
@@ -51,6 +52,8 @@ export type PanelSubagent = {
   readonly id: string
   readonly title: string
   readonly agent?: string
+  readonly providerID?: string
+  readonly modelID?: string
   readonly outcome?: "succeeded" | "failed" | "interrupted"
   readonly updatedAt: number
   readonly input: number
@@ -154,6 +157,7 @@ export type ToolkitRpcClient = {
   rulesList(input: Record<string, never>, options?: RpcCallOptions): Promise<RulesListData>
   ruleSave(input: { readonly path: string; readonly content: string }, options?: RpcCallOptions): Promise<RuleSaveResult>
   ruleOpenExternal(input: { readonly path: string; readonly editorCommand?: string }, options?: RpcCallOptions): Promise<RuleOpenExternalResult>
+  quotaGet(input: Record<string, never>, options?: RpcCallOptions): Promise<QuotaSnapshotResponse>
   events: {
     on(
       name: "toast",

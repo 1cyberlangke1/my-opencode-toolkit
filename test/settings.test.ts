@@ -75,6 +75,7 @@ describe("normalizeSettings", () => {
         "enabled",
         "lang",
         "notification",
+        "quota",
         "scheduling",
         "sessionCleanup",
         "sidebar",

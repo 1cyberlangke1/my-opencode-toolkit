@@ -65,6 +65,8 @@ const PanelSubagentJson = {
     id: { type: "string" },
     title: { type: "string" },
     agent: { type: "string" },
+    providerID: { type: "string" },
+    modelID: { type: "string" },
     outcome: { type: "string", enum: ["succeeded", "failed", "interrupted"] },
     updatedAt: { type: "number" },
     input: { type: "number" },

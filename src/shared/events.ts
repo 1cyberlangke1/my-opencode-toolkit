@@ -17,7 +17,9 @@ export type PluginEvent = {
  * 维护：新增 handler 分支时必须同步加到这里，否则该事件永远不会到达插件。
  */
 export const HANDLED_EVENT_TYPES = [
+  "session.created",
   "session.deleted",
+  "session.archived",
   "session.status",
   "session.compaction.ended",
   "session.execution.succeeded",
@@ -30,6 +32,8 @@ export const HANDLED_EVENT_TYPES = [
   "permission.asked",
   "model.updated",
   "provider.updated",
+  "credential.updated",
+  "credential.switched",
 ] as const
 
 const HANDLED_EVENT_TYPE_SET: ReadonlySet<string> = new Set(HANDLED_EVENT_TYPES)

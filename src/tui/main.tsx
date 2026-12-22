@@ -277,6 +277,7 @@ export default Plugin.define({
     }))
 
     const sectionSpecs: readonly { readonly section: SidebarSection; readonly priority: number }[] = [
+      { section: "quota", priority: SIDEBAR_PRIORITY.QUOTA },
       { section: "scheduling", priority: SIDEBAR_PRIORITY.SCHEDULING },
       { section: "tools", priority: SIDEBAR_PRIORITY.TOOLS },
       { section: "subagents", priority: SIDEBAR_PRIORITY.SUBAGENTS },

@@ -33,6 +33,19 @@ export type Messages = {
     readonly showCache: string
     readonly showTools: string
     readonly showSubagents: string
+    /** 套餐配额侧边栏设置。 */
+    readonly quotaDisplayMode: string
+    readonly quotaModePlanOnly: string
+    readonly quotaModeAlways: string
+    readonly quotaModeOff: string
+    readonly quotaPlans: string
+    readonly quotaPlansAllEnabled: string
+    readonly quotaPlansDisabledCount: (count: number) => string
+    readonly quotaPlansPickerTitle: string
+    readonly quotaPlansPickerDesc: string
+    readonly quotaPlansEmpty: string
+    readonly quotaPlansEnabled: string
+    readonly quotaPlansDisabled: string
     /** 主菜单分类：界面偏好。 */
     readonly appearance: string
     /** 外部编辑器子菜单。 */
@@ -146,6 +159,8 @@ export type Messages = {
     readonly runFailed: string
   }
   readonly panel: {
+    readonly quota: string
+    readonly quotaLimited: string
     readonly noTools: string
     readonly scheduling: string
     readonly sessionCleanup: string

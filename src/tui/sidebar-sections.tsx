@@ -9,11 +9,11 @@ import { formatAgo, formatCountdown, formatTokens, truncate } from "./format.ts"
 import { MAX_VISIBLE_DETAIL_TOOLS, MAX_VISIBLE_SCHEDULES, MAX_VISIBLE_SUBAGENTS, MAX_VISIBLE_TOOLS, capList, moreLabel } from "./layout.ts"
 
 /** 侧栏分区；每个分区注册成独立 slot，由宿主 gap 产生空行。 */
-export type SidebarSection = "scheduling" | "tools" | "subagents"
+export type SidebarSection = "quota" | "scheduling" | "tools" | "subagents"
 
 /**
  * 输入：侧栏主体算好的状态与格式化函数。
- * 输出：四个分区共用的视图对象。
+ * 输出：各分区共用的视图对象。
  * 预期：分区组件只负责渲染，不持有状态；所有信号仍由 Sidebar 持有。
  */
 export type SidebarSectionView = {
@@ -21,6 +21,8 @@ export type SidebarSectionView = {
   readonly copy: () => Messages
   readonly now: () => number
   readonly panel: Accessor<PanelData | null>
+  readonly quotaOpen: () => boolean
+  readonly toggleQuota: () => void
   readonly schedulingOpen: () => boolean
   readonly toggleScheduling: () => void
   readonly toolsOpen: () => boolean
@@ -37,6 +39,7 @@ export type SidebarSectionView = {
   readonly base: () => RGBA
   readonly muted: () => RGBA
   readonly success: () => RGBA
+  readonly warning: () => RGBA
   readonly error: () => RGBA
   readonly lampColor: (color: RGBA, breathing: boolean) => string | RGBA
   readonly subagentStatusColor: (outcome: PanelSubagent["outcome"]) => RGBA
