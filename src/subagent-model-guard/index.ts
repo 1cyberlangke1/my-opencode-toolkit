@@ -359,7 +359,12 @@ export function createSubagentModelGuard(deps: {
     const nestedArgs = asRecord(rawInput["args"])
     const readField = (...keys: readonly string[]): string =>
       readInputString(rawInput, ...keys) || (nestedArgs !== undefined ? readInputString(nestedArgs, ...keys) : "")
-    const rawModel = rawInput["model"] ?? nestedArgs?.["model"]
+    const rawTopModel = rawInput["model"]
+    const hasTopModel =
+      rawTopModel !== undefined &&
+      rawTopModel !== null &&
+      (typeof rawTopModel !== "string" || rawTopModel.trim().length > 0)
+    const rawModel = hasTopModel ? rawTopModel : nestedArgs?.["model"]
     const explicitModel = readField("model") || (rawModel !== undefined ? (formatModelRef(rawModel) ?? "") : "")
     if (explicitModel.length > 0) {
       if (!isModelAllowed(explicitModel, effective)) {

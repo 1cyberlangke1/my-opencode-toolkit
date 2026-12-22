@@ -177,12 +177,18 @@ function isOrphanedZeroWidth(cp: number): boolean {
 
 function takeTail(text: string, maxCols: number): string {
   const len = text.length
-  const tokens: { readonly start: number; readonly width: number }[] = []
+  const tokens: { readonly start: number; width: number }[] = []
   let afterZwj = false
   for (let i = 0; i < len; ) {
     const [rawW, step, isZwj] = stepCodePointWidth(text, i)
     const w = afterZwj && rawW > 0 ? 0 : rawW
-    tokens.push({ start: i, width: w })
+    const isJoined = afterZwj || isZwj || (rawW === 0 && text.charCodeAt(i) !== 0x1b)
+    const prev = tokens[tokens.length - 1]
+    if (isJoined && prev !== undefined) {
+      prev.width += w
+    } else {
+      tokens.push({ start: i, width: w })
+    }
     afterZwj = isZwj ? true : rawW > 0 ? false : afterZwj
     i += step
   }

@@ -187,10 +187,8 @@ export class AttributionTracker {
     const existing = sessionMap?.get(key)
     const nextLedger = addUsageLedgers(existing?.ledger ?? EMPTY_USAGE_LEDGER, delta)
     if (isEmptyUsage(nextLedger)) return
-    if (sessionMap === undefined) {
-      sessionMap = new Map<string, ModelUsageBucket>()
-      setBounded(this.modelUsage, sessionID, sessionMap, MAX_TRACKED_SESSIONS)
-    }
+    sessionMap ??= new Map<string, ModelUsageBucket>()
+    setBounded(this.modelUsage, sessionID, sessionMap, MAX_TRACKED_SESSIONS)
     sessionMap.set(key, {
       key,
       ...(effectiveModel === undefined ? {} : { model: effectiveModel }),
