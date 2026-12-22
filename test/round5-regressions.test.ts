@@ -22,6 +22,7 @@ import { watchConfigFiles } from "../src/shared/settings-watcher.ts"
 import { createStatsTracker } from "../src/stats-tracker.ts"
 import { createSubagentModelGuard } from "../src/subagent-model-guard/index.ts"
 import { createTimePulse } from "../src/time/index.ts"
+import { createFakeDirWatch } from "./helpers/fake-dir-watcher.ts"
 
 const tempDirs: string[] = []
 
@@ -322,14 +323,24 @@ describe("Round-5 regressions (RED -> GREEN)", () => {
     const unhandled: unknown[] = []
     const onUnhandled = (err: unknown) => unhandled.push(err)
     process.on("unhandledRejection", onUnhandled)
+    const fakeWatch = createFakeDirWatch()
+    let onChangeCalls = 0
     try {
       const watcher = watchConfigFiles({
         files: [file],
         debounceMs: 20,
-        onChange: () => Promise.reject(new Error("async onChange boom")),
+        watchDir: fakeWatch.watchDir,
+        onChange: () => {
+          onChangeCalls += 1
+          return Promise.reject(new Error("async onChange boom"))
+        },
       })
       await writeFile(file, '{"lang":"zh"}\n', "utf8")
-      await new Promise((r) => setTimeout(r, 150))
+      fakeWatch.emit(dir, CONFIG_FILE)
+      await vi.waitFor(() => {
+        expect(onChangeCalls).toBeGreaterThanOrEqual(1)
+      }, { timeout: 1000, interval: 20 })
+      await new Promise((r) => setTimeout(r, 50))
       watcher.dispose()
       expect(unhandled).toHaveLength(0)
     } finally {

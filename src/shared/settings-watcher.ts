@@ -10,6 +10,13 @@ const DEFAULT_DEBOUNCE_MS = 100
 /** 忽略本进程自身写入的有效期（毫秒）。 */
 const SELF_SAVED_TTL_MS = 1000
 
+/** 目录监听实现签名（默认 node:fs.watch；允许单测注入确定性替身）。 */
+type DirWatchFn = (
+  dir: string,
+  options: { persistent: boolean },
+  listener: (eventType: string, filename: string | null) => void,
+) => FSWatcher
+
 /** 配置文件监听器选项。 */
 type SettingsWatcherOptions = {
   /** 要监听的配置文件绝对路径列表。 */
@@ -18,6 +25,8 @@ type SettingsWatcherOptions = {
   readonly onChange: (changedPath: string) => void | Promise<void>
   /** 防抖等待毫秒数；默认 100ms。 */
   readonly debounceMs?: number
+  /** 可选目录监听实现（默认 node:fs.watch；仅用于确定性单测注入）。 */
+  readonly watchDir?: DirWatchFn
 }
 
 /** 配置文件监听器句柄。 */
@@ -162,6 +171,8 @@ function nearestExistingDir(dir: string): string | undefined {
  */
 export function watchConfigFiles(options: SettingsWatcherOptions): SettingsWatcher {
   const debounceMs = options.debounceMs ?? DEFAULT_DEBOUNCE_MS
+  const watchDirectory: DirWatchFn =
+    options.watchDir ?? ((dir, opts, listener) => watch(dir, opts, listener))
   const targetFiles = new Map<string, string>() // resolved path -> basename
   const watchedDirs = new Set<string>()
   const missingDirs = new Set<string>()
@@ -224,7 +235,7 @@ export function watchConfigFiles(options: SettingsWatcherOptions): SettingsWatch
     if (isDisposed() || watchedDirs.has(dir)) return
     watchedDirs.add(dir)
     try {
-      const watcher = watch(dir, { persistent: false }, (_eventType, filename) => {
+      const watcher = watchDirectory(dir, { persistent: false }, (_eventType, filename) => {
         void handleFilename(dir, filename).catch(() => undefined)
       })
       attachWatcherErrorHandler(watcher, () => {

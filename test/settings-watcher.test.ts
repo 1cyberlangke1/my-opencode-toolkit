@@ -13,6 +13,7 @@ import {
   statFingerprint,
   watchConfigFiles,
 } from "../src/shared/settings-watcher.ts"
+import { createFakeDirWatch, type FakeDirWatchHarness } from "./helpers/fake-dir-watcher.ts"
 
 const cleanup: string[] = []
 
@@ -27,21 +28,25 @@ async function workspace(): Promise<{ dir: string; file: string }> {
 
 async function withWatcher(
   files: readonly string[],
-  run: (ctx: { watcher: ReturnType<typeof watchConfigFiles>; changed: string[] }) => Promise<void>,
-  debounceMs = 50,
+  run: (ctx: {
+    watcher: ReturnType<typeof watchConfigFiles>
+    changed: string[]
+    fakeWatch: FakeDirWatchHarness
+  }) => Promise<void>,
+  debounceMs = 30,
 ): Promise<void> {
   const changed: string[] = []
+  const fakeWatch = createFakeDirWatch()
   const watcher = watchConfigFiles({
     files,
     debounceMs,
+    watchDir: fakeWatch.watchDir,
     onChange: (changedPath) => {
       changed.push(changedPath)
     },
   })
   try {
-    // 给 macOS FSEvents/kqueue 留出注册缓冲，避免新建临时目录后立即写入丢失首个事件喵。
-    await new Promise((resolve) => setTimeout(resolve, 50))
-    await run({ watcher, changed })
+    await run({ watcher, changed, fakeWatch })
   } finally {
     watcher.dispose()
   }
@@ -52,32 +57,53 @@ afterEach(async () => {
 })
 
 describe("watchConfigFiles 配置监听器", () => {
-  test("外部直接写入目标文件时触发回调", async () => {
+  test("外部直接写入目标文件时触发回调（真实 fs.watch 冒烟）", async () => {
     const { file } = await workspace()
-    await withWatcher([file], async ({ changed }) => {
-      await writeFile(file, JSON.stringify({ lang: "en" }), "utf8")
-      await vi.waitFor(() => {
-        expect(changed.length).toBeGreaterThanOrEqual(1)
-      }, { timeout: 2000, interval: 50 })
+    const changed: string[] = []
+    const watcher = watchConfigFiles({
+      files: [file],
+      debounceMs: 50,
+      onChange: (changedPath) => {
+        changed.push(changedPath)
+      },
     })
+    try {
+      // 给 macOS FSEvents/kqueue 留出初始注册缓冲，并在冷启动丢事件时补写一次以验证真实 fs.watch 链路喵。
+      await new Promise((resolve) => setTimeout(resolve, 150))
+      let attempt = 0
+      await writeFile(file, JSON.stringify({ lang: "en", attempt }), "utf8")
+      let lastWriteAt = Date.now()
+      await vi.waitFor(async () => {
+        if (changed.length === 0 && Date.now() - lastWriteAt >= 600) {
+          attempt += 1
+          lastWriteAt = Date.now()
+          await writeFile(file, JSON.stringify({ lang: "en", attempt }), "utf8")
+        }
+        expect(changed).toContain(file)
+      }, { timeout: 5000, interval: 100 })
+    } finally {
+      watcher.dispose()
+    }
   })
 
   test("本进程标记自己写入时忽略该事件", async () => {
-    const { file } = await workspace()
-    await withWatcher([file], async ({ watcher, changed }) => {
+    const { dir, file } = await workspace()
+    await withWatcher([file], async ({ watcher, changed, fakeWatch }) => {
       watcher.markSelfSaved(file)
       await writeFile(file, JSON.stringify({ lang: "zh" }), "utf8")
-      await new Promise((resolve) => setTimeout(resolve, 150))
+      fakeWatch.emit(dir, "my-opencode-toolkit.json")
+      await new Promise((resolve) => setTimeout(resolve, 100))
       expect(changed.length).toBe(0)
     })
   })
 
   test("同目录无关文件写入被忽略，不触发回调", async () => {
     const { dir, file } = await workspace()
-    await withWatcher([file], async ({ changed }) => {
+    await withWatcher([file], async ({ changed, fakeWatch }) => {
       // `.opencode/` 里其他文件的写入只会给出无关 filename，必须严格忽略喵。
       await writeFile(join(dir, "other.json"), JSON.stringify({ lang: "en" }), "utf8")
-      await new Promise((resolve) => setTimeout(resolve, 300))
+      fakeWatch.emit(dir, "other.json")
+      await new Promise((resolve) => setTimeout(resolve, 100))
       expect(changed.length).toBe(0)
     })
   })
@@ -141,42 +167,47 @@ describe("watchConfigFiles 配置监听器", () => {
     const first = await workspace()
     const second = await workspace()
     const changed: string[] = []
+    const fakeWatch = createFakeDirWatch()
 
     const watcher = watchConfigFiles({
       files: [first.file, second.file],
-      debounceMs: 50,
+      debounceMs: 30,
+      watchDir: fakeWatch.watchDir,
       onChange: (changedPath) => {
         changed.push(changedPath)
       },
     })
 
     try {
-      // macOS FSEvents 刚注册 watch 瞬间可能吞掉紧随其后的写入，稍等 120ms 再写确保监听就绪。
-      await new Promise((resolve) => setTimeout(resolve, 120))
       await writeFile(second.file, JSON.stringify({ lang: "en", project: true }), "utf8")
+      fakeWatch.emit(second.dir, "my-opencode-toolkit.json")
       await vi.waitFor(() => {
         expect(changed).toContain(second.file)
-      }, { timeout: 4000, interval: 50 })
+      }, { timeout: 2000, interval: 20 })
     } finally {
       watcher.dispose()
     }
   })
 
   test("dispose 后不再接收文件变更", async () => {
-    const { file } = await workspace()
+    const { dir, file } = await workspace()
     let calls = 0
+    const fakeWatch = createFakeDirWatch()
 
     const watcher = watchConfigFiles({
       files: [file],
-      debounceMs: 50,
+      debounceMs: 30,
+      watchDir: fakeWatch.watchDir,
       onChange: () => {
         calls += 1
       },
     })
 
     watcher.dispose()
+    expect(fakeWatch.watchedDirs()).toHaveLength(0)
     await writeFile(file, JSON.stringify({ lang: "auto" }), "utf8")
-    await new Promise((resolve) => setTimeout(resolve, 150))
+    fakeWatch.emit(dir, "my-opencode-toolkit.json")
+    await new Promise((resolve) => setTimeout(resolve, 100))
     expect(calls).toBe(0)
   })
 
@@ -184,25 +215,28 @@ describe("watchConfigFiles 配置监听器", () => {
     const first = await workspace()
     const second = await workspace()
     const changed: string[] = []
+    const fakeWatch = createFakeDirWatch()
 
     const watcher = watchConfigFiles({
       files: [first.file, second.file],
-      debounceMs: 80,
+      debounceMs: 50,
+      watchDir: fakeWatch.watchDir,
       onChange: (changedPath) => {
         changed.push(changedPath)
       },
     })
 
     try {
-      await new Promise((resolve) => setTimeout(resolve, 100))
       await Promise.all([
         writeFile(first.file, JSON.stringify({ lang: "en" }), "utf8"),
         writeFile(second.file, JSON.stringify({ lang: "zh" }), "utf8"),
       ])
+      fakeWatch.emit(first.dir, "my-opencode-toolkit.json")
+      fakeWatch.emit(second.dir, "my-opencode-toolkit.json")
       await vi.waitFor(() => {
         expect(changed).toContain(first.file)
         expect(changed).toContain(second.file)
-      }, { timeout: 4000, interval: 50 })
+      }, { timeout: 2000, interval: 20 })
     } finally {
       watcher.dispose()
     }
@@ -211,13 +245,16 @@ describe("watchConfigFiles 配置监听器", () => {
   test("多级缺失目录逐级创建后写入目标文件仍能触发回调", async () => {
     const root = await mkdtemp(join(tmpdir(), "tk-watcher-deep-"))
     cleanup.push(root)
-    const nestedDir = join(root, "level1", "level2")
+    const level1 = join(root, "level1")
+    const nestedDir = join(level1, "level2")
     const targetFile = join(nestedDir, "my-opencode-toolkit.json")
     const changed: string[] = []
+    const fakeWatch = createFakeDirWatch()
 
     const watcher = watchConfigFiles({
       files: [targetFile],
-      debounceMs: 50,
+      debounceMs: 30,
+      watchDir: fakeWatch.watchDir,
       onChange: (changedPath) => {
         changed.push(changedPath)
       },
@@ -225,13 +262,14 @@ describe("watchConfigFiles 配置监听器", () => {
 
     try {
       const { mkdir } = await import("node:fs/promises")
-      await mkdir(join(root, "level1"))
-      await new Promise((resolve) => setTimeout(resolve, 120))
+      await mkdir(level1)
+      fakeWatch.emit(root, "level1", "rename")
       await mkdir(nestedDir)
       await writeFile(targetFile, JSON.stringify({ lang: "en" }), "utf8")
+      fakeWatch.emit(level1, "level2", "rename")
       await vi.waitFor(() => {
         expect(changed).toContain(targetFile)
-      }, { timeout: 3000, interval: 50 })
+      }, { timeout: 2000, interval: 20 })
     } finally {
       watcher.dispose()
     }
@@ -243,10 +281,12 @@ describe("watchConfigFiles 配置监听器", () => {
     const subDir = join(root, "sub")
     const targetFile = join(subDir, "my-opencode-toolkit.json")
     const changed: string[] = []
+    const fakeWatch = createFakeDirWatch()
 
     const watcher = watchConfigFiles({
       files: [targetFile],
-      debounceMs: 50,
+      debounceMs: 30,
+      watchDir: fakeWatch.watchDir,
       onChange: (changedPath) => {
         changed.push(changedPath)
       },
@@ -256,9 +296,10 @@ describe("watchConfigFiles 配置监听器", () => {
       const { mkdir } = await import("node:fs/promises")
       await mkdir(subDir)
       await writeFile(targetFile, JSON.stringify({ lang: "zh" }), "utf8")
+      fakeWatch.emit(root, "sub", "rename")
       await vi.waitFor(() => {
         expect(changed).toContain(targetFile)
-      }, { timeout: 3000, interval: 50 })
+      }, { timeout: 2000, interval: 20 })
     } finally {
       watcher.dispose()
     }

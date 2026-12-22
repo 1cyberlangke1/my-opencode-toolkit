@@ -9,6 +9,7 @@ import { CONFIG_FILE } from "../src/shared/config-paths.ts"
 import { clearSettingsCache, loadSettings, saveSettings } from "../src/shared/settings-store.ts"
 import { watchConfigFiles } from "../src/shared/settings-watcher.ts"
 import { DEFAULT_SETTINGS, normalizeSettings } from "../src/shared/settings.ts"
+import { createFakeDirWatch } from "./helpers/fake-dir-watcher.ts"
 
 const tempDirs: string[] = []
 
@@ -97,9 +98,11 @@ describe("Round-3 regressions (RED -> GREEN)", () => {
     const fileB = join(missingDir, "b.json")
     const changed: string[] = []
 
+    const fakeWatch = createFakeDirWatch()
     const watcher = watchConfigFiles({
       files: [fileA, fileB],
       debounceMs: 30,
+      watchDir: fakeWatch.watchDir,
       onChange: (p) => {
         changed.push(p)
       },
@@ -111,6 +114,7 @@ describe("Round-3 regressions (RED -> GREEN)", () => {
         writeFile(fileA, '{"lang":"en"}\n', "utf8"),
         writeFile(fileB, '{"lang":"zh"}\n', "utf8"),
       ])
+      fakeWatch.emit(root, "nested-config", "rename")
       await vi.waitFor(
         () => {
           expect(changed).toContain(fileA)
