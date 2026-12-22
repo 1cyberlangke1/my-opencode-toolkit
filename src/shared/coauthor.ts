@@ -69,6 +69,7 @@ export const DEFAULT_COAUTHOR_RULES: readonly CoauthorRule[] = [
   { keywords: ["north", "cohere", "command-a", "command-r", "aya"], email: "371093125+north-moe[bot]@users.noreply.github.com" },
   { keywords: ["ornith", "deepreinforce"], email: "371066982+ornith-moe[bot]@users.noreply.github.com" },
   { keywords: ["pangu", "openpangu"], email: "371085191+pangu-moe[bot]@users.noreply.github.com" },
+  { keywords: ["phi"], email: "372100674+phi-moe[bot]@users.noreply.github.com" },
   { keywords: ["qwen"], email: "370771971+qwen-moe[bot]@users.noreply.github.com" },
   { keywords: ["rwkv"], email: "370990980+rwkv-moe[bot]@users.noreply.github.com" },
   { keywords: ["seedance", "doubao", "seedream", "seed"], email: "370793921+seedance-moe[bot]@users.noreply.github.com" },

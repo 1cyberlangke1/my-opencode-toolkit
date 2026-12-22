@@ -34,7 +34,7 @@ describe("默认共作者设置与规则", () => {
   })
 
   it("默认规则覆盖主流模型且别名齐全，不包含框架拟人", () => {
-    expect(DEFAULT_COAUTHOR_RULES).toHaveLength(36)
+    expect(DEFAULT_COAUTHOR_RULES).toHaveLength(37)
     const emails = DEFAULT_COAUTHOR_RULES.map((rule) => rule.email)
     expect(new Set(emails).size).toBe(emails.length)
     const frameworkEmails = [
@@ -130,6 +130,9 @@ describe("默认共作者设置与规则", () => {
       ["ibm/granite-4.2-8b", "371093312+granite-moe[bot]@users.noreply.github.com"],
       ["granite-4-h-small", "371093312+granite-moe[bot]@users.noreply.github.com"],
       ["Granite-4.2-30B", "371093312+granite-moe[bot]@users.noreply.github.com"],
+      ["Phi-4-mini", "372100674+phi-moe[bot]@users.noreply.github.com"],
+      ["microsoft/phi-3.5-mini-instruct", "372100674+phi-moe[bot]@users.noreply.github.com"],
+      ["PHI-3", "372100674+phi-moe[bot]@users.noreply.github.com"],
     ]
     for (const [modelID, expected] of cases) expect(defaultEmailFor(modelID)).toBe(expected)
 
