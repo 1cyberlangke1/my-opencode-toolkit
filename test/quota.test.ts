@@ -116,7 +116,7 @@ describe("normalizeUsageLimitsToPlans & mergeQuotaPlans", () => {
 describe("filterVisibleQuotaPlans", () => {
   const goPlan: QuotaPlanSnapshot = {
     id: "opencode-go",
-    providerIDs: ["opencode", "opencode-go"],
+    providerIDs: ["opencode-go"],
     label: "OpenCode Go",
     source: "native",
     windows: [{ id: "rolling", label: "5h", percent: 35, limited: false }],
@@ -139,6 +139,24 @@ describe("filterVisibleQuotaPlans", () => {
     windows: [{ id: "b1", label: "budget", percent: 50, limited: false }],
     fetchedAt: 1,
   }
+
+  it("plan-only 默认模式：opencode 免费/Zen 模型不误触 OpenCode Go，仅 opencode-go 模型命中", () => {
+    const freeModel = filterVisibleQuotaPlans({
+      plans: [goPlan, claudePlan],
+      settings: { displayMode: "plan-only", disabledPlans: [] },
+      activeModel: { providerID: "opencode", modelID: "minimax-m2.5-free" },
+      subagents: [],
+    })
+    expect(freeModel).toEqual([])
+
+    const goModel = filterVisibleQuotaPlans({
+      plans: [goPlan, claudePlan],
+      settings: { displayMode: "plan-only", disabledPlans: [] },
+      activeModel: { providerID: "opencode-go", modelID: "kimi-k3" },
+      subagents: [],
+    })
+    expect(goModel.map((p) => p.id)).toEqual(["opencode-go"])
+  })
 
   it("plan-only 默认模式：主会话命中对应套餐才显示", () => {
     const visible = filterVisibleQuotaPlans({
@@ -348,6 +366,58 @@ describe("auth-store & third-party adapters & quotaService", () => {
     service.invalidate()
     await service.getSnapshot()
     expect(calls).toHaveLength(8)
+  })
+
+  it("in-flight 期间调用 invalidate 时，旧请求回包不会污染缓存，后续调用立即重拉新凭证", async () => {
+    let enteredFirst!: () => void
+    const firstEntered = new Promise<void>((resolve) => {
+      enteredFirst = resolve
+    })
+    let releaseFirst!: () => void
+    const firstGate = new Promise<void>((resolve) => {
+      releaseFirst = resolve
+    })
+    let version = 1
+    const service = createQuotaService({
+      adapters: DEFAULT_QUOTA_ADAPTERS.slice(0, 1),
+      readAuth: () =>
+        Promise.resolve(
+          new Map<string, StoredProviderCredential>([
+            ["opencode", { providerID: "opencode", type: "api", token: `tok-${String(version)}` }],
+          ]),
+        ),
+      fetchImpl: async (_url, init) => {
+        const isFirst = init.headers["Authorization"] === "Bearer tok-1"
+        if (isFirst) {
+          enteredFirst()
+          await firstGate
+        }
+        return mockResponse({
+          usage: {
+            rolling: { status: "ok", percent: isFirst ? 11 : 77, resetsAt: "2026-12-22T18:19:41.000Z" },
+          },
+        })
+      },
+      ttlMs: 30_000,
+    })
+
+    const p1 = service.getSnapshot()
+    await firstEntered
+    // 第一个请求已发出且尚在飞，此时切换凭证并 invalidate
+    version = 2
+    service.invalidate()
+    const p2 = service.getSnapshot()
+    const r2 = await p2
+    expect(r2.plans[0]?.windows[0]?.percent).toBe(77)
+
+    // 旧请求后到达，不得覆盖新缓存
+    releaseFirst()
+    const r1 = await p1
+    expect(r1.plans[0]?.windows[0]?.percent).toBe(11)
+
+    // 后续命中缓存的必须是新凭证结果（77%），而不是被慢回包污染的 11%
+    const r3 = await service.getSnapshot()
+    expect(r3.plans[0]?.windows[0]?.percent).toBe(77)
   })
 })
 

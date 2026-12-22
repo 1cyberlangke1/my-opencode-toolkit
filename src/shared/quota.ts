@@ -110,7 +110,7 @@ export function normalizeUsageLimitsToPlans(
     }
     plans.push({
       id: "opencode-go",
-      providerIDs: ["opencode", "opencode-go"],
+      providerIDs: ["opencode-go"],
       label: "OpenCode Go",
       source: "native",
       windows: [

@@ -148,12 +148,19 @@ export function QuotaSection(props: {
   }, QUOTA_POLL_INTERVAL_MS)
   unrefTimer(pollTimer)
 
+  let credRefreshTimer: ReturnType<typeof setTimeout> | undefined
   let offListen: () => void = () => undefined
   try {
     const off = props.context.data.listen(({ details }) => {
       if (!CREDENTIAL_EVENTS.has(details.type)) return
-      triggerNativeUsageSync(props.context)
-      fetchServerQuota()
+      if (credRefreshTimer !== undefined) clearTimeout(credRefreshTimer)
+      credRefreshTimer = setTimeout(() => {
+        credRefreshTimer = undefined
+        if (disposed || settings().quota.displayMode === "off") return
+        triggerNativeUsageSync(props.context)
+        fetchServerQuota()
+      }, 100)
+      unrefTimer(credRefreshTimer)
     })
     if (typeof off === "function") offListen = off
   } catch {
@@ -163,6 +170,10 @@ export function QuotaSection(props: {
   onCleanup(() => {
     disposed = true
     clearInterval(pollTimer)
+    if (credRefreshTimer !== undefined) {
+      clearTimeout(credRefreshTimer)
+      credRefreshTimer = undefined
+    }
     try {
       offListen()
     } catch {

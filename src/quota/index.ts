@@ -40,8 +40,9 @@ export function createQuotaService(options?: {
 
   let cached: { readonly expiresAt: number; readonly value: QuotaSnapshotResponse } | undefined
   let inFlight: Promise<QuotaSnapshotResponse> | undefined
+  let generation = 0
 
-  const runFetch = async (): Promise<QuotaSnapshotResponse> => {
+  const runFetch = async (gen: number): Promise<QuotaSnapshotResponse> => {
     const startedAt = now()
     let authStore: ReadonlyMap<string, StoredProviderCredential>
     try {
@@ -83,7 +84,9 @@ export function createQuotaService(options?: {
     const settled = await Promise.all(tasks)
     const plans = settled.filter((item): item is QuotaPlanSnapshot => item !== undefined)
     const result: QuotaSnapshotResponse = { ok: true, plans, fetchedAt: now() }
-    cached = { expiresAt: result.fetchedAt + ttlMs, value: result }
+    if (gen === generation) {
+      cached = { expiresAt: result.fetchedAt + ttlMs, value: result }
+    }
     return result
   }
 
@@ -94,13 +97,17 @@ export function createQuotaService(options?: {
         return cached.value
       }
       if (inFlight !== undefined) return inFlight
-      inFlight = runFetch().finally(() => {
-        inFlight = undefined
+      const gen = generation
+      const pending = runFetch(gen).finally(() => {
+        if (inFlight === pending) inFlight = undefined
       })
-      return inFlight
+      inFlight = pending
+      return pending
     },
     invalidate() {
+      generation += 1
       cached = undefined
+      inFlight = undefined
     },
   }
 }

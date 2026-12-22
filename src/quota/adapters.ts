@@ -87,7 +87,7 @@ const openCodeGoAdapter: QuotaAdapter = {
     if (windows.length === 0) return undefined
     return {
       id: "opencode-go",
-      providerIDs: ["opencode", "opencode-go"],
+      providerIDs: ["opencode-go"],
       label: "OpenCode Go",
       source: "api",
       windows,
