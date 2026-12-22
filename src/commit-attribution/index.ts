@@ -339,10 +339,11 @@ export async function createCommitAttribution(args: {
       }
     }
 
-    const trailers = usageTrailers.length === 0 ? coauthorTrailers : [...coauthorTrailers, ...usageTrailers]
-    if (trailers.length === 0) return
+    if (coauthorTrailers.length === 0 && usageTrailers.length === 0) return
 
-    const rewritten = rewriteGitCommitCommand(command, trailers)
+    // 同一条 shell 命令串行多条 git commit 时：Co-authored-by 归属于每个提交，
+    // 但 AI-Usage / AI-Tokens 仅记在首个实际改写的 commit 上，避免同一笔消耗被重复记账 N 次。
+    const rewritten = rewriteGitCommitCommand(command, coauthorTrailers, usageTrailers)
     if (!rewritten.changed) return
 
     replaceCommand(event, input, rewritten.command)

@@ -71,6 +71,7 @@ export class AttributionTracker {
   private readonly modelUsage = new Map<string, Map<string, ModelUsageBucket>>()
   private readonly recordedUsageSessions = new Map<string, true>()
   private readonly fallbackConsumed = new Map<string, UsageLedger>()
+  private readonly deferredForget = new Set<string>()
   private nextDispatchId = 1
 
   /** 输入：会话 ID + 模型；输出：无。预期：空 modelID 忽略；新记录缺 agent 时沿用旧 agent，并按 provider/model 去重追加到历史。 */
@@ -166,14 +167,23 @@ export class AttributionTracker {
     return (this.subagents.get(parentSessionID) ?? []).map((entry) => ({ ...entry }))
   }
 
-  /** 输入：父会话 ID + 已成功提交所包含的派发 id 列表；输出：无。预期：只移除指定项。 */
+  /** 输入：父会话 ID + 已成功提交所包含的派发 id 列表；输出：无。预期：只移除指定项，并释放已延迟注销的子会话缓存。 */
   removeSubagents(parentSessionID: string, dispatchIDs: readonly number[]): void {
     const list = this.subagents.get(parentSessionID)
     if (list === undefined) return
     const ids = new Set(dispatchIDs)
-    const remaining = list.filter((entry) => !ids.has(entry.id))
+    const removedChildIDs: string[] = []
+    const remaining: SubagentDispatch[] = []
+    for (const entry of list) {
+      if (ids.has(entry.id)) {
+        if (entry.childSessionID !== undefined) removedChildIDs.push(entry.childSessionID)
+      } else {
+        remaining.push(entry)
+      }
+    }
     if (remaining.length === 0) this.subagents.delete(parentSessionID)
     else this.subagents.set(parentSessionID, remaining)
+    this.flushDeferredChildren(removedChildIDs)
   }
 
   /**
@@ -249,11 +259,45 @@ export class AttributionTracker {
     }
   }
 
-  /** 输入：会话 ID；输出：无。预期：会话删除时清理它自己的模型、用量与待署名表，不碰其他会话。 */
+  /**
+   * 输入：会话 ID；输出：无。
+   * 预期：会话删除时清理它自己的待署名表；若该会话作为子会话仍被某父会话的待提交派发引用，
+   *       则延迟释放其模型与用量账本直到父会话提交完成或父会话自身注销，避免子代理先注销导致漏归因。
+   */
   forget(sessionID: string): void {
+    const ownedChildIDs = (this.subagents.get(sessionID) ?? [])
+      .map((entry) => entry.childSessionID)
+      .filter((id): id is string => id !== undefined)
+    this.subagents.delete(sessionID)
+
+    if (this.isReferencedAsPendingChild(sessionID)) {
+      this.deferredForget.add(sessionID)
+    } else {
+      this.deferredForget.delete(sessionID)
+      this.purgeSessionData(sessionID)
+    }
+    this.flushDeferredChildren(ownedChildIDs)
+  }
+
+  private isReferencedAsPendingChild(childSessionID: string): boolean {
+    for (const list of this.subagents.values()) {
+      if (list.some((entry) => entry.childSessionID === childSessionID)) return true
+    }
+    return false
+  }
+
+  private flushDeferredChildren(childSessionIDs: readonly string[]): void {
+    for (const childID of childSessionIDs) {
+      if (!this.deferredForget.has(childID)) continue
+      if (this.isReferencedAsPendingChild(childID)) continue
+      this.deferredForget.delete(childID)
+      this.purgeSessionData(childID)
+    }
+  }
+
+  private purgeSessionData(sessionID: string): void {
     this.models.delete(sessionID)
     this.modelHistory.delete(sessionID)
-    this.subagents.delete(sessionID)
     this.modelUsage.delete(sessionID)
     this.recordedUsageSessions.delete(sessionID)
     this.fallbackConsumed.delete(sessionID)

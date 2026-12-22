@@ -808,4 +808,101 @@ describe("模型价格模糊匹配、已知免费 0 元与未知价格隐藏", (
       "AI-Usage: opencode-gemini 4 neon | 110K tokens（输入 100K、输出 10K），¥2.16",
     )
   })
+
+  it("同一条 shell 命令串行多个 git commit 时，AI-Usage 只记在首个改写提交上，不重复记账", async () => {
+    const h = await makeUsageHarness({
+      lang: "en",
+      settings: { showTokenUsage: true, showCost: true, costCurrency: "USD" },
+    })
+    h.emitModel({
+      sessionID: "ses_chain",
+      agent: "build",
+      kind: "primary",
+      model: { id: "gemini-4-neon", providerID: "google" },
+    })
+    h.attribution.recordUsage("ses_chain", { input: 50_000, output: 5_000, costUsd: 0.25, steps: 1 })
+
+    const ev = await h.emitBefore({
+      tool: "shell",
+      sessionID: "ses_chain",
+      agent: "build",
+      id: "call_chain",
+      input: {
+        command: 'git add a && git commit -m "feat: a" && git add b && git commit -m "feat: b" && git commit -m "feat: c"',
+      },
+    })
+    const cmd = (ev.input as { command: string }).command
+    // Co-authored-by 应该出现在全部 3 个 git commit 上
+    const coauthorMatches = cmd.match(/Co-authored-by: opencode-gemini-4-neon/g) ?? []
+    expect(coauthorMatches).toHaveLength(3)
+    // AI-Usage 只能出现 1 次（首个 commit），避免串行提交把同一笔消耗重复计入 3 次
+    const usageMatches = cmd.match(/AI-Usage: opencode-gemini-4-neon/g) ?? []
+    expect(usageMatches).toHaveLength(1)
+  })
+
+  it("子代理在父会话 git commit 之前就被删除（forget）时，仍保留其 Co-authored-by 与 AI-Usage，提交完成后再释放", async () => {
+    const h = await makeUsageHarness({
+      lang: "en",
+      settings: { subagentEnabled: true, showTokenUsage: true, showCost: true, costCurrency: "USD" },
+    })
+    h.emitModel({
+      sessionID: "ses_parent",
+      agent: "build",
+      kind: "primary",
+      model: { id: "gemini-4-neon", providerID: "google" },
+    })
+    h.attribution.recordUsage("ses_parent", { input: 10_000, output: 1_000, costUsd: 0.05, steps: 1 })
+
+    // 派发子代理并记录其模型与用量
+    await h.emitBefore({
+      tool: "subagent",
+      sessionID: "ses_parent",
+      agent: "build",
+      id: "call_sub_del",
+      input: { agent: "explore" },
+    })
+    await h.emitAfter({
+      tool: "subagent",
+      sessionID: "ses_parent",
+      agent: "build",
+      id: "call_sub_del",
+      input: { agent: "explore" },
+      status: "completed",
+      result: { metadata: { sessionID: "ses_child_deleted" } },
+    })
+    h.emitModel({
+      sessionID: "ses_child_deleted",
+      agent: "explore",
+      kind: "primary",
+      model: { id: "deepseek-v4.1-flash", providerID: "opencode-go" },
+    })
+    h.attribution.recordUsage("ses_child_deleted", { input: 200_000, output: 20_000, costUsd: 0.12, steps: 3 })
+
+    // 子代理先于父会话 git commit 被注销/删除（触发 session.deleted -> forget）
+    h.attribution.forget("ses_child_deleted")
+
+    // 父会话随后执行 git commit：必须仍能写出子代理 Co-authored-by 与 AI-Usage
+    const commitEv = await h.emitBefore({
+      tool: "shell",
+      sessionID: "ses_parent",
+      agent: "build",
+      id: "call_commit_after_del",
+      input: { command: 'git commit -m "feat: after subagent cleanup"' },
+    })
+    const cmd = (commitEv.input as { command: string }).command
+    expect(cmd).toContain("Co-authored-by: opencode-subagent-deepseek-v4.1-flash")
+    expect(cmd).toContain("AI-Usage: opencode-subagent-deepseek-v4.1-flash | 220K tokens (in 200K, out 20K), $0.12")
+
+    // 提交完成后，延迟释放的子代理模型与用量缓存应被彻底清理（无内存泄漏）
+    await h.emitAfter({
+      tool: "shell",
+      sessionID: "ses_parent",
+      agent: "build",
+      id: "call_commit_after_del",
+      input: commitEv.input,
+      status: "completed",
+    })
+    expect(h.attribution.tracker.getModel("ses_child_deleted")).toBeUndefined()
+    expect(h.attribution.tracker.hasRecordedUsage("ses_child_deleted")).toBe(false)
+  })
 })

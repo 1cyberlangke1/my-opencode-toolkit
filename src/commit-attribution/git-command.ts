@@ -100,30 +100,44 @@ const ATTACHED_MESSAGE_FLAG_RE = /^-[A-Za-z]*m$/
 const DEDUPE_CONFIG_PREFIX = "-c trailer.ifExists=addIfDifferentNeighbor "
 
 /**
- * 输入：原始命令字符串 + 要注入的完整 trailer 行（例如 "Co-authored-by: name <email>"）。
+ * 输入：原始命令字符串 + 每个 commit 都要注入的 trailer（如 Co-authored-by）+ 仅首个改写 commit 注入的一次性 trailer（如 AI-Usage）。
  * 输出：改写结果。
  * 预期：为每个可识别的 git commit 语句在 commit 前插入去重配置、在 commit 后插入不重复的 --trailer；
+ *       onceTrailers 只注入到本条命令中第一个实际被改写的 git commit，避免串行多提交重复记账；
  *       跳过 --amend/--help/子 shell/反引号/无法解析的命令。
  */
-export function rewriteGitCommitCommand(command: string, trailers: readonly string[]): RewriteResult {
-  if (trailers.length === 0 || !/git/i.test(command)) return { command, changed: false }
+export function rewriteGitCommitCommand(
+  command: string,
+  trailers: readonly string[],
+  onceTrailers: readonly string[] = [],
+): RewriteResult {
+  if ((trailers.length === 0 && onceTrailers.length === 0) || !/git/i.test(command)) {
+    return { command, changed: false }
+  }
 
-  let wanted: string[] | undefined
+  const wanted: string[] = []
   for (const trailer of trailers) {
     const trimmed = trailer.trim()
-    if (trimmed.length > 0) {
-      wanted ??= []
-      wanted.push(trimmed)
-    }
+    if (trimmed.length > 0) wanted.push(trimmed)
   }
-  if (wanted === undefined) return { command, changed: false }
+  const onceWanted: string[] = []
+  for (const trailer of onceTrailers) {
+    const trimmed = trailer.trim()
+    if (trimmed.length > 0) onceWanted.push(trimmed)
+  }
+  if (wanted.length === 0 && onceWanted.length === 0) return { command, changed: false }
 
   const scan = scanCommand(command)
   if (!scan.ok) return { command, changed: false }
 
   const edits: TextEdit[] = []
+  let onceConsumed = false
   for (const statement of scan.statements) {
-    appendStatementEdits(statement, wanted, edits)
+    const statementTrailers = onceConsumed || onceWanted.length === 0 ? wanted : [...wanted, ...onceWanted]
+    if (statementTrailers.length === 0) continue
+    if (appendStatementEdits(statement, statementTrailers, edits)) {
+      onceConsumed = true
+    }
   }
   if (edits.length === 0) return { command, changed: false }
 
@@ -137,19 +151,19 @@ export function rewriteGitCommitCommand(command: string, trailers: readonly stri
 
 /**
  * 输入：一个语句的 token 列表 + 待添加 trailer 行 + 收集数组。
- * 输出：将可处理的 git commit 语句编辑直接追加到 `edits`。
+ * 输出：是否实际为该 git commit 语句追加了编辑。
  */
 function appendStatementEdits(
   tokens: readonly Token[],
   wanted: readonly string[],
   edits: TextEdit[],
-): void {
+): boolean {
   let idx = 0
 
   // 跳过包装命令与前置环境变量赋值。
   for (;;) {
     const token = tokens[idx]
-    if (token === undefined) return
+    if (token === undefined) return false
     if (token.value === "env") {
       idx += 1
       for (;;) {
@@ -172,16 +186,16 @@ function appendStatementEdits(
   }
 
   const gitToken = tokens[idx]
-  if (gitToken === undefined || !/(?:^|[\\/])git(?:\.exe)?$/i.test(gitToken.value)) return
+  if (gitToken === undefined || !/(?:^|[\\/])git(?:\.exe)?$/i.test(gitToken.value)) return false
   idx += 1
 
   // 跳过 git 全局参数，找到子命令。
   let hasTrailerIfExists = false
   for (;;) {
     const token = tokens[idx]
-    if (token === undefined) return
+    if (token === undefined) return false
     const value = token.value
-    if (value === "-h" || value === "--help") return
+    if (value === "-h" || value === "--help") return false
     if (GLOBAL_FLAGS_WITH_ARG.has(value)) {
       if (value === "-c" && /^trailer\.ifExists=/i.test(tokens[idx + 1]?.value ?? "")) {
         hasTrailerIfExists = true
@@ -198,12 +212,12 @@ function appendStatementEdits(
       idx += 1
       continue
     }
-    if (value.startsWith("-")) return
+    if (value.startsWith("-")) return false
     break
   }
 
   const subcommand = tokens[idx]
-  if (subcommand?.value !== "commit") return
+  if (subcommand?.value !== "commit") return false
 
   let amend = false
   let existingTrailers: Set<string> | undefined
@@ -216,7 +230,7 @@ function appendStatementEdits(
       amend = true
       continue
     }
-    if (value === "-h" || value === "--help") return
+    if (value === "-h" || value === "--help") return false
     if (value === "--trailer") {
       const next = tokens[cursor + 1]
       if (next !== undefined) {
@@ -239,19 +253,20 @@ function appendStatementEdits(
     if (COMMIT_FLAGS_WITH_ARG_PREFIXES.some((prefix) => value.startsWith(prefix))) continue
   }
 
-  if (amend) return
+  if (amend) return false
 
   let trailerArgs = ""
   for (const trailer of wanted) {
     if (existingTrailers?.has(trailer)) continue
     trailerArgs += ` --trailer ${shellQuoteSingle(trailer)}`
   }
-  if (trailerArgs.length === 0) return
+  if (trailerArgs.length === 0) return false
 
   if (!hasTrailerIfExists) {
     edits.push({ at: subcommand.start, text: DEDUPE_CONFIG_PREFIX })
   }
   edits.push({ at: subcommand.end, text: trailerArgs })
+  return true
 }
 
 /** 输入：任意字符串；输出：POSIX 单引号包裹的安全字面量。 */
