@@ -21,7 +21,8 @@ import { dirname, join } from "node:path"
 
 const repo = dirname(import.meta.dir)
 const specOverride = process.env["CI_PLUGIN_SPEC"]
-const timeoutMs = Number(process.env["CI_PLUGIN_TIMEOUT_MS"] ?? 90_000)
+const rawTimeout = Number(process.env["CI_PLUGIN_TIMEOUT_MS"] ?? 90_000)
+const timeoutMs = Number.isFinite(rawTimeout) && rawTimeout > 0 ? rawTimeout : 90_000
 const keep = process.env["CI_PLUGIN_KEEP"] === "1"
 const registry = "https://registry.npmjs.org"
 

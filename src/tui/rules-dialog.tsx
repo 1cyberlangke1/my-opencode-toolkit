@@ -361,7 +361,7 @@ export function RulesDialogView(props: RulesDialogProps) {
         {/* 统一搜索栏 */}
         <SearchBar
           context={props.context}
-          width={Math.max(24, layout().width - 4)}
+          width={Math.max(12, layout().width - 4)}
           value={query()}
           placeholder={r().searchPlaceholder}
           focused={searchFocused()}

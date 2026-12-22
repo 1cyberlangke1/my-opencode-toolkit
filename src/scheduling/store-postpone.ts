@@ -33,6 +33,8 @@ export function createPostponeQueue(store: ScannableStore): PostponeQueue {
   const inFlight = new Set<Promise<void>>()
   /** 连续写失败计数，用于退避重试并避免存储永久故障时 50ms 无限忙等。 */
   const retryCounts = new Map<string, number>()
+  /** 在途 flush 期间被 discard 的任务 ID，防止写失败回滚时复活已取消任务。 */
+  const inFlightDiscards = new Map<string, Set<string>>()
   const MAX_RETRY_ATTEMPTS = 5
   const MAX_RETRY_DELAY_MS = 30_000
   let disposed = false
@@ -49,10 +51,15 @@ export function createPostponeQueue(store: ScannableStore): PostponeQueue {
       const pending = pendingPostpones.get(sessionID)
       if (pending === undefined || pending.size === 0) return
       pendingPostpones.delete(sessionID)
+      const discarded = new Set<string>()
+      const prevDiscarded = inFlightDiscards.get(sessionID)
+      const activeDiscarded = prevDiscarded ?? discarded
+      if (prevDiscarded === undefined) inFlightDiscards.set(sessionID, activeDiscarded)
       try {
       await runSerial(writeChains, scheduleKey(sessionID), async () => {
         const stored = await readStored(store, sessionID)
         const next = stored.map((item) => {
+          if (activeDiscarded.has(item.id)) return item
           const at = pending.get(item.id)
           if (at === undefined || item.retryAt === at) return item
           return { ...item, retryAt: at }
@@ -62,22 +69,31 @@ export function createPostponeQueue(store: ScannableStore): PostponeQueue {
       })
       retryCounts.delete(sessionID)
     } catch (error) {
-      // 写失败不能丢 retryAt：恢复挂起项；等待期间已排队的新顺延保留，只补回其中缺失的任务。
+      // 写失败不能丢 retryAt：恢复未取消的挂起项；等待期间已排队的新顺延保留，只补回其中缺失的任务。
+      let restored = 0
       const current = pendingPostpones.get(sessionID)
-      if (current === undefined) {
-        pendingPostpones.set(sessionID, pending)
-      } else {
-        for (const [id, at] of pending) {
-          if (!current.has(id)) current.set(id, at)
+      const target = current ?? new Map<string, number>()
+      for (const [id, at] of pending) {
+        if (activeDiscarded.has(id)) continue
+        if (!target.has(id)) {
+          target.set(id, at)
+          restored += 1
         }
       }
-      const attempt = (retryCounts.get(sessionID) ?? 0) + 1
-      retryCounts.set(sessionID, attempt)
-      if (!disposed && !flushTimers.has(sessionID) && attempt <= MAX_RETRY_ATTEMPTS) {
-        const delayMs = Math.min(MAX_RETRY_DELAY_MS, POSTPONE_FLUSH_DELAY_MS * 2 ** (attempt - 1))
-        scheduleFlush(sessionID, delayMs)
+      if (current === undefined && target.size > 0) {
+        pendingPostpones.set(sessionID, target)
+      }
+      if (restored > 0) {
+        const attempt = (retryCounts.get(sessionID) ?? 0) + 1
+        retryCounts.set(sessionID, attempt)
+        if (!disposed && !flushTimers.has(sessionID) && attempt <= MAX_RETRY_ATTEMPTS) {
+          const delayMs = Math.min(MAX_RETRY_DELAY_MS, POSTPONE_FLUSH_DELAY_MS * 2 ** (attempt - 1))
+          scheduleFlush(sessionID, delayMs)
+        }
       }
       throw error
+      } finally {
+        if (prevDiscarded === undefined) inFlightDiscards.delete(sessionID)
       }
     })()
     const tracked = task.catch(() => undefined)
@@ -118,12 +134,17 @@ export function createPostponeQueue(store: ScannableStore): PostponeQueue {
     flushSession,
     flushAll,
     discard(sessionID, targets) {
+      const activeDiscarded = inFlightDiscards.get(sessionID)
+      if (activeDiscarded !== undefined) {
+        for (const id of targets) activeDiscarded.add(id)
+      }
       const pending = pendingPostpones.get(sessionID)
       if (pending === undefined) return
       for (const id of targets) pending.delete(id)
       if (pending.size === 0) {
         pendingPostpones.delete(sessionID)
         clearTimerFrom(flushTimers, sessionID)
+        retryCounts.delete(sessionID)
       }
     },
     async dispose() {
@@ -131,6 +152,7 @@ export function createPostponeQueue(store: ScannableStore): PostponeQueue {
       await flushAll()
       for (const timer of flushTimers.values()) clearTimeout(timer)
       flushTimers.clear()
+      retryCounts.clear()
     },
   }
 }

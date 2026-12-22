@@ -24,8 +24,12 @@ export function createCoalescedPanelEmitter(
   send: (sessionID: string) => void,
   options?: { readonly delayMs?: number; readonly maxSessions?: number },
 ): CoalescedPanelEmitter {
-  const delayMs = options?.delayMs ?? PANEL_EMIT_DELAY_MS
-  const maxSessions = options?.maxSessions ?? PANEL_EMIT_MAX_SESSIONS
+  const rawDelay = options?.delayMs
+  const delayMs =
+    rawDelay !== undefined && Number.isFinite(rawDelay) && rawDelay >= 0 ? rawDelay : PANEL_EMIT_DELAY_MS
+  const rawMax = options?.maxSessions
+  const maxSessions =
+    rawMax !== undefined && Number.isFinite(rawMax) && rawMax >= 1 ? Math.floor(rawMax) : PANEL_EMIT_MAX_SESSIONS
   const timers = new Map<string, ReturnType<typeof setTimeout>>()
 
   /** 输入：会话 + 定时器；输出：无。预期：清理并立即发送，用于容量淘汰。 */

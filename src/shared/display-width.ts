@@ -73,6 +73,7 @@ function stepCodePointWidth(text: string, index: number): readonly [width: numbe
  * 预期：不切断双宽字符；上限 < 1 时返回空串；未超长时原样返回。
  */
 export function truncateDisplayWidth(text: string, maxWidth: number): string {
+  if (maxWidth === Number.POSITIVE_INFINITY) return text
   const limit = Math.floor(maxWidth)
   if (!Number.isFinite(limit) || limit < 1) return ""
   const len = text.length

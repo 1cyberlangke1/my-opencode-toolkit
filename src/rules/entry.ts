@@ -167,7 +167,7 @@ export function isWithinDirectory(targetPath: string, rootDir: string): boolean 
   return rel === "" || isRelativeSubpath(rel)
 }
 
-function resolveRealPath(targetPath: string): string {
+function resolveRealPath(targetPath: string): string | undefined {
   const abs = resolve(targetPath)
   const tail: string[] = []
   let current = abs
@@ -177,17 +177,16 @@ function resolveRealPath(targetPath: string): string {
       const real = realpathSync(current)
       return tail.length === 0 ? real : join(real, ...tail.reverse())
     } catch {
-      if (hops < 40) {
-        try {
-          if (lstatSync(current).isSymbolicLink()) {
-            const linkTarget = readlinkSync(current)
-            hops += 1
-            current = resolve(dirname(current), linkTarget)
-            continue
-          }
-        } catch {
-          // Not a readable symlink; walk up to parent.
+      try {
+        if (lstatSync(current).isSymbolicLink()) {
+          if (hops >= 40) return undefined
+          const linkTarget = readlinkSync(current)
+          hops += 1
+          current = resolve(dirname(current), linkTarget)
+          continue
         }
+      } catch {
+        // Not a readable symlink; walk up to parent.
       }
       const parent = dirname(current)
       if (parent === current) return abs
@@ -206,13 +205,14 @@ export function isAllowedRulePath(
   const ext = extname(abs).toLowerCase()
   if (!ALLOWED_RULE_EXTENSIONS.has(ext)) return false
   const realTarget = resolveRealPath(abs)
+  if (realTarget === undefined) return false
   if (!ALLOWED_RULE_EXTENSIONS.has(extname(realTarget).toLowerCase())) return false
   const projectRoot = resolveRealPath(findProjectRoot(workspaceDir))
   const globalDir = resolveRealPath(globalConfigDirectory(env))
   const claudeDir = resolveRealPath(join(resolvedHome(env), ".claude"))
   return (
-    isWithinDirectory(realTarget, projectRoot) ||
-    isWithinDirectory(realTarget, globalDir) ||
-    isWithinDirectory(realTarget, claudeDir)
+    (projectRoot !== undefined && isWithinDirectory(realTarget, projectRoot)) ||
+    (globalDir !== undefined && isWithinDirectory(realTarget, globalDir)) ||
+    (claudeDir !== undefined && isWithinDirectory(realTarget, claudeDir))
   )
 }

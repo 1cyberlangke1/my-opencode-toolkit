@@ -123,7 +123,10 @@ export async function editProviderDialog(
         )
         if (res.ok && res.models !== undefined) {
           const prevModels = { ...draft.models }
-          for (const m of res.models) draft.models[m.id] = m
+          for (const m of res.models) {
+            if (m.id === "__proto__" || m.id === "constructor" || m.id === "prototype") continue
+            draft.models[m.id] = m
+          }
           if (await persist()) {
             toast(text.provider.refetchSuccess(res.models.length), "success")
           } else {

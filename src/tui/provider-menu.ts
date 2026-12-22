@@ -102,7 +102,10 @@ export async function startAddProviderWizard(opts: ProviderMenuOptions): Promise
       rpcOptions(),
     )
     if (fetchRes.ok && fetchRes.models !== undefined) {
-      for (const m of fetchRes.models) modelsRecord[m.id] = m
+      for (const m of fetchRes.models) {
+        if (m.id === "__proto__" || m.id === "constructor" || m.id === "prototype") continue
+        modelsRecord[m.id] = m
+      }
       context.ui.toast.show({ message: text.provider.refetchSuccess(fetchRes.models.length), variant: "success" })
     } else if (!fetchRes.ok) {
       context.ui.toast.show({

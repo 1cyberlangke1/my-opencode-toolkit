@@ -108,7 +108,7 @@ export async function createCommitAttribution(args: {
   /** 输入：model.request 事件；输出：无。预期：只记录 primary 请求，按 sessionID 隔离。 */
   const handleModelRequest = (event: ModelRequestEvent): void => {
     if (event.kind !== "primary") return
-    const modelID = event.model.id ?? event.model.modelID ?? ""
+    const modelID = firstNonEmptyString(event.model.id, event.model.modelID) ?? ""
     if (modelID.trim().length === 0) return
     tracker.recordModel(event.sessionID, {
       providerID: event.model.providerID ?? "",
@@ -291,7 +291,18 @@ export async function createCommitAttribution(args: {
   }
 }
 
-const TOP_LEVEL_TOOL_KEYS = ["command", "agent", "subagent_type", "subagent"] as const
+const TOP_LEVEL_TOOL_KEYS = [
+  "command",
+  "agent",
+  "subagent_type",
+  "subagent",
+  "agentID",
+  "model",
+  "sessionID",
+  "session_id",
+  "task_id",
+  "taskID",
+] as const
 
 /** 输入：任意工具输入；输出：参数对象。预期：兼容直接参数与 { args: {...} } 包装。 */
 function toolArgs(input: unknown): Record<string, unknown> | undefined {

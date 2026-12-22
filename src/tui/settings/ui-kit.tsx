@@ -75,7 +75,26 @@ export function SettingsPanel(props: SettingsPanelProps) {
   let editArea: TextareaRenderable | undefined
   let subDialogPending = false, disposed = false
   let subDialogTimer: ReturnType<typeof setTimeout> | undefined
-  onCleanup(() => { disposed = true; if (subDialogTimer !== undefined) { clearTimeout(subDialogTimer); subDialogTimer = undefined; subDialogPending = false } })
+  let closeTimer: ReturnType<typeof setTimeout> | undefined
+  const scheduleClose = (): void => {
+    if (disposed || closeTimer !== undefined) return
+    closeTimer = setTimeout(() => {
+      closeTimer = undefined
+      if (!disposed) props.context.ui.dialog.clear()
+    }, 0)
+  }
+  onCleanup(() => {
+    disposed = true
+    if (subDialogTimer !== undefined) {
+      clearTimeout(subDialogTimer)
+      subDialogTimer = undefined
+      subDialogPending = false
+    }
+    if (closeTimer !== undefined) {
+      clearTimeout(closeTimer)
+      closeTimer = undefined
+    }
+  })
 
   const uiCopy = createMemo<SettingsUiCopy>(() => props.uiCopy?.() ?? defaultUiCopy())
 
@@ -181,7 +200,7 @@ export function SettingsPanel(props: SettingsPanelProps) {
   const commitInlineEdit = (): void => {
     const current = editing()
     if (current === undefined) return
-    const raw = editArea?.plainText ?? editText()
+    const raw = editArea !== undefined && !editArea.isDestroyed ? editArea.plainText : editText()
     if (current.kind === "stepper") {
       const parsed = current.row.parse(raw)
       if (parsed === undefined) {
@@ -266,7 +285,7 @@ export function SettingsPanel(props: SettingsPanelProps) {
             if (badge !== undefined) deferSubDialog(() => badge.onTrigger())
           },
         ],
-        ["escape", dk.keyClose, () => { setTimeout(() => { props.context.ui.dialog.clear() }, 0) }],
+        ["escape", dk.keyClose, scheduleClose],
       ]),
     }
   })
@@ -325,7 +344,11 @@ export function SettingsPanel(props: SettingsPanelProps) {
     return isWide() ? Math.max(20, dialogWidth - NAV_WIDTH - 8) : Math.max(18, dialogWidth - (width < 50 ? 2 : 6))
   })
 
-  const bodyHeight = createMemo(() => Math.max(10, Math.min(24, props.context.renderer.height - 10)))
+  const bodyHeight = createMemo(() => {
+    const rawH = props.context.renderer.height
+    const safeH = Number.isFinite(rawH) && rawH > 0 ? rawH : 24
+    return Math.max(10, Math.min(24, safeH - 10))
+  })
 
   const footerText = createMemo(() => {
     if (picker() !== undefined) return uiCopy().footerHintPicker
@@ -342,7 +365,7 @@ export function SettingsPanel(props: SettingsPanelProps) {
         badgeHovered={badgeHovered}
         setBadgeHovered={setBadgeHovered}
         onTriggerBadge={(badge) => { deferSubDialog(() => badge.onTrigger()) }}
-        onClose={() => { setTimeout(() => { props.context.ui.dialog.clear() }, 0) }}
+        onClose={scheduleClose}
       />
 
       <Show when={picker()}>

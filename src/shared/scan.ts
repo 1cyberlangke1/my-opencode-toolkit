@@ -27,7 +27,8 @@ export async function forEachScannedEntry(
         await visit(entry)
       }
     }
-    const workers = Math.min(Math.max(1, Math.floor(concurrency)), entries.length)
+    const safeConcurrency = Number.isFinite(concurrency) ? Math.max(1, Math.floor(concurrency)) : 1
+    const workers = Math.min(safeConcurrency, entries.length)
     await Promise.all(Array.from({ length: workers }, worker))
     // 游标不前进时立即停下，防止异常存储导致死循环。
     if (page.next === undefined || page.next === after) return

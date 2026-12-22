@@ -177,7 +177,7 @@ export function formatCapabilitiesEmoji(model: {
   const parts: string[] = []
 
   const context = model.limit?.context
-  if (typeof context === "number" && context > 0) {
+  if (typeof context === "number" && Number.isFinite(context) && context > 0) {
     parts.push(`🪟 ${formatTokens(context)}`)
   }
 

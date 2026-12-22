@@ -55,9 +55,11 @@ export function ContextStats(props: {
       if (settings.showOutput) result.push({ text: `↓ ${formatTokens(stats?.output ?? 0)}` })
       if (settings.showCache) result.push({ text: `♻  ${formatTokens(stats?.cached ?? 0)}` })
       if (settings.showHitRate) {
+        const rawRate = stats?.hitRate ?? 0
+        const safeRate = Number.isFinite(rawRate) ? rawRate : 0
         result.push({
-          text: `🎯 ${(stats?.hitRate ?? 0).toFixed(2)}%`,
-          color: hitRateColor(stats?.hitRate ?? 0),
+          text: `🎯 ${safeRate.toFixed(2)}%`,
+          color: hitRateColor(safeRate),
         })
       }
     }

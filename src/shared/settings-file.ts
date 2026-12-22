@@ -84,10 +84,18 @@ async function readConfigFile(
   return parsed.error !== undefined ? parsed : { ...parsed, text: stripped }
 }
 
+function isForbiddenKey(key: string): boolean {
+  return key === "__proto__" || key === "constructor" || key === "prototype"
+}
+
 function mergeConfig(base: ConfigValues, next: ConfigValues): ConfigValues {
-  const result: ConfigValues = { ...base }
+  const result: ConfigValues = {}
+  for (const [key, value] of Object.entries(base)) {
+    if (!isForbiddenKey(key)) result[key] = value
+  }
   for (const [key, value] of Object.entries(next)) {
-    const previous = result[key]
+    if (isForbiddenKey(key)) continue
+    const previous = Object.hasOwn(result, key) ? result[key] : undefined
     result[key] = isRecord(previous) && isRecord(value) ? mergeConfig(previous, value) : value
   }
   return result
@@ -117,7 +125,7 @@ function deepEqual(left: unknown, right: unknown): boolean {
   if (isRecord(left) && isRecord(right)) {
     const keys = Object.keys(left)
     if (keys.length !== Object.keys(right).length) return false
-    return keys.every((key) => key in right && deepEqual(left[key], right[key]))
+    return keys.every((key) => Object.hasOwn(right, key) && deepEqual(left[key], right[key]))
   }
   return false
 }
@@ -126,7 +134,8 @@ function deepEqual(left: unknown, right: unknown): boolean {
 export function diffConfig(current: ConfigValues, next: ConfigValues): ConfigValues | undefined {
   const patch: ConfigValues = {}
   for (const [key, value] of Object.entries(next)) {
-    const previous = current[key]
+    if (isForbiddenKey(key)) continue
+    const previous = Object.hasOwn(current, key) ? current[key] : undefined
     if (deepEqual(previous, value)) continue
     if (isRecord(previous) && isRecord(value)) {
       const nested = diffConfig(previous, value)

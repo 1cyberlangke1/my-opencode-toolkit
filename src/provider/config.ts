@@ -148,9 +148,20 @@ export async function saveCustomProvider(
   filePath: string,
   provider: CustomProviderConfig,
 ): Promise<{ readonly ok: true } | { readonly ok: false; readonly error: string }> {
+  if (
+    provider.id.length === 0 ||
+    provider.id === "__proto__" ||
+    provider.id === "constructor" ||
+    provider.id === "prototype"
+  ) {
+    return { ok: false, error: `Invalid provider id: ${provider.id}` }
+  }
   return editJsoncAtomic(filePath, (text, preParsed) => {
     const rawProviderMap = isRecord(preParsed["provider"]) ? preParsed["provider"] : undefined
-    const rawTarget = rawProviderMap?.[provider.id]
+    const rawTarget =
+      rawProviderMap !== undefined && Object.hasOwn(rawProviderMap, provider.id)
+        ? rawProviderMap[provider.id]
+        : undefined
     const existingProvider: Record<string, unknown> = isRecord(rawTarget) ? rawTarget : {}
     const existingOptions = isRecord(existingProvider["options"]) ? existingProvider["options"] : {}
     const existingModels = isRecord(existingProvider["models"]) ? existingProvider["models"] : {}
@@ -256,6 +267,14 @@ export async function deleteCustomProvider(
   filePath: string,
   providerID: string,
 ): Promise<{ readonly ok: true } | { readonly ok: false; readonly error: string }> {
+  if (
+    providerID.length === 0 ||
+    providerID === "__proto__" ||
+    providerID === "constructor" ||
+    providerID === "prototype"
+  ) {
+    return { ok: false, error: `Invalid provider id: ${providerID}` }
+  }
   return editJsoncAtomic(
     filePath,
     (text) => applyEdits(text, modify(text, ["provider", providerID], undefined, JSONC_FORMAT)),

@@ -202,6 +202,7 @@ export function createSchedulingContinuation(args: {
   }
 
   const isDisposed = (): boolean => disposed
+  const isJobMissing = (id: string): boolean => typeof store.getJob === "function" && store.getJob(id) === undefined
 
   /** 输入：任务；输出：无。预期：先确认允许投递，成功后才重排/删除。 */
   const handleCronFire = async (job: ScheduledJob): Promise<void> => {
@@ -214,7 +215,7 @@ export function createSchedulingContinuation(args: {
     // 归属检查必须抢在任何共享 store 写入之前：否则非归属实例会先 postpone，
     // 把属于别的 location 的任务改写掉（缺归属实例反而看不到最新 nextRunAt）。
     const ownership = await sessionOwnershipOf(locateSession, ctx.location, job.sessionID)
-    if (isDisposed()) return
+    if (isDisposed() || isJobMissing(job.id)) return
     // 查询失败不能落盘顺延；只在内存里退避重试，避免污染共享任务。
     if (ownership === "unknown") {
       armJob(job, RETRY_DELAY_MS)
@@ -227,10 +228,10 @@ export function createSchedulingContinuation(args: {
 
     // 关闭或让路时先不消费任务：否则 one-shot 会在用户重新开启前被静默丢掉。
     if (!(await enabled().catch(() => false))) return postpone(job, RETRY_DELAY_MS)
-    if (isDisposed()) return
+    if (isDisposed() || isJobMissing(job.id)) return
 
     if (await isPlanSession(ctx, job.sessionID)) {
-      if (isDisposed()) return
+      if (isDisposed() || isJobMissing(job.id)) return
       if (agedRecurring) {
         await store.removeJobs([job.id])
         armTimers()

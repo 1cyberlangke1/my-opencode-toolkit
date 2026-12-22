@@ -68,7 +68,7 @@ export function ModelWithVariantsRow(props: {
   }
   const titleFg = () => (props.item.unavailable === true ? theme().text.feedback.warning.base : theme().text.base)
   const badgeLabel = () => formatEffortBadge(props.copy, props.state(), variants().length, props.expanded())
-  const maxTitleCols = () => Math.max(12, props.width() - 2 - displayWidth(badgeLabel()) - 10)
+  const maxTitleCols = () => Math.max(8, props.width() - displayWidth(badgeLabel()) - 14)
 
   return (
     <box

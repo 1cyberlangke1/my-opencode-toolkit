@@ -12,7 +12,6 @@
 import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 
-import { setBounded } from "./bounded.ts"
 import { globalConfigDirectory } from "./config-paths.ts"
 import { isRecord } from "./json.ts"
 import { matchesAnyCanonicalModel } from "./model-fuzzy.ts"
@@ -289,20 +288,31 @@ export function mergeBillingRules(
  *       `modelKeywords` 对 `model.id` 与 `providerID` 做大小写不敏感子串模糊匹配；
  *       三者都没声明时命中全部模型；模型缺失而规则有限定条件时不命中。
  */
-const MODEL_PATTERN_CACHE_MAX = 128
-const modelPatternCache = new Map<string, RegExp>()
-
-function compileModelPattern(glob: string): RegExp {
-  const cached = modelPatternCache.get(glob)
-  if (cached !== undefined) return cached
-  const source = glob
-    .replace(/\*+/g, "*")
-    .split("*")
-    .map((part) => part.replaceAll(/[.*+?^${}()|[\]\\]/g, (char) => `\\${char}`))
-    .join(".*")
-  const compiled = new RegExp(`^${source}$`, "i")
-  setBounded(modelPatternCache, glob, compiled, MODEL_PATTERN_CACHE_MAX)
-  return compiled
+function matchGlobCaseInsensitive(glob: string, target: string): boolean {
+  const p = glob.toLowerCase()
+  const s = target.toLowerCase()
+  let pi = 0
+  let si = 0
+  let starIdx = -1
+  let matchIdx = 0
+  while (si < s.length) {
+    if (pi < p.length && p.charCodeAt(pi) === s.charCodeAt(si)) {
+      pi += 1
+      si += 1
+    } else if (pi < p.length && p.charCodeAt(pi) === 42 /* '*' */) {
+      starIdx = pi
+      matchIdx = si
+      pi += 1
+    } else if (starIdx !== -1) {
+      pi = starIdx + 1
+      matchIdx += 1
+      si = matchIdx
+    } else {
+      return false
+    }
+  }
+  while (pi < p.length && p.charCodeAt(pi) === 42 /* '*' */) pi += 1
+  return pi === p.length
 }
 
 export function billingRuleMatches(rule: BillingRule, model: BillingModelIdentity | undefined): boolean {
@@ -313,9 +323,13 @@ export function billingRuleMatches(rule: BillingRule, model: BillingModelIdentit
   }
   if (rule.modelPattern !== undefined) {
     if (model?.id === undefined) return false
-    const pattern = compileModelPattern(rule.modelPattern)
     const fullName = model.providerID === undefined ? model.id : `${model.providerID}/${model.id}`
-    if (!pattern.test(model.id) && !pattern.test(fullName)) return false
+    if (
+      !matchGlobCaseInsensitive(rule.modelPattern, model.id) &&
+      !matchGlobCaseInsensitive(rule.modelPattern, fullName)
+    ) {
+      return false
+    }
   }
   const fuzzyModels = rule.fuzzyModels
   if (fuzzyModels !== undefined && fuzzyModels.length > 0) {

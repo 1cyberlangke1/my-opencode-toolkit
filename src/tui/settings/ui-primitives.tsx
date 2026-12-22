@@ -417,6 +417,7 @@ type DialogOptionRowProps<K> = {
   readonly theme: () => Context["theme"]; readonly active: () => boolean; readonly hovered: () => boolean
   readonly hoverKey: K | (() => K); readonly hoveredKey: () => K | undefined; readonly setHoveredKey: (v: K | undefined) => void
   readonly onPress: () => void; readonly title: string; readonly titleFg: () => ThemeColor
+  readonly maxTitleCols?: (() => number) | undefined
   readonly detail?: string | undefined; readonly maxDetailCols?: (() => number) | undefined
   readonly prefix?: string | undefined; readonly prefixFg?: (() => ThemeColor) | undefined
 }
@@ -431,12 +432,14 @@ export function DialogOptionRow<K>(props: DialogOptionRowProps<K>) {
       {...keyedHoverProps(props.hoverKey, props.hoveredKey, props.setHoveredKey)}
       onMouseUp={props.onPress}
     >
-      <box flexDirection="row" flexShrink={0}>
+      <box flexDirection="row" flexShrink={1}>
         <text fg={markerFg()} wrapMode="none" selectable={false}>{props.active() ? "▸ " : "  "}</text>
         <Show when={props.prefix !== undefined}><text fg={props.prefixFg?.() ?? props.theme().text.muted} wrapMode="none" selectable={false}>{props.prefix}</text></Show>
-        <text fg={props.titleFg()} wrapMode="none" selectable={false}>{props.title}</text>
+        <text fg={props.titleFg()} wrapMode="none" selectable={false}>
+          {props.maxTitleCols !== undefined ? fitSingleLine(props.title, props.maxTitleCols()) : props.title}
+        </text>
       </box>
-      <Show when={props.detail !== undefined && props.detail.length > 0}>
+      <Show when={props.detail !== undefined && props.detail.length > 0 && (props.maxDetailCols === undefined || props.maxDetailCols() > 0)}>
         <text fg={props.theme().text.muted} wrapMode="none" selectable={false}>{fitSingleLine(props.detail ?? "", props.maxDetailCols?.() ?? 24)}</text>
       </Show>
     </box>

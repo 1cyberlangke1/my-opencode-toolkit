@@ -85,8 +85,11 @@ export function showSubagentModelsDialog(
 
       const visibleRows = createMemo(() => buildVisiblePickerRows(filteredItems(), expandedKeys()))
 
-      const listHeight = () =>
-        Math.max(1, Math.min(Math.max(1, visibleRows().length), Math.max(4, context.renderer.height - 14)))
+      const listHeight = () => {
+        const rawH = context.renderer.height
+        const safeH = Number.isFinite(rawH) && rawH > 0 ? rawH : 24
+        return Math.max(1, Math.min(Math.max(1, visibleRows().length), Math.max(4, safeH - 14)))
+      }
 
       const moveTo = (nextCursor: number) => {
         const total = visibleRows().length
@@ -355,7 +358,12 @@ export function showSubagentModelsDialog(
                     )
                   }
                   const checked = () => state().status === "all"
-                  const maxDetailCols = () => Math.max(8, width() - 2 - displayWidth(item.ref) - 12)
+                  const hasDetail = item.detail.length > 0
+                  const innerRowCols = () => Math.max(12, width() - 12)
+                  const maxTitleCols = () =>
+                    hasDetail ? Math.max(12, Math.floor(innerRowCols() * 0.65)) : innerRowCols()
+                  const renderedTitleCols = () => Math.min(displayWidth(item.ref), maxTitleCols())
+                  const maxDetailCols = () => Math.max(0, innerRowCols() - renderedTitleCols() - 2)
                   const checkFg = () => (checked() ? theme().text.feedback.success.base : theme().text.muted)
                   const titleFg = () => (item.unavailable === true ? theme().text.feedback.warning.base : theme().text.base)
                   return (
@@ -374,6 +382,7 @@ export function showSubagentModelsDialog(
                       prefixFg={checkFg}
                       title={item.ref}
                       titleFg={titleFg}
+                      maxTitleCols={maxTitleCols}
                       detail={item.detail}
                       maxDetailCols={maxDetailCols}
                     />
@@ -416,5 +425,7 @@ export function showSubagentModelsDialog(
         </DialogShell>
       )
     },
+    undefined,
+    { dialogSize: "large" },
   )
 }

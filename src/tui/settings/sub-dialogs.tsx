@@ -121,14 +121,17 @@ export function showUnifiedSelect<V extends string>(
         ["escape", copy.keyClose, () => { finish(undefined); }],
       ])
 
-      const listHeight = () =>
-        Math.max(
+      const listHeight = () => {
+        const rawH = context.renderer.height
+        const safeH = Number.isFinite(rawH) && rawH > 0 ? rawH : 24
+        return Math.max(
           1,
           Math.min(
             Math.max(1, filtered().length),
-            Math.max(4, context.renderer.height - (searchable ? 12 : 10)),
+            Math.max(4, safeH - (searchable ? 12 : 10)),
           ),
         )
+      }
       return (
         <DialogShell
           context={context}
@@ -212,7 +215,7 @@ export function showUnifiedPrompt(
       let inputRef: TextareaRenderable | undefined
 
       bindModal((copy) => [
-        ["enter", copy.keyCommit, () => { finish(inputRef?.plainText ?? textValue()) }],
+        ["enter", copy.keyCommit, () => { finish(inputRef !== undefined && !inputRef.isDestroyed ? inputRef.plainText : textValue()) }],
         ["escape", copy.keyCancelEdit, () => { finish(undefined) }],
       ])
 

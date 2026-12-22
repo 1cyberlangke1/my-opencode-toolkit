@@ -40,7 +40,11 @@ export function escapePowerShellSingleQuotedText(input: string): string {
 
 /** 输入：文本；输出：AppleScript 双引号字符串里可安全使用的文本。 */
 export function escapeAppleScriptText(input: string): string {
-  return input.replaceAll("\\", "\\\\").replaceAll('"', '\\"')
+  return input
+    .replaceAll("\\", "\\\\")
+    .replaceAll('"', '\\"')
+    .replaceAll("\r", "\\r")
+    .replaceAll("\n", "\\n")
 }
 
 /**

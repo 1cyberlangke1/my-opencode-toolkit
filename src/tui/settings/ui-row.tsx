@@ -9,7 +9,7 @@
 import type { Context } from "@opencode/plugin/tui/context"
 import { Show } from "solid-js"
 
-import { displayWidth } from "../../shared/display-width.ts"
+import { displayWidth, fitSingleLine } from "../../shared/display-width.ts"
 import type { SettingsRow, StepperRow, TextRow } from "./kit-types.ts"
 import { SettingsRowControl } from "./ui-controls.tsx"
 import { isAddLabel, keyedHoverProps, treePrefix } from "./ui-primitives.tsx"
@@ -58,8 +58,10 @@ export function SettingsRowItem(props: {
   const muted = row.dimmed === true
   const prefix = treePrefix(row)
   const isAdd = row.kind === "action" && isAddLabel(row.label)
-  const labelCols = 2 + displayWidth(prefix) + displayWidth(row.label)
-  const maxValueCols = () => Math.max(0, props.listWidth() - labelCols - 4)
+  const prefixCols = 2 + displayWidth(prefix)
+  const maxLabelCols = () => Math.max(6, props.listWidth() - prefixCols - 10)
+  const renderedLabel = () => fitSingleLine(row.label, maxLabelCols())
+  const maxValueCols = () => Math.max(0, props.listWidth() - prefixCols - displayWidth(renderedLabel()) - 4)
   const labelFg = () => {
     if (isAdd) return hovered() || active() ? theme().text.feedback.success.base : theme().text.feedback.info.base
     return muted ? theme().text.muted : theme().text.base
@@ -79,7 +81,7 @@ export function SettingsRowItem(props: {
       {...keyedHoverProps(row.id, props.hoveredRowId, props.setHoveredRowId)}
       onMouseUp={() => { props.onActivate(props.idx(), row) }}
     >
-      <box flexDirection="row" gap={0} flexShrink={0}>
+      <box flexDirection="row" gap={0} flexShrink={1}>
         <text
           fg={
             active()
@@ -96,7 +98,7 @@ export function SettingsRowItem(props: {
         <Show when={prefix.length > 0}>
           <text fg={theme().text.muted} wrapMode="none" selectable={false}>{prefix}</text>
         </Show>
-        <text fg={labelFg()} wrapMode="none" selectable={false}>{row.label}</text>
+        <text fg={labelFg()} wrapMode="none" selectable={false}>{renderedLabel()}</text>
       </box>
       <box flexDirection="row" gap={1} flexShrink={0}>
         <SettingsRowControl

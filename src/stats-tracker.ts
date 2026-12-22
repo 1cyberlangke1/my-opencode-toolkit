@@ -248,13 +248,16 @@ export function createStatsTracker(ctx: Plugin.Context): StatsTracker {
       })
     },
     recordStep(sessionID, delta) {
+      const input = Number.isFinite(delta.input) && delta.input > 0 ? delta.input : 0
+      const output = Number.isFinite(delta.output) && delta.output > 0 ? delta.output : 0
+      const cached = Number.isFinite(delta.cached) && delta.cached > 0 ? delta.cached : 0
       return mutate(sessionID, (stats) => {
         stats.steps += 1
-        stats.input += delta.input
-        stats.output += delta.output
-        stats.cached += delta.cached
-        if (delta.input > 0) stats.lastInput = delta.input
-        if (delta.cached > 0) stats.lastCachedAt = Date.now()
+        stats.input += input
+        stats.output += output
+        stats.cached += cached
+        if (input > 0) stats.lastInput = input
+        if (cached > 0) stats.lastCachedAt = Date.now()
       })
     },
     recordCompaction(sessionID) {

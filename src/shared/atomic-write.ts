@@ -89,6 +89,9 @@ export async function writeTextAtomic(path: string, text: string): Promise<Atomi
       // 目标不存在：使用系统默认权限。
     }
     await writeSynced(temp, text, mode)
+    if ((await readFile(temp, "utf8")) !== text) {
+      return { ok: false, error: `atomic write verification failed: ${path}` }
+    }
     const tempIno = (await stat(temp).catch(() => undefined))?.ino
     await renameWithRetry(temp, path)
     renamed = true

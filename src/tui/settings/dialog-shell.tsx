@@ -25,10 +25,10 @@ export function getActiveDialogLocale(): string | undefined {
   return activeDialogLocale
 }
 
-export function resolveDialogWidth(context: Context): number {
+export function resolveDialogWidth(context: Context, maxWidth = 84): number {
   const raw = context.renderer.width
-  const width = Number.isFinite(raw) && raw > 0 ? raw : 84
-  return Math.max(24, Math.min(84, width - (width < 50 ? 2 : 4)))
+  const width = Number.isFinite(raw) && raw > 0 ? raw : maxWidth
+  return Math.max(24, Math.min(maxWidth, width - (width < 50 ? 2 : 4)))
 }
 
 export function applyCompactCentered(context: Context): void {
@@ -164,7 +164,10 @@ export function runUnifiedDialog<T>(
     readonly width: () => number
   }) => unknown,
   onExternalClose?: () => T,
+  options?: { readonly dialogSize?: "medium" | "large" | "xlarge" },
 ): Promise<T> {
+  const dialogSize = options?.dialogSize ?? "medium"
+  const maxWidth = dialogSize === "medium" ? 58 : 84
   return new Promise((resolve) => {
     const [settled, setSettled] = createSignal(false)
     let hostClosed = false
@@ -177,7 +180,7 @@ export function runUnifiedDialog<T>(
       }, 0)
     }
     const dk = () => resolveMessages(activeDialogLocale).dialog
-    const width = () => resolveDialogWidth(context)
+    const width = () => resolveDialogWidth(context, maxWidth)
     const bindModal = (entries: (copy: ReturnType<typeof resolveMessages>["dialog"]) => readonly KeyCommandSpec[]) => {
       context.keymap.layer(() => {
         const copy = dk()
@@ -196,7 +199,8 @@ export function runUnifiedDialog<T>(
         resolve(onExternalClose !== undefined ? onExternalClose() : (undefined as T))
       },
     )
-    applyCompactCentered(context)
+    if (dialogSize === "medium") applyCompactCentered(context)
+    else context.ui.dialog.set({ size: dialogSize, centered: true })
   })
 }
 

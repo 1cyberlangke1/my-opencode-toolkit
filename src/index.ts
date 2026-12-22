@@ -202,7 +202,7 @@ export default Plugin.define({
       // 输入：新用户输入；输出：无。预期：prompt 边界是重读外部配置的自然点，
       //       并行 stat 指纹未变时零重读，变了立刻重读，不必等短 TTL 硬过期。
       await loadSettingsFresh(ctx).catch(() => undefined)
-      await subagentModelGuard.triggerPrompt(event.sessionID)
+      await subagentModelGuard.triggerPrompt(event.sessionID).catch(() => undefined)
       await timePulse.trigger(event.sessionID).catch(() => undefined)
     })
 

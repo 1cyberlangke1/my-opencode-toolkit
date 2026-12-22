@@ -45,5 +45,13 @@ export function truncate(text: string, max: number, reserve = 0): string {
   const limit = Number.isFinite(max) ? Math.max(0, Math.floor(max)) : 0
   if (text.length <= limit) return text
   const res = Number.isFinite(reserve) ? Math.max(0, Math.floor(reserve)) : 0
-  return `${text.slice(0, Math.max(0, limit - res))}...`
+  let end = Math.max(0, limit - res)
+  if (end > 0 && end < text.length) {
+    const prev = text.charCodeAt(end - 1)
+    const curr = text.charCodeAt(end)
+    if (prev >= 0xd800 && prev <= 0xdbff && curr >= 0xdc00 && curr <= 0xdfff) {
+      end -= 1
+    }
+  }
+  return `${text.slice(0, end)}...`
 }

@@ -98,16 +98,18 @@ export async function listSubagents(
     })
     .map((session) => {
       const cache = session.tokens.cache
+      const updated = count(session.time.updated)
+      const cacheRead = count(cache.read)
       return {
         id: session.id,
         title: session.title ?? session.id,
         ...(session.agent === undefined ? {} : { agent: session.agent }),
         ...(session.outcome === undefined ? {} : { outcome: session.outcome }),
-        updatedAt: session.time.updated,
-        input: session.tokens.input + cache.read + cache.write,
+        updatedAt: updated,
+        input: count(session.tokens.input) + cacheRead + count(cache.write),
         // 与详情口径一致：output 含 reasoning。
-        output: session.tokens.output + session.tokens.reasoning,
-        cached: cache.read,
+        output: count(session.tokens.output) + count(session.tokens.reasoning),
+        cached: cacheRead,
       }
     })
     .sort((left, right) => right.updatedAt - left.updatedAt)

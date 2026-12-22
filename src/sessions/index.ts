@@ -100,6 +100,10 @@ export function isSessionRunning(time: ListedSession["time"]): boolean {
   return busyAt > idleAt
 }
 
+function finiteNonNeg(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0
+}
+
 function toSummary(info: ListedSession): ManagedSessionSummary {
   const createdAt = toEpochMs(info.time.created)
   const updatedAt = toEpochMs(info.time.updated) || createdAt
@@ -115,7 +119,12 @@ function toSummary(info: ListedSession): ManagedSessionSummary {
     updatedAt,
     archived: archivedAt > 0,
     running: isSessionRunning(info.time),
-    totalTokens: tokens.input + tokens.output + tokens.reasoning + tokens.cache.read + tokens.cache.write,
+    totalTokens:
+      finiteNonNeg(tokens.input) +
+      finiteNonNeg(tokens.output) +
+      finiteNonNeg(tokens.reasoning) +
+      finiteNonNeg(tokens.cache.read) +
+      finiteNonNeg(tokens.cache.write),
   }
 }
 

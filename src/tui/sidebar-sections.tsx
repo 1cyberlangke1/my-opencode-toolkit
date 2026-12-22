@@ -206,13 +206,15 @@ export function SubagentsSection(props: { readonly view: SidebarSectionView }) {
                         {labelRow(copy().panel.output, formatTokens(subagent.output))}
                         {labelRow(copy().panel.cached, formatTokens(subagent.cached))}
                         {(() => {
-                          const detail = details()[subagent.id]
+                          const allDetails = details()
+                          const detail = Object.hasOwn(allDetails, subagent.id) ? allDetails[subagent.id] : undefined
                           if (detail === undefined || detail === "loading") return <text fg={muted()}>{copy().panel.loading}</text>
                           if (detail === "error") return <text fg={error()}>{copy().panel.error}</text>
                           const detailTools = capList(detail.tools.filter((tool) => tool.count > 0), MAX_VISIBLE_DETAIL_TOOLS)
+                          const safeHitRate = Number.isFinite(detail.hitRate) ? detail.hitRate : 0
                           return (
                             <box flexDirection="column" gap={0}>
-                              {labelRow(copy().panel.hitRate, `${detail.hitRate.toFixed(2)}%`, hitRateColor(detail.hitRate))}
+                              {labelRow(copy().panel.hitRate, `${safeHitRate.toFixed(2)}%`, hitRateColor(safeHitRate))}
                               <Show when={detailTools.visible.length > 0} fallback={<text fg={muted()}>{copy().panel.noTools}</text>}>
                                 <For each={detailTools.visible}>{(tool) => labelRow(tool.name, String(tool.count))}</For>
                                 <MoreHint hidden={detailTools.hidden} label={copy().panel.more} fg={muted} />

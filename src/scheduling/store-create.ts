@@ -88,7 +88,6 @@ export function createSchedulingStore(
         job.requestedAt = nextCronRunMs(cron, now) ?? next
       }
       job.nextRunAt = next
-      jobs.set(job.id, job)
       if (durable) {
         // 读最新存档再追加：别的实例可能刚给同一会话加了任务；进程级串行队列避免并发写丢任务。
         await updateStored(sessionID, (stored) => [
@@ -96,6 +95,7 @@ export function createSchedulingStore(
           toStored(job, directory, options.workspaceID),
         ])
       }
+      jobs.set(job.id, job)
       return { ok: true, job }
     },
 

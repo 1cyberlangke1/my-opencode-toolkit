@@ -46,7 +46,7 @@ export function resolveRulesLayout(
       : maxBodyHeight
   const height = Math.min(maxHeight, bodyHeight + chromeRows)
   const wide = width >= RULES_WIDE_BREAKPOINT
-  const innerWidth = Math.max(36, width - 4)
+  const innerWidth = Math.max(12, width - 4)
   const listWidth = wide
     ? Math.max(30, Math.min(48, Math.floor(innerWidth * 0.36)))
     : innerWidth

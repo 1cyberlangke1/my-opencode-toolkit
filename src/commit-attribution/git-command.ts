@@ -171,7 +171,7 @@ function appendStatementEdits(
   }
 
   const gitToken = tokens[idx]
-  if (gitToken === undefined || (gitToken.value !== "git" && !gitToken.value.endsWith("/git"))) return
+  if (gitToken === undefined || !/(?:^|[\\/])git(?:\.exe)?$/i.test(gitToken.value)) return
   idx += 1
 
   // 跳过 git 全局参数，找到子命令。

@@ -10,7 +10,7 @@ import type { Context } from "@opencode/plugin/tui/context"
 import type { MouseEvent } from "@opentui/core"
 import { For, Show } from "solid-js"
 
-import { fitSingleLine } from "../../shared/display-width.ts"
+import { displayWidth, fitSingleLine } from "../../shared/display-width.ts"
 import type { SettingsRow, StepperRow, TextRow } from "./kit-types.ts"
 import { keyedHoverProps, StepperButton } from "./ui-primitives.tsx"
 
@@ -115,8 +115,10 @@ export function SettingsRowControl(props: {
         {btn("-", "◀", () => { void row.onStep(-1) })}
         {btn("val", row.display, () => { props.onStartInlineEdit(row) })}
         {btn("+", "▶", () => { void row.onStep(1) })}
-        <Show when={row.preview !== undefined}>
-          <text fg={theme().text.muted} wrapMode="none" selectable={false}>{row.preview}</text>
+        <Show when={row.preview !== undefined && props.maxValueCols > displayWidth(row.display) + 8}>
+          <text fg={theme().text.muted} wrapMode="none" selectable={false}>
+            {fitSingleLine(row.preview ?? "", Math.max(1, props.maxValueCols - displayWidth(row.display) - 8))}
+          </text>
         </Show>
       </box>
     )

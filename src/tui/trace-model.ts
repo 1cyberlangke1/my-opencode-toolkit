@@ -84,8 +84,8 @@ export function resolveTraceLayout(
       : maxBodyHeight
   const dialogHeight = Math.min(safeH, bodyHeight + 9)
   // 弹窗内部可用宽度：总宽 - 左右边框(2) - 左右内边距(2) = dialogWidth - 4
-  const innerWidth = Math.max(40, dialogWidth - 4)
-  const timelineWidth = Math.max(20, innerWidth - 7)
+  const innerWidth = Math.max(12, dialogWidth - 4)
+  const timelineWidth = Math.max(8, innerWidth - 7)
 
   const mode: TraceLayoutMode =
     dialogWidth >= 106 ? "split" : dialogWidth >= 76 ? "stacked" : "compact"
