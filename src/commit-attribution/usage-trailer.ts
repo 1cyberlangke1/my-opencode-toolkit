@@ -50,16 +50,14 @@ export const EMPTY_USAGE_LEDGER: UsageLedger = {
   steps: 0,
 }
 
-/** 聚合后的本次提交前用量摘要（含主代理与所有子代理汇总）。 */
-export type CommitUsageSummary = UsageLedger & {
-  /** 参与本次提交前消耗统计的子代理数量（有实际消耗的子代理数）。 */
-  readonly subagentCount: number
-  /** 子代理合计总 token 数。 */
-  readonly subagentTokens: number
-  /** 子代理合计美元花费。 */
-  readonly subagentCostUsd: number
-  /** 参与本次提交的模型列表（已去重，便于自定义模板使用）。 */
-  readonly models: readonly string[]
+/** 单个 AI（主代理某模型或某子代理）在本次提交前的用量摘要。 */
+export type ActorUsageSummary = UsageLedger & {
+  /** 展示名（沿用共同提交模板，如 opencode-claude-opus-4-6 / opencode-subagent-gemini-2.5-pro）。 */
+  readonly actor: string
+  /** 模型短名（不含渠道前缀）。 */
+  readonly model: string
+  /** 角色：main（主代理）或 subagent（子代理）。 */
+  readonly role: "main" | "subagent"
   /**
    * 本次花费价格是否已知（true 包含已知免费 0 元；false 表示未知价格，不展示花费）。
    * 未显式传入时，默认仅 `costUsd > 0` 视为已知价格。
@@ -67,7 +65,7 @@ export type CommitUsageSummary = UsageLedger & {
   readonly costKnown?: boolean
 }
 
-const VALID_TRAILER_KEY_RE = /^([A-Za-z0-9-]+):\s*(.+)$/
+const VALID_TRAILER_KEY_RE = /^([A-Za-z0-9-]+):\s+(.+)$/
 const USAGE_TEMPLATE_RE = /\{\{|\}\}|\{([A-Za-z_][A-Za-z0-9_]*)\}/g
 
 /** 输入：任意值；输出：非负有限数，非法值返回 0。 */
@@ -153,53 +151,51 @@ export function extractUsageFromSessionRecord(record: Record<string, unknown> | 
   return { input, output, reasoning, cacheRead, cacheWrite, costUsd, steps: 1 }
 }
 
-/** 根据总用量与汇率构造自定义模板占位符字典。 */
+/** 根据单 AI 用量与汇率构造自定义模板占位符字典。 */
 function buildTemplateVariables(
-  summary: CommitUsageSummary,
+  entry: ActorUsageSummary,
   exchange: ExchangeRateResolution,
   locale: string | undefined,
 ): Readonly<Record<string, string>> {
-  const total = totalTokenCount(summary)
-  const totalOutput = summary.output + summary.reasoning
-  const totalCache = summary.cacheRead + summary.cacheWrite
-  const convertedCost = summary.costUsd * exchange.rate
-  const convertedSubagentCost = summary.subagentCostUsd * exchange.rate
-  const costKnown = summary.costKnown ?? summary.costUsd > 0
+  const total = totalTokenCount(entry)
+  const totalOutput = entry.output + entry.reasoning
+  const totalCache = entry.cacheRead + entry.cacheWrite
+  const convertedCost = entry.costUsd * exchange.rate
+  const costKnown = entry.costKnown ?? entry.costUsd > 0
   const numberLocale = locale?.toLowerCase().startsWith("zh") ? "zh-CN" : "en-US"
 
   return {
+    actor: entry.actor,
+    model: entry.model,
+    role: entry.role,
     total_tokens: formatTokens(total),
     total_tokens_raw: String(Math.trunc(total)),
-    input_tokens: formatTokens(summary.input),
+    input_tokens: formatTokens(entry.input),
     output_tokens: formatTokens(totalOutput),
-    reasoning_tokens: formatTokens(summary.reasoning),
-    cache_read_tokens: formatTokens(summary.cacheRead),
-    cache_write_tokens: formatTokens(summary.cacheWrite),
+    reasoning_tokens: formatTokens(entry.reasoning),
+    cache_read_tokens: formatTokens(entry.cacheRead),
+    cache_write_tokens: formatTokens(entry.cacheWrite),
     cache_tokens: formatTokens(totalCache),
     cost: costKnown ? formatCurrencyAmount(convertedCost, exchange.currency, numberLocale) : "",
-    cost_usd: costKnown ? formatCurrencyAmount(summary.costUsd, "USD", "en-US") : "",
+    cost_usd: costKnown ? formatCurrencyAmount(entry.costUsd, "USD", "en-US") : "",
     currency: exchange.currency,
-    subagent_count: String(summary.subagentCount),
-    subagent_tokens: formatTokens(summary.subagentTokens),
-    subagent_cost: costKnown ? formatCurrencyAmount(convertedSubagentCost, exchange.currency, numberLocale) : "",
-    models: summary.models.join(", "),
-    steps: String(summary.steps),
+    steps: String(entry.steps),
   }
 }
 
 /**
- * 输入：用户自定义模板 + 用量摘要 + 汇率 + locale。
+ * 输入：用户自定义模板 + 单 AI 用量摘要 + 汇率 + locale。
  * 输出：替换占位符后的单行文本。
  * 预期：`{{` / `}}` 输出字面量花括号；未知占位符原样保留。
  */
 export function renderUsageTemplate(
   template: string,
-  summary: CommitUsageSummary,
+  entry: ActorUsageSummary,
   exchange: ExchangeRateResolution,
   locale?: string,
 ): string {
   if (!template.includes("{") && !template.includes("}")) return template
-  const vars = buildTemplateVariables(summary, exchange, locale)
+  const vars = buildTemplateVariables(entry, exchange, locale)
   return template.replace(USAGE_TEMPLATE_RE, (match, token: string | undefined) => {
     if (match === "{{") return "{"
     if (match === "}}") return "}"
@@ -226,22 +222,22 @@ export function formatUsageTrailerLine(raw: string, defaultKey: string): string 
 }
 
 /**
- * 输入：提交署名设置 + 用量摘要 + 语言 + 汇率解析结果。
- * 输出：最终注入到 git commit 的用量/花费 trailer 行；若两开关全关或无用量则返回 undefined。
+ * 输入：提交署名设置 + 单 AI 用量摘要 + 语言 + 汇率解析结果。
+ * 输出：该 AI 对应的 Git trailer 行；若两开关全关或既无 token 也无已知价格则返回 undefined。
  */
 export function buildUsageTrailer(args: {
   readonly settings: Pick<CommitAttributionSettings, "showTokenUsage" | "showCost" | "usageTemplate">
-  readonly summary: CommitUsageSummary
+  readonly entry: ActorUsageSummary
   readonly lang: Lang
   readonly exchange: ExchangeRateResolution
 }): string | undefined {
-  const { settings, summary, lang, exchange } = args
+  const { settings, entry, lang, exchange } = args
   if (!settings.showTokenUsage && !settings.showCost) return undefined
-  if (isEmptyUsage(summary)) return undefined
+  if (isEmptyUsage(entry)) return undefined
 
-  const total = totalTokenCount(summary)
+  const total = totalTokenCount(entry)
   const hasTokens = total > 0
-  const costKnown = summary.costKnown ?? summary.costUsd > 0
+  const costKnown = entry.costKnown ?? entry.costUsd > 0
   const showTokensPart = settings.showTokenUsage && hasTokens
   const showCostPart = settings.showCost && costKnown
   // 既没有可展示的 token 也没有已知价格时跳过，避免输出无意义的空行或未知 0 元
@@ -257,35 +253,52 @@ export function buildUsageTrailer(args: {
 
   const customTemplate = settings.usageTemplate.trim()
   if (customTemplate.length > 0) {
-    const rendered = renderUsageTemplate(customTemplate, summary, exchange, locale)
+    const rendered = renderUsageTemplate(customTemplate, entry, exchange, locale)
     return formatUsageTrailerLine(rendered, defaultKey)
   }
 
   const messages = resolveMessages(locale)
   const numberLocale = (locale ?? "").toLowerCase().startsWith("zh") ? "zh-CN" : "en-US"
-  const convertedCost = summary.costUsd * exchange.rate
+  const convertedCost = entry.costUsd * exchange.rate
   const formattedCost = formatCurrencyAmount(convertedCost, exchange.currency, numberLocale)
-  const formattedSubagentCost = formatCurrencyAmount(
-    summary.subagentCostUsd * exchange.rate,
-    exchange.currency,
-    numberLocale,
-  )
 
   const body = messages.commitUsage.format({
+    actor: entry.actor,
     showTokens: showTokensPart,
     showCost: showCostPart,
     totalTokens: formatTokens(total),
-    inputTokens: formatTokens(summary.input),
-    outputTokens: formatTokens(summary.output + summary.reasoning),
-    ...(summary.reasoning > 0 ? { reasoningTokens: formatTokens(summary.reasoning) } : {}),
-    cacheReadTokens: formatTokens(summary.cacheRead),
-    cacheWriteTokens: formatTokens(summary.cacheWrite),
-    hasCache: summary.cacheRead > 0 || summary.cacheWrite > 0,
-    subagentCount: summary.subagentCount,
-    subagentTokens: formatTokens(summary.subagentTokens),
+    inputTokens: formatTokens(entry.input),
+    outputTokens: formatTokens(entry.output + entry.reasoning),
+    ...(entry.reasoning > 0 ? { reasoningTokens: formatTokens(entry.reasoning) } : {}),
+    cacheReadTokens: formatTokens(entry.cacheRead),
+    cacheWriteTokens: formatTokens(entry.cacheWrite),
+    hasCache: entry.cacheRead > 0 || entry.cacheWrite > 0,
     cost: formattedCost,
-    subagentCost: formattedSubagentCost,
   })
 
-  return formatUsageTrailerLine(body, defaultKey)
+  const sanitizedBody = body.replace(/[\r\n\0]+/g, " ").trim()
+  return sanitizedBody.length === 0 ? undefined : `${defaultKey}: ${sanitizedBody}`
+}
+
+/**
+ * 输入：提交署名设置 + 按顺序排列的多 AI 用量摘要列表 + 语言 + 汇率解析结果。
+ * 输出：每个 AI 各自一条 Git trailer 行（主代理各切换模型在前，子代理在后）。
+ */
+export function buildUsageTrailers(args: {
+  readonly settings: Pick<CommitAttributionSettings, "showTokenUsage" | "showCost" | "usageTemplate">
+  readonly entries: readonly ActorUsageSummary[]
+  readonly lang: Lang
+  readonly exchange: ExchangeRateResolution
+}): readonly string[] {
+  const trailers: string[] = []
+  for (const entry of args.entries) {
+    const line = buildUsageTrailer({
+      settings: args.settings,
+      entry,
+      lang: args.lang,
+      exchange: args.exchange,
+    })
+    if (line !== undefined) trailers.push(line)
+  }
+  return trailers
 }

@@ -2,6 +2,7 @@ import type { Plugin } from "@opencode/plugin"
 
 import {
   buildCoauthorTrailers,
+  renderCoauthorTemplate,
   type CoauthorContext,
   type CommitAttributionSettings,
 } from "../shared/coauthor.ts"
@@ -27,13 +28,12 @@ import {
   type SubagentDispatch,
 } from "./tracker.ts"
 import {
-  EMPTY_USAGE_LEDGER,
   addUsageLedgers,
-  buildUsageTrailer,
+  buildUsageTrailers,
   extractUsageFromSessionRecord,
   isEmptyUsage,
   totalTokenCount,
-  type CommitUsageSummary,
+  type ActorUsageSummary,
   type UsageLedger,
 } from "./usage-trailer.ts"
 
@@ -72,8 +72,8 @@ export type ToolAfterEvent = {
 /** 提交署名功能句柄。 */
 export type CommitAttribution = {
   readonly tracker: AttributionTracker
-  /** 输入：会话 ID + 本步用量增量；输出：无。预期：在 step.ended/step.failed 时累计提交前消耗。 */
-  recordUsage(sessionID: string, delta: Partial<UsageLedger>): void
+  /** 输入：会话 ID + 本步用量增量 + 可选模型；输出：无。预期：在 step.ended/step.failed 时按模型累计提交前消耗。 */
+  recordUsage(sessionID: string, delta: Partial<UsageLedger>, model?: SessionModel): void
   /** 输入：会话 ID；输出：无。预期：清理该会话的模型、用量与待署名子代理，不碰其他会话。 */
   forget(sessionID: string): void
   dispose(): Promise<void>
@@ -93,9 +93,10 @@ type PendingSubagentCall = {
   readonly dispatchID: number
 }
 
-/** 本次提交计入的单会话用量扣减条目。 */
+/** 本次提交计入的单会话单模型用量扣减条目。 */
 type UsageConsumptionEntry = {
   readonly sessionID: string
+  readonly modelKey: string
   readonly consumed: UsageLedger
   readonly fromFallback: boolean
 }
@@ -302,23 +303,25 @@ export async function createCommitAttribution(args: {
 
     const usageConsumptions: UsageConsumptionEntry[] = []
     const usageDispatchIDs: number[] = []
-    let usageTrailer: string | undefined
+    let usageTrailers: readonly string[] = []
     if (settings.showTokenUsage || settings.showCost) {
-      const collected = await collectCommitUsage({
+      const collected = await collectCommitUsageEntries({
         ctx,
         tracker,
+        settings: effectiveSettings,
         sessionID: event.sessionID,
+        eventAgent: event.agent,
+        isSubagent,
         sessionInfo,
         mainModel,
         pendingSubagents: pending,
         getChildInfo,
-        models: collectDistinctModelNames(mainContext, switchedMainContexts, subagentContexts),
         ...(settings.showCost ? { resolvePricing: readPricedModelsSafe } : {}),
       })
       usageConsumptions.push(...collected.consumptions)
       usageDispatchIDs.push(...collected.dispatchIDs)
-      if (!isEmptyUsage(collected.summary)) {
-        const shouldFetchRate = settings.showCost && collected.summary.costKnown === true
+      if (collected.entries.length > 0) {
+        const shouldFetchRate = settings.showCost && collected.entries.some((item) => item.costKnown === true)
         const [lang, exchange] = await Promise.all([
           readLangSafe(),
           shouldFetchRate
@@ -327,16 +330,16 @@ export async function createCommitAttribution(args: {
               )
             : Promise.resolve<ExchangeRateResolution>({ currency: "USD", rate: 1, fallbackToUsd: false }),
         ])
-        usageTrailer = buildUsageTrailer({
+        usageTrailers = buildUsageTrailers({
           settings,
-          summary: collected.summary,
+          entries: collected.entries,
           lang,
           exchange,
         })
       }
     }
 
-    const trailers = usageTrailer === undefined ? coauthorTrailers : [...coauthorTrailers, usageTrailer]
+    const trailers = usageTrailers.length === 0 ? coauthorTrailers : [...coauthorTrailers, ...usageTrailers]
     if (trailers.length === 0) return
 
     const rewritten = rewriteGitCommitCommand(command, trailers)
@@ -393,7 +396,7 @@ export async function createCommitAttribution(args: {
         tracker.removeSubagents(commitCall.sessionID, commitCall.dispatchIDs)
         tracker.removeModels(commitCall.sessionID, commitCall.modelKeys)
         for (const item of commitCall.usageConsumptions) {
-          tracker.consumeUsage(item.sessionID, item.consumed, item.fromFallback)
+          tracker.consumeModelUsage(item.sessionID, item.modelKey, item.consumed, item.fromFallback)
         }
       }
     }
@@ -420,8 +423,8 @@ export async function createCommitAttribution(args: {
 
   return {
     tracker,
-    recordUsage(sessionID, delta) {
-      tracker.recordUsage(sessionID, delta)
+    recordUsage(sessionID, delta, model) {
+      tracker.recordUsage(sessionID, delta, model)
     },
     forget,
     async dispose() {
@@ -524,51 +527,70 @@ async function resolveSubagentModel(
   return resolved ?? (parentModel === undefined ? undefined : { ...parentModel, agent: entry.agent })
 }
 
-/** 收集参与本次提交的去重模型名列表（供自定义模板 `{models}` 占位符使用）。 */
-function collectDistinctModelNames(
-  main: CoauthorContext | undefined,
-  switchedMains: readonly CoauthorContext[],
-  subagents: readonly CoauthorContext[],
-): readonly string[] {
-  const seen = new Set<string>()
-  const names: string[] = []
-  const add = (modelID: string | undefined): void => {
-    if (modelID === undefined) return
-    const slash = modelID.lastIndexOf("/")
-    const base = (slash >= 0 ? modelID.slice(slash + 1) : modelID).trim()
-    if (base.length === 0 || seen.has(base)) return
-    seen.add(base)
-    names.push(base)
-  }
-  for (const m of switchedMains) add(m.modelID)
-  add(main?.modelID)
-  for (const s of subagents) add(s.modelID)
-  return names
+/** 提取去掉渠道前缀后的短模型名。 */
+function shortModelName(modelID: string | undefined): string {
+  if (modelID === undefined) return ""
+  const slash = modelID.lastIndexOf("/")
+  return (slash >= 0 ? modelID.slice(slash + 1) : modelID).trim()
+}
+
+/** 渲染单个 AI 的展示名（与 Co-authored-by 保持完全一致）。 */
+function renderActorDisplayName(
+  template: string,
+  model: SessionModel | undefined,
+  agent: string,
+  subagent?: string,
+): string {
+  if (model === undefined) return subagent ?? agent
+  const rendered = renderCoauthorTemplate(template, {
+    modelID: model.modelID,
+    providerID: model.providerID,
+    agent: model.agent ?? agent,
+    ...(subagent === undefined ? {} : { subagent }),
+  })
+    .replace(/[\r\n\0<>]+/g, "")
+    .trim()
+  return rendered.length > 0 ? rendered : shortModelName(model.modelID)
 }
 
 /**
- * 汇总主会话与所有待署名子代理自上次成功提交以来的 token 消耗与美元花费。
- * 预期：优先使用 tracker 实时增量；未收到实时事件时以 `session.get` 扣除已提交基线兜底；
- *       当 OpenCode 上报花费为 0 时，通过模型目录精确/模糊匹配单价（区分「已知免费 0 元」与「未知价格」）；
- *       同一 childSessionID 只统计一次，避免重复累加。
+ * 按每个 AI（主代理各切换模型 + 各子代理）分别汇总提交前的 token 消耗与花费。
+ * 预期：
+ *   1. 主代理切换模型后按时间顺序分别生成多段条目，风格与 Co-authored-by 一一对应；
+ *   2. 同一角色且同一展示名的多条记录自动合并（如多个同模型子代理），保持列表整洁；
+ *   3. 每个模型独立解析价格：OpenCode 原生 cost > 0 优先，否则按模型目录精确/模糊匹配单价，
+ *      区分「已知免费 0 元」与「未知价格（不显示花费）」。
  */
-async function collectCommitUsage(args: {
+async function collectCommitUsageEntries(args: {
   readonly ctx: Plugin.Context
   readonly tracker: AttributionTracker
+  readonly settings: CommitAttributionSettings
   readonly sessionID: string
+  readonly eventAgent: string
+  readonly isSubagent: boolean
   readonly sessionInfo: SessionInfo | undefined
   readonly mainModel: SessionModel | undefined
   readonly pendingSubagents: readonly SubagentDispatch[]
   readonly getChildInfo: (childSessionID: string) => Promise<SessionInfo | undefined>
-  readonly models: readonly string[]
   readonly resolvePricing?: () => Promise<readonly PricedModelEntry[]>
 }): Promise<{
-  readonly summary: CommitUsageSummary
+  readonly entries: readonly ActorUsageSummary[]
   readonly consumptions: readonly UsageConsumptionEntry[]
   readonly dispatchIDs: readonly number[]
 }> {
-  const { ctx, tracker, sessionID, sessionInfo, mainModel, pendingSubagents, getChildInfo, models, resolvePricing } =
-    args
+  const {
+    ctx,
+    tracker,
+    settings,
+    sessionID,
+    eventAgent,
+    isSubagent,
+    sessionInfo,
+    mainModel,
+    pendingSubagents,
+    getChildInfo,
+    resolvePricing,
+  } = args
   const consumptions: UsageConsumptionEntry[] = []
   const dispatchIDs: number[] = []
   let catalogPromise: Promise<readonly PricedModelEntry[]> | undefined
@@ -577,8 +599,8 @@ async function collectCommitUsage(args: {
     return catalogPromise
   }
 
-  /** 对单会话用量解析真实花费与价格可知性：优先 OpenCode 原生 cost > 0，否则查表/模糊匹配单价。 */
-  const resolveSessionCost = async (
+  /** 对单个模型分桶用量解析真实花费与价格可知性：优先 OpenCode 原生 cost > 0，否则查表/模糊匹配单价。 */
+  const resolveBucketCost = async (
     ledger: UsageLedger,
     model: SessionModel | undefined,
   ): Promise<{ readonly costUsd: number; readonly known: boolean }> => {
@@ -592,82 +614,117 @@ async function collectCommitUsage(args: {
     return { costUsd: calculateCostFromPricing(ledger, matched.tiers), known: true }
   }
 
-  let total: UsageLedger = EMPTY_USAGE_LEDGER
-  let anyWithTokens = false
-  let allWithTokensKnown = true
+  const mergedByActor = new Map<string, ActorUsageSummary>()
+  const pushEntry = (entry: ActorUsageSummary): void => {
+    const mergeKey = `${entry.role}\u0000${entry.actor.toLowerCase()}`
+    const prev = mergedByActor.get(mergeKey)
+    if (prev === undefined) {
+      mergedByActor.set(mergeKey, entry)
+      return
+    }
+    const combined = addUsageLedgers(prev, entry)
+    const combinedKnown = combined.costUsd > 0 || (prev.costKnown === true && entry.costKnown === true)
+    mergedByActor.set(mergeKey, {
+      ...combined,
+      actor: prev.actor,
+      model: prev.model,
+      role: prev.role,
+      costKnown: combinedKnown,
+    })
+  }
 
-  const mainTracked = tracker.getUsage(sessionID)
-  let mainUsage: UsageLedger | undefined
-  let mainFromFallback = false
+  // 1. 主代理（按切换过的各模型顺序分别生成）
+  const mainRole: "main" | "subagent" = isSubagent ? "subagent" : "main"
   if (tracker.hasRecordedUsage(sessionID)) {
-    if (!isEmptyUsage(mainTracked)) mainUsage = mainTracked
+    const buckets = tracker.getModelUsages(sessionID)
+    const currentMainKey = mainModel !== undefined ? modelHistoryKey(mainModel) : undefined
+    for (const bucket of buckets) {
+      const bucketModel = bucket.model ?? mainModel
+      consumptions.push({ sessionID, modelKey: bucket.key, consumed: bucket.ledger, fromFallback: false })
+      if (
+        !settings.includeSwitchedModels &&
+        currentMainKey !== undefined &&
+        bucketModel !== undefined &&
+        modelHistoryKey(bucketModel) !== currentMainKey
+      ) {
+        continue
+      }
+      const resolved = await resolveBucketCost(bucket.ledger, bucketModel)
+      const actor = renderActorDisplayName(settings.mainTemplate, bucketModel, eventAgent)
+      pushEntry({
+        ...bucket.ledger,
+        costUsd: resolved.costUsd,
+        actor,
+        model: shortModelName(bucketModel?.modelID),
+        role: mainRole,
+        costKnown: resolved.known,
+      })
+    }
   } else if (sessionInfo?.usage !== undefined) {
     const delta = tracker.computeFallbackUsage(sessionID, sessionInfo.usage)
     if (!isEmptyUsage(delta)) {
-      mainUsage = delta
-      mainFromFallback = true
+      const resolved = await resolveBucketCost(delta, mainModel)
+      const actor = renderActorDisplayName(settings.mainTemplate, mainModel, eventAgent)
+      pushEntry({
+        ...delta,
+        costUsd: resolved.costUsd,
+        actor,
+        model: shortModelName(mainModel?.modelID),
+        role: mainRole,
+        costKnown: resolved.known,
+      })
+      consumptions.push({ sessionID, modelKey: "", consumed: delta, fromFallback: true })
     }
   }
 
-  if (mainUsage !== undefined) {
-    const resolved = await resolveSessionCost(mainUsage, mainModel)
-    if (totalTokenCount(mainUsage) > 0) {
-      anyWithTokens = true
-      if (!resolved.known) allWithTokensKnown = false
-    }
-    total = addUsageLedgers(total, { ...mainUsage, costUsd: resolved.costUsd })
-    consumptions.push({ sessionID, consumed: mainUsage, fromFallback: mainFromFallback })
-  }
-
-  let subagentCount = 0
-  let subagentTokens = 0
-  let subagentCostUsd = 0
+  // 2. 子代理（按派发顺序，各自按实际模型分别生成）
   const seenChildSessions = new Set<string>()
-
   for (const entry of pendingSubagents) {
     const childID = entry.childSessionID
     if (childID === undefined || childID === sessionID || seenChildSessions.has(childID)) continue
     seenChildSessions.add(childID)
 
-    let childUsage: UsageLedger = EMPTY_USAGE_LEDGER
-    let fromFallback = false
+    const fallbackChildModel = await resolveSubagentModel(ctx, tracker, entry, mainModel, getChildInfo)
     if (tracker.hasRecordedUsage(childID)) {
-      childUsage = tracker.getUsage(childID)
+      const buckets = tracker.getModelUsages(childID)
+      if (buckets.length === 0) continue
+      for (const bucket of buckets) {
+        const bucketModel = bucket.model ?? fallbackChildModel
+        const resolved = await resolveBucketCost(bucket.ledger, bucketModel)
+        const actor = renderActorDisplayName(settings.subagentTemplate, bucketModel, entry.agent, entry.agent)
+        pushEntry({
+          ...bucket.ledger,
+          costUsd: resolved.costUsd,
+          actor,
+          model: shortModelName(bucketModel?.modelID),
+          role: "subagent",
+          costKnown: resolved.known,
+        })
+        consumptions.push({ sessionID: childID, modelKey: bucket.key, consumed: bucket.ledger, fromFallback: false })
+      }
+      dispatchIDs.push(entry.id)
     } else {
       const childInfo = await getChildInfo(childID)
-      if (childInfo?.usage !== undefined) {
-        childUsage = tracker.computeFallbackUsage(childID, childInfo.usage)
-        fromFallback = true
-      }
+      if (childInfo?.usage === undefined) continue
+      const delta = tracker.computeFallbackUsage(childID, childInfo.usage)
+      if (isEmptyUsage(delta)) continue
+      const resolved = await resolveBucketCost(delta, fallbackChildModel)
+      const actor = renderActorDisplayName(settings.subagentTemplate, fallbackChildModel, entry.agent, entry.agent)
+      pushEntry({
+        ...delta,
+        costUsd: resolved.costUsd,
+        actor,
+        model: shortModelName(fallbackChildModel?.modelID),
+        role: "subagent",
+        costKnown: resolved.known,
+      })
+      consumptions.push({ sessionID: childID, modelKey: "", consumed: delta, fromFallback: true })
+      dispatchIDs.push(entry.id)
     }
-
-    if (isEmptyUsage(childUsage)) continue
-    const childModel = await resolveSubagentModel(ctx, tracker, entry, mainModel, getChildInfo)
-    const resolved = await resolveSessionCost(childUsage, childModel)
-    const childTokens = totalTokenCount(childUsage)
-    if (childTokens > 0) {
-      anyWithTokens = true
-      if (!resolved.known) allWithTokensKnown = false
-    }
-    subagentCount += 1
-    subagentTokens += childTokens
-    subagentCostUsd += resolved.costUsd
-    total = addUsageLedgers(total, { ...childUsage, costUsd: resolved.costUsd })
-    consumptions.push({ sessionID: childID, consumed: childUsage, fromFallback })
-    dispatchIDs.push(entry.id)
   }
 
-  const costKnown = total.costUsd > 0 || (anyWithTokens && allWithTokensKnown)
-
   return {
-    summary: {
-      ...total,
-      subagentCount,
-      subagentTokens,
-      subagentCostUsd,
-      models,
-      costKnown,
-    },
+    entries: [...mergedByActor.values()],
     consumptions,
     dispatchIDs,
   }

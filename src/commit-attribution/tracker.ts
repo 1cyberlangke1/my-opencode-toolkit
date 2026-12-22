@@ -56,12 +56,19 @@ export function parseModelOverride(value: string): { providerID: string; modelID
   return { providerID, modelID }
 }
 
-/** 会话级追踪器：模型表与子代理待署名表全部按 sessionID 隔离。 */
+/** 单会话下按模型分桶的用量记录。 */
+export type ModelUsageBucket = {
+  readonly key: string
+  readonly model?: SessionModel
+  readonly ledger: UsageLedger
+}
+
+/** 会话级追踪器：模型表、按模型分桶用量表与子代理待署名表全部按 sessionID 隔离。 */
 export class AttributionTracker {
   private readonly models = new Map<string, SessionModel>()
   private readonly modelHistory = new Map<string, SessionModel[]>()
   private readonly subagents = new Map<string, SubagentDispatch[]>()
-  private readonly usage = new Map<string, UsageLedger>()
+  private readonly modelUsage = new Map<string, Map<string, ModelUsageBucket>>()
   private readonly recordedUsageSessions = new Set<string>()
   private readonly fallbackConsumed = new Map<string, UsageLedger>()
   private nextDispatchId = 1
@@ -170,19 +177,41 @@ export class AttributionTracker {
   }
 
   /**
-   * 输入：会话 ID + 本步用量增量（token 与美元花费）。
-   * 输出：无。预期：按会话隔离累加；空增量忽略。
+   * 输入：会话 ID + 本步用量增量（token 与美元花费）+ 可选模型标识。
+   * 输出：无。预期：按 (sessionID, modelKey) 隔离累加，切换主代理模型后自然保留多段用量；空增量忽略。
    */
-  recordUsage(sessionID: string, delta: Partial<UsageLedger>): void {
-    const next = addUsageLedgers(this.usage.get(sessionID) ?? EMPTY_USAGE_LEDGER, delta)
-    if (isEmptyUsage(next)) return
-    setBounded(this.usage, sessionID, next, MAX_TRACKED_SESSIONS)
+  recordUsage(sessionID: string, delta: Partial<UsageLedger>, model?: SessionModel): void {
+    const effectiveModel = model ?? this.models.get(sessionID)
+    const key = effectiveModel !== undefined ? modelHistoryKey(effectiveModel) : ""
+    let sessionMap = this.modelUsage.get(sessionID)
+    const existing = sessionMap?.get(key)
+    const nextLedger = addUsageLedgers(existing?.ledger ?? EMPTY_USAGE_LEDGER, delta)
+    if (isEmptyUsage(nextLedger)) return
+    if (sessionMap === undefined) {
+      sessionMap = new Map<string, ModelUsageBucket>()
+      setBounded(this.modelUsage, sessionID, sessionMap, MAX_TRACKED_SESSIONS)
+    }
+    sessionMap.set(key, {
+      key,
+      ...(effectiveModel === undefined ? {} : { model: effectiveModel }),
+      ledger: nextLedger,
+    })
+    if (sessionMap.size > MAX_MODEL_HISTORY_PER_SESSION) {
+      const oldestKey = sessionMap.keys().next().value
+      if (oldestKey !== undefined) sessionMap.delete(oldestKey)
+    }
     this.recordedUsageSessions.add(sessionID)
   }
 
-  /** 输入：会话 ID；输出：该会话自上次成功提交以来的累计用量快照。 */
-  getUsage(sessionID: string): UsageLedger {
-    return this.usage.get(sessionID) ?? EMPTY_USAGE_LEDGER
+  /** 输入：会话 ID；输出：该会话自上次成功提交以来按模型分桶的用量列表（按首次出现顺序）。 */
+  getModelUsages(sessionID: string): readonly ModelUsageBucket[] {
+    const sessionMap = this.modelUsage.get(sessionID)
+    if (sessionMap === undefined) return []
+    const buckets: ModelUsageBucket[] = []
+    for (const bucket of sessionMap.values()) {
+      if (!isEmptyUsage(bucket.ledger)) buckets.push(bucket)
+    }
+    return buckets
   }
 
   /** 输入：会话 ID；输出：是否曾收到过该会话的实时 step 用量事件。 */
@@ -200,21 +229,26 @@ export class AttributionTracker {
   }
 
   /**
-   * 输入：会话 ID + 本次成功提交所消耗的用量快照 + 是否来自 session.get 兜底。
-   * 输出：无。预期：只扣减快照部分，保留提交期间并发新增的用量。
+   * 输入：会话 ID + 模型分桶键 + 本次成功提交所消耗的用量快照 + 是否来自 session.get 兜底。
+   * 输出：无。预期：只扣减对应模型桶的快照部分，保留提交期间并发新增的用量。
    */
-  consumeUsage(sessionID: string, consumed: UsageLedger, fromFallback = false): void {
+  consumeModelUsage(sessionID: string, modelKey: string, consumed: UsageLedger, fromFallback = false): void {
     if (isEmptyUsage(consumed)) return
     if (fromFallback) {
       const nextBase = addUsageLedgers(this.fallbackConsumed.get(sessionID) ?? EMPTY_USAGE_LEDGER, consumed)
       setBounded(this.fallbackConsumed, sessionID, nextBase, MAX_TRACKED_SESSIONS)
       return
     }
-    const current = this.usage.get(sessionID)
-    if (current === undefined) return
-    const remaining = subtractUsageLedgers(current, consumed)
-    if (isEmptyUsage(remaining)) this.usage.delete(sessionID)
-    else this.usage.set(sessionID, remaining)
+    const sessionMap = this.modelUsage.get(sessionID)
+    const bucket = sessionMap?.get(modelKey)
+    if (sessionMap === undefined || bucket === undefined) return
+    const remaining = subtractUsageLedgers(bucket.ledger, consumed)
+    if (isEmptyUsage(remaining)) {
+      sessionMap.delete(modelKey)
+      if (sessionMap.size === 0) this.modelUsage.delete(sessionID)
+    } else {
+      sessionMap.set(modelKey, { ...bucket, ledger: remaining })
+    }
   }
 
   /** 输入：会话 ID；输出：无。预期：会话删除时清理它自己的模型、用量与待署名表，不碰其他会话。 */
@@ -222,7 +256,7 @@ export class AttributionTracker {
     this.models.delete(sessionID)
     this.modelHistory.delete(sessionID)
     this.subagents.delete(sessionID)
-    this.usage.delete(sessionID)
+    this.modelUsage.delete(sessionID)
     this.recordedUsageSessions.delete(sessionID)
     this.fallbackConsumed.delete(sessionID)
   }

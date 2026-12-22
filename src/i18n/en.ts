@@ -108,7 +108,7 @@ export const en: Messages = {
     commitAttributionUsageTemplate: "Usage trailer template",
     commitAttributionUsageTemplateAuto: "Auto (i18n)",
     commitAttributionUsageTemplateHint:
-      "Placeholders: {total_tokens} {input_tokens} {output_tokens} {reasoning_tokens} {cache_read_tokens} {cache_write_tokens} {cost} {currency} {subagent_count} {subagent_tokens} {subagent_cost} {models}",
+      "One line per AI; placeholders: {actor} {model} {role} {total_tokens} {input_tokens} {output_tokens} {reasoning_tokens} {cache_read_tokens} {cache_write_tokens} {cost} {currency}",
     commitAttributionTemplateHint: "Placeholders: {model} {model_id} {model_slug} {provider} {agent} {subagent} ({{ }} escapes braces)",
     commitAttributionDefaultEmail: "Default email",
     commitAttributionRules: "Keyword email rules (order = priority)",
@@ -392,23 +392,12 @@ export const en: Messages = {
         const detail: string[] = [`in ${input.inputTokens}`, `out ${input.outputTokens}`]
         if (input.reasoningTokens !== undefined) detail.push(`reason ${input.reasoningTokens}`)
         if (input.hasCache) detail.push(`cache r:${input.cacheReadTokens}/w:${input.cacheWriteTokens}`)
-        let tokenPart = `${input.totalTokens} tokens (${detail.join(", ")}`
-        if (input.subagentCount > 0) {
-          const label = input.subagentCount === 1 ? "subagent" : "subagents"
-          tokenPart += `; incl. ${String(input.subagentCount)} ${label}: ${input.subagentTokens}`
-        }
-        tokenPart += ")"
-        parts.push(tokenPart)
+        parts.push(`${input.totalTokens} tokens (${detail.join(", ")})`)
       }
-      if (input.showCost) {
-        if (!input.showTokens && input.subagentCount > 0) {
-          const label = input.subagentCount === 1 ? "subagent" : "subagents"
-          parts.push(`${input.cost} (incl. ${String(input.subagentCount)} ${label}: ${input.subagentCost})`)
-        } else {
-          parts.push(input.cost)
-        }
-      }
-      return parts.join(", ")
+      if (input.showCost) parts.push(input.cost)
+      const metrics = parts.join(", ")
+      if (metrics.length === 0) return ""
+      return input.actor.length > 0 ? `${input.actor} | ${metrics}` : metrics
     },
   },
 }

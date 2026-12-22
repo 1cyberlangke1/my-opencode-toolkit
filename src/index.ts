@@ -10,6 +10,7 @@ import { registerScheduling } from "./scheduling/index.ts"
 import { createSessionPruneScheduler } from "./sessions/index.ts"
 import { HANDLED_EVENT_TYPES, dispatchEvent, isIdleEvent, readEventData, readEventSessionID, type EventHandler } from "./shared/events.ts"
 import { PLUGIN_ID } from "./shared/identity.ts"
+import { asRecord } from "./shared/json.ts"
 import { createCoalescedPanelEmitter } from "./shared/panel-emitter.ts"
 import { runSerial } from "./shared/serial.ts"
 import { forgetSessionOwnership } from "./shared/session.ts"
@@ -239,7 +240,19 @@ export default Plugin.define({
           const data = readEventData(event)
           const usageDelta = extractUsageDeltaFromStepData(data)
           if (usageDelta !== undefined) {
-            commitAttribution.recordUsage(sessionID, usageDelta)
+            const rawModel = asRecord(data?.["model"])
+            const rawModelID =
+              typeof rawModel?.["id"] === "string" && rawModel["id"].trim().length > 0
+                ? rawModel["id"].trim()
+                : typeof rawModel?.["modelID"] === "string" && rawModel["modelID"].trim().length > 0
+                  ? rawModel["modelID"].trim()
+                  : undefined
+            const rawProviderID = typeof rawModel?.["providerID"] === "string" ? rawModel["providerID"].trim() : ""
+            commitAttribution.recordUsage(
+              sessionID,
+              usageDelta,
+              rawModelID !== undefined ? { providerID: rawProviderID, modelID: rawModelID } : undefined,
+            )
           }
           const step = tokenParts(data?.["tokens"])
           // step.failed 只有部分失败带 tokens；没有就跳过，避免写一条空记录。

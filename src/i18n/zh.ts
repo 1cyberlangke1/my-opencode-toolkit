@@ -108,7 +108,7 @@ export const zh: Messages = {
     commitAttributionUsageTemplate: "用量/花费自定义模板",
     commitAttributionUsageTemplateAuto: "自动（跟随界面语言）",
     commitAttributionUsageTemplateHint:
-      "可用占位符：{total_tokens} {input_tokens} {output_tokens} {reasoning_tokens} {cache_read_tokens} {cache_write_tokens} {cost} {currency} {subagent_count} {subagent_tokens} {subagent_cost} {models}",
+      "按每个 AI 分别生成一行；可用占位符：{actor} {model} {role} {total_tokens} {input_tokens} {output_tokens} {reasoning_tokens} {cache_read_tokens} {cache_write_tokens} {cost} {currency}",
     commitAttributionTemplateHint: "可用占位符：{model} {model_id} {model_slug} {provider} {agent} {subagent}（{{ }} 转义花括号）",
     commitAttributionDefaultEmail: "默认邮箱",
     commitAttributionRules: "关键词邮箱规则（顺序即优先级）",
@@ -392,21 +392,12 @@ export const zh: Messages = {
         const detail: string[] = [`输入 ${input.inputTokens}`, `输出 ${input.outputTokens}`]
         if (input.reasoningTokens !== undefined) detail.push(`推理 ${input.reasoningTokens}`)
         if (input.hasCache) detail.push(`缓存 读${input.cacheReadTokens}/写${input.cacheWriteTokens}`)
-        let tokenPart = `${input.totalTokens} tokens（${detail.join("、")}`
-        if (input.subagentCount > 0) {
-          tokenPart += `；含 ${String(input.subagentCount)} 个子代理 ${input.subagentTokens}`
-        }
-        tokenPart += "）"
-        parts.push(tokenPart)
+        parts.push(`${input.totalTokens} tokens（${detail.join("、")}）`)
       }
-      if (input.showCost) {
-        if (!input.showTokens && input.subagentCount > 0) {
-          parts.push(`${input.cost}（含 ${String(input.subagentCount)} 个子代理 ${input.subagentCost}）`)
-        } else {
-          parts.push(input.cost)
-        }
-      }
-      return parts.join("，")
+      if (input.showCost) parts.push(input.cost)
+      const metrics = parts.join("，")
+      if (metrics.length === 0) return ""
+      return input.actor.length > 0 ? `${input.actor} | ${metrics}` : metrics
     },
   },
 }

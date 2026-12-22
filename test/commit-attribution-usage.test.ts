@@ -21,7 +21,7 @@ import {
   extractUsageDeltaFromStepData,
   formatUsageTrailerLine,
   renderUsageTemplate,
-  type CommitUsageSummary,
+  type ActorUsageSummary,
 } from "../src/commit-attribution/usage-trailer.ts"
 import {
   DEFAULT_COMMIT_ATTRIBUTION_SETTINGS,
@@ -240,7 +240,10 @@ describe("多币种汇率缓存与金额格式化", () => {
 })
 
 describe("用量 Trailer 构造：独立开关、i18n 与自定义模板", () => {
-  const sampleSummary: CommitUsageSummary = {
+  const sampleEntry: ActorUsageSummary = {
+    actor: "opencode-claude-opus-4-6",
+    model: "claude-opus-4-6",
+    role: "main",
     input: 10_200,
     output: 3_600,
     reasoning: 1_200,
@@ -248,45 +251,42 @@ describe("用量 Trailer 构造：独立开关、i18n 与自定义模板", () =>
     cacheWrite: 2_400,
     costUsd: 0.18,
     steps: 4,
-    subagentCount: 2,
-    subagentTokens: 32_100,
-    subagentCostUsd: 0.05,
-    models: ["claude-opus-4-6", "gemini-2.5-pro"],
+    costKnown: true,
   }
 
   it("英文内置格式支持：token+cost / 仅 token / 仅 cost / 全关", () => {
     const usd = { currency: "USD", rate: 1, fallbackToUsd: false }
     const both = buildUsageTrailer({
       settings: { showTokenUsage: true, showCost: true, usageTemplate: "" },
-      summary: sampleSummary,
+      entry: sampleEntry,
       lang: "en",
       exchange: usd,
     })
     expect(both).toBe(
-      "AI-Usage: 125.4K tokens (in 10.2K, out 4.8K, reason 1.2K, cache r:108K/w:2.4K; incl. 2 subagents: 32.1K), $0.18",
+      "AI-Usage: opencode-claude-opus-4-6 | 125.4K tokens (in 10.2K, out 4.8K, reason 1.2K, cache r:108K/w:2.4K), $0.18",
     )
 
     const tokensOnly = buildUsageTrailer({
       settings: { showTokenUsage: true, showCost: false, usageTemplate: "" },
-      summary: sampleSummary,
+      entry: sampleEntry,
       lang: "en",
       exchange: usd,
     })
     expect(tokensOnly).toBe(
-      "AI-Tokens: 125.4K tokens (in 10.2K, out 4.8K, reason 1.2K, cache r:108K/w:2.4K; incl. 2 subagents: 32.1K)",
+      "AI-Tokens: opencode-claude-opus-4-6 | 125.4K tokens (in 10.2K, out 4.8K, reason 1.2K, cache r:108K/w:2.4K)",
     )
 
     const costOnly = buildUsageTrailer({
       settings: { showTokenUsage: false, showCost: true, usageTemplate: "" },
-      summary: sampleSummary,
+      entry: sampleEntry,
       lang: "en",
       exchange: usd,
     })
-    expect(costOnly).toBe("AI-Cost: $0.18 (incl. 2 subagents: $0.05)")
+    expect(costOnly).toBe("AI-Cost: opencode-claude-opus-4-6 | $0.18")
 
     const neither = buildUsageTrailer({
       settings: { showTokenUsage: false, showCost: false, usageTemplate: "" },
-      summary: sampleSummary,
+      entry: sampleEntry,
       lang: "en",
       exchange: usd,
     })
@@ -297,27 +297,28 @@ describe("用量 Trailer 构造：独立开关、i18n 与自定义模板", () =>
     const cny = { currency: "CNY", rate: 7.2, fallbackToUsd: false }
     const line = buildUsageTrailer({
       settings: { showTokenUsage: true, showCost: true, usageTemplate: "" },
-      summary: sampleSummary,
+      entry: sampleEntry,
       lang: "zh",
       exchange: cny,
     })
     expect(line).toBeDefined()
-    expect(line).toContain("AI-Usage: 125.4K tokens（输入 10.2K、输出 4.8K、推理 1.2K、缓存 读108K/写2.4K；含 2 个子代理 32.1K），")
+    expect(line).toContain(
+      "AI-Usage: opencode-claude-opus-4-6 | 125.4K tokens（输入 10.2K、输出 4.8K、推理 1.2K、缓存 读108K/写2.4K），",
+    )
     expect(line).toContain("1.30")
   })
 
   it("自定义模板支持全部占位符、转义花括号、自定义 ASCII key 与换行符净化", () => {
     const cny = { currency: "CNY", rate: 7.2, fallbackToUsd: false }
     const rendered = renderUsageTemplate(
-      "Spend: {{ok}} {total_tokens} ({total_tokens_raw}) in={input_tokens} out={output_tokens} r={cache_read_tokens} w={cache_write_tokens} c={cache_tokens} sub={subagent_count}/{subagent_tokens}/{subagent_cost} {cost} ({cost_usd} {currency}) [{models}] #{steps} {unknown}",
-      sampleSummary,
+      "Spend: {{ok}} {actor} ({role}/{model}) {total_tokens} ({total_tokens_raw}) in={input_tokens} out={output_tokens} r={cache_read_tokens} w={cache_write_tokens} c={cache_tokens} {cost} ({cost_usd} {currency}) #{steps} {unknown}",
+      sampleEntry,
       cny,
       "zh",
     )
-    expect(rendered).toContain("Spend: {ok} 125.4K (125400)")
+    expect(rendered).toContain("Spend: {ok} opencode-claude-opus-4-6 (main/claude-opus-4-6) 125.4K (125400)")
     expect(rendered).toContain("in=10.2K out=4.8K r=108K w=2.4K c=110.4K")
-    expect(rendered).toContain("sub=2/32.1K/")
-    expect(rendered).toContain("($0.18 CNY) [claude-opus-4-6, gemini-2.5-pro] #4 {unknown}")
+    expect(rendered).toContain("($0.18 CNY) #4 {unknown}")
 
     // 自带合法 ASCII key 时保留
     expect(formatUsageTrailerLine("Model-Spend: 10K tokens\nline2", "AI-Usage")).toBe("Model-Spend: 10K tokens line2")
@@ -424,8 +425,8 @@ describe("提交钩子端到端：主代理 + 子代理用量统计与提交后�
     const cmd1 = (failedCommit.input as { command: string }).command
     expect(cmd1).toContain("Co-authored-by: opencode-claude-opus-4-6 <370742378+claude-moe[bot]@users.noreply.github.com>")
     expect(cmd1).toContain("Co-authored-by: opencode-subagent-gemini-2.5-pro <370713483+gemini-moe[bot]@users.noreply.github.com>")
-    expect(cmd1).toContain("AI-Usage: 39K tokens（输入 6K、输出 2K、推理 500、缓存 读30K/写1K；含 1 个子代理 13K）")
-    expect(cmd1).toContain("1.08")
+    expect(cmd1).toContain("AI-Usage: opencode-claude-opus-4-6 | 26K tokens（输入 4K、输出 1K、缓存 读20K/写1K），¥0.72")
+    expect(cmd1).toContain("AI-Usage: opencode-subagent-gemini-2.5-pro | 13K tokens（输入 2K、输出 1K、推理 500、缓存 读10K/写0），¥0.36")
 
     await h.emitAfter({
       tool: "shell",
@@ -436,7 +437,7 @@ describe("提交钩子端到端：主代理 + 子代理用量统计与提交后�
       status: "error",
     })
 
-    // 第二次提交成功：仍包含完整 39K tokens 与 1.08 CNY
+    // 第二次提交成功：仍包含完整两条 per-AI 用量
     const okCommit = await h.emitBefore({
       tool: "shell",
       sessionID: "ses_main",
@@ -445,7 +446,8 @@ describe("提交钩子端到端：主代理 + 子代理用量统计与提交后�
       input: { command: 'git commit -m "feat: add usage"' },
     })
     const cmd2 = (okCommit.input as { command: string }).command
-    expect(cmd2).toContain("AI-Usage: 39K tokens")
+    expect(cmd2).toContain("AI-Usage: opencode-claude-opus-4-6 | 26K tokens")
+    expect(cmd2).toContain("AI-Usage: opencode-subagent-gemini-2.5-pro | 13K tokens")
     await h.emitAfter({
       tool: "shell",
       sessionID: "ses_main",
@@ -455,7 +457,7 @@ describe("提交钩子端到端：主代理 + 子代理用量统计与提交后�
       status: "completed",
     })
 
-    // 第三次提交前仅新增少量用量：只统计新增部分，不重复计入前一次
+    // 第三次提交前仅新增少量用量：只统计新增部分，不重复计入前一次或已清空的子代理
     h.attribution.recordUsage("ses_main", {
       input: 500,
       output: 200,
@@ -473,9 +475,75 @@ describe("提交钩子端到端：主代理 + 子代理用量统计与提交后�
       input: { command: 'git commit -m "fix: follow up"' },
     })
     const cmd3 = (nextCommit.input as { command: string }).command
-    expect(cmd3).toContain("AI-Usage: 700 tokens（输入 500、输出 200）")
-    expect(cmd3).not.toContain("39K")
-    expect(cmd3).not.toContain("子代理")
+    expect(cmd3).toContain("AI-Usage: opencode-claude-opus-4-6 | 700 tokens（输入 500、输出 200）")
+    expect(cmd3).not.toContain("26K")
+    expect(cmd3).not.toContain("opencode-subagent-gemini-2.5-pro")
+  })
+
+  it("主代理提交前切换多个模型时，按切换顺序为每个模型及子代理分别输出独立用量行", async () => {
+    const h = await makeUsageHarness({
+      lang: "zh",
+      settings: { costCurrency: "CNY" },
+      rateMap: { CNY: 7.2 },
+    })
+
+    // 第一段：主代理使用 claude-opus-4-6
+    h.emitModel({
+      sessionID: "ses_switch",
+      agent: "build",
+      kind: "primary",
+      model: { id: "claude-opus-4-6", providerID: "anthropic" },
+    })
+    h.attribution.recordUsage("ses_switch", { input: 5_000, output: 1_000, costUsd: 0.1, steps: 1 })
+
+    // 第二段：中途切换主代理到 gpt-5
+    h.emitModel({
+      sessionID: "ses_switch",
+      agent: "build",
+      kind: "primary",
+      model: { id: "gpt-5", providerID: "openai" },
+    })
+    h.attribution.recordUsage("ses_switch", { input: 3_000, output: 500, costUsd: 0.05, steps: 1 })
+
+    // 第三段：派发子代理使用 gemini-2.5-pro
+    await h.emitBefore({
+      tool: "subagent",
+      sessionID: "ses_switch",
+      agent: "build",
+      id: "call_sub_s",
+      input: { agent: "explore", model: "google/gemini-2.5-pro" },
+    })
+    await h.emitAfter({
+      tool: "subagent",
+      sessionID: "ses_switch",
+      agent: "build",
+      id: "call_sub_s",
+      input: { agent: "explore" },
+      status: "completed",
+      result: { metadata: { sessionID: "ses_switch_child" } },
+    })
+    h.emitModel({
+      sessionID: "ses_switch_child",
+      agent: "explore",
+      kind: "primary",
+      model: { id: "gemini-2.5-pro", providerID: "google" },
+    })
+    h.attribution.recordUsage("ses_switch_child", { input: 2_000, output: 500, costUsd: 0.02, steps: 1 })
+
+    const ev = await h.emitBefore({
+      tool: "shell",
+      sessionID: "ses_switch",
+      agent: "build",
+      id: "call_commit_switch",
+      input: { command: 'git commit -m "feat: multi model"' },
+    })
+    const cmd = (ev.input as { command: string }).command
+    const idx1 = cmd.indexOf("AI-Usage: opencode-claude-opus-4-6 | 6K tokens（输入 5K、输出 1K），¥0.72")
+    const idx2 = cmd.indexOf("AI-Usage: opencode-gpt-5 | 3.5K tokens（输入 3K、输出 500），¥0.36")
+    const idx3 = cmd.indexOf("AI-Usage: opencode-subagent-gemini-2.5-pro | 2.5K tokens（输入 2K、输出 500），¥0.144")
+    expect(idx1).toBeGreaterThan(-1)
+    expect(idx2).toBeGreaterThan(idx1)
+    expect(idx3).toBeGreaterThan(idx2)
   })
 
   it("关闭子代理 Co-authored-by 时，子代理消耗仍计入提交前统计", async () => {
@@ -517,8 +585,9 @@ describe("提交钩子端到端：主代理 + 子代理用量统计与提交后�
       input: { command: 'git commit -m "test"' },
     })
     const cmd = (commitEv.input as { command: string }).command
-    expect(cmd).not.toContain("opencode-subagent")
-    expect(cmd).toContain("AI-Tokens: 4K tokens (in 3K, out 1K; incl. 1 subagent: 2.5K)")
+    expect(cmd).not.toContain("Co-authored-by: opencode-subagent")
+    expect(cmd).toContain("AI-Tokens: opencode-claude-opus-4-6 | 1.5K tokens (in 1K, out 500)")
+    expect(cmd).toContain("AI-Tokens: opencode-subagent-claude-opus-4-6 | 2.5K tokens (in 2K, out 500)")
   })
 
   it("无实时 step 事件时可从 session.get 兜底读取，且连续提交不重复计算", async () => {
@@ -541,7 +610,9 @@ describe("提交钩子端到端：主代理 + 子代理用量统计与提交后�
       id: "c1",
       input: { command: 'git commit -m "first"' },
     })
-    expect((c1.input as { command: string }).command).toContain("AI-Usage: 8K tokens (in 2K, out 1K, cache r:5K/w:0), $0.04")
+    expect((c1.input as { command: string }).command).toContain(
+      "AI-Usage: opencode-gpt-4o | 8K tokens (in 2K, out 1K, cache r:5K/w:0), $0.04",
+    )
     await h.emitAfter({
       tool: "shell",
       sessionID: "ses_main",
@@ -565,7 +636,9 @@ describe("提交钩子端到端：主代理 + 子代理用量统计与提交后�
       id: "c2",
       input: { command: 'git commit -m "second"' },
     })
-    expect((c2.input as { command: string }).command).toContain("AI-Usage: 2K tokens (in 1.5K, out 500), $0.01")
+    expect((c2.input as { command: string }).command).toContain(
+      "AI-Usage: opencode-gpt-4o | 2K tokens (in 1.5K, out 500), $0.01",
+    )
   })
 })
 
@@ -645,7 +718,7 @@ describe("模型价格模糊匹配、已知免费 0 元与未知价格隐藏", (
     })
     const cmd = (ev.input as { command: string }).command
     // 只展示 token，不出现 0.00 或费用字段
-    expect(cmd).toContain("AI-Tokens: 2.5K tokens（输入 2K、输出 500）")
+    expect(cmd).toContain("AI-Tokens: opencode-my-custom-mystery-model | 2.5K tokens（输入 2K、输出 500）")
     expect(cmd).not.toContain("0.00")
 
     // 只开花费开关时，未知价格应彻底不注入用量 trailer
@@ -685,7 +758,9 @@ describe("模型价格模糊匹配、已知免费 0 元与未知价格隐藏", (
       id: "c_free1",
       input: { command: 'git commit -m "free catalog"' },
     })
-    expect((ev1.input as { command: string }).command).toContain("AI-Usage: 1.5K tokens（输入 1K、输出 500），¥0.00")
+    expect((ev1.input as { command: string }).command).toContain(
+      "AI-Usage: opencode-ollama-free-model | 1.5K tokens（输入 1K、输出 500），¥0.00",
+    )
 
     // 2. 带 :free 后缀的免费渠道模型（即使目录里有付费 gemini-neon，也必须判为免费 0 元）
     h.emitModel({
@@ -702,7 +777,9 @@ describe("模型价格模糊匹配、已知免费 0 元与未知价格隐藏", (
       id: "c_free2",
       input: { command: 'git commit -m "free tag"' },
     })
-    expect((ev2.input as { command: string }).command).toContain("AI-Usage: 110K tokens（输入 100K、输出 10K），¥0.00")
+    expect((ev2.input as { command: string }).command).toContain(
+      "AI-Usage: opencode-gemini-4-neon:free | 110K tokens（输入 100K、输出 10K），¥0.00",
+    )
   })
 
   it("中转站模型无原生 cost 时，通过模糊匹配（gemini 4 neon → gemini-neon）自动计算多币种花费", async () => {
@@ -727,6 +804,8 @@ describe("模型价格模糊匹配、已知免费 0 元与未知价格隐藏", (
       id: "c_fuzzy",
       input: { command: 'git commit -m "fuzzy price"' },
     })
-    expect((ev.input as { command: string }).command).toContain("AI-Usage: 110K tokens（输入 100K、输出 10K），¥2.16")
+    expect((ev.input as { command: string }).command).toContain(
+      "AI-Usage: opencode-gemini 4 neon | 110K tokens（输入 100K、输出 10K），¥2.16",
+    )
   })
 })

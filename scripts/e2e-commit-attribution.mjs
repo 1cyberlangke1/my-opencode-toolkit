@@ -183,9 +183,10 @@ try {
     "",
     "Co-authored-by: opencode-DeepSeek-V4.1-Flash <370757360+deepseek-moe[bot]@users.noreply.github.com>",
     "Co-authored-by: opencode-subagent-HUNYUAN-T1 <370988466+hunyuan-moe[bot]@users.noreply.github.com>",
-    "AI-Tokens: 33 tokens (in 30, out 3; incl. 1 subagent: 11)",
+    "AI-Tokens: opencode-DeepSeek-V4.1-Flash | 22 tokens (in 20, out 2)",
+    "AI-Tokens: opencode-subagent-HUNYUAN-T1 | 11 tokens (in 10, out 1)",
   ].join("\n")
-  assert.equal(messageA, expectedA, "session A commit trailers must be main then subagent with token trailer (unknown price hidden)")
+  assert.equal(messageA, expectedA, "session A commit trailers must be main then subagent with per-AI token trailers")
 
   // 同一会话第二次提交：上次成功提交已清空子代理与已归属用量，只应保留主代理与本次增量 token。
   await waitForCommitCount(2)
@@ -194,7 +195,7 @@ try {
     "feat: second message",
     "",
     "Co-authored-by: opencode-DeepSeek-V4.1-Flash <370757360+deepseek-moe[bot]@users.noreply.github.com>",
-    "AI-Tokens: 11 tokens (in 10, out 1)",
+    "AI-Tokens: opencode-DeepSeek-V4.1-Flash | 11 tokens (in 10, out 1)",
   ].join("\n")
   assert.equal(messageA2, expectedA2, "second commit in session A must not repeat the already-cleared subagent or prior usage")
 

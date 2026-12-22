@@ -402,9 +402,10 @@ export type Messages = {
     readonly footerHint: string
     readonly footerHintEditing: string
   }
-  /** 提交前模型 Token 消耗与花费的内置多语言格式化。 */
+  /** 提交前单 AI 模型 Token 消耗与花费的内置多语言格式化。 */
   readonly commitUsage: {
     readonly format: (input: {
+      readonly actor: string
       readonly showTokens: boolean
       readonly showCost: boolean
       readonly totalTokens: string
@@ -414,10 +415,7 @@ export type Messages = {
       readonly cacheReadTokens: string
       readonly cacheWriteTokens: string
       readonly hasCache: boolean
-      readonly subagentCount: number
-      readonly subagentTokens: string
       readonly cost: string
-      readonly subagentCost: string
     }) => string
   }
 }
