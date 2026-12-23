@@ -66,7 +66,6 @@ export const SUPPORTED_CURRENCIES = [
  */
 export const DEFAULT_COAUTHOR_RULES: readonly CoauthorRule[] = [
   { keywords: ["baichuan"], email: "370984567+baichuan-moe[bot]@users.noreply.github.com" },
-  { keywords: ["beam", "reflection"], email: "372104223+beam-moe[bot]@users.noreply.github.com" },
   { keywords: ["claude"], email: "370742378+claude-moe[bot]@users.noreply.github.com" },
   { keywords: ["deepseek"], email: "370757360+deepseek-moe[bot]@users.noreply.github.com" },
   { keywords: ["ernie"], email: "370802832+ernie-moe[bot]@users.noreply.github.com" },
@@ -82,7 +81,9 @@ export const DEFAULT_COAUTHOR_RULES: readonly CoauthorRule[] = [
   { keywords: ["kimi", "moonshot"], email: "370777285+kimi-moe[bot]@users.noreply.github.com" },
   { keywords: ["laguna", "poolside"], email: "371092961+laguna-moe[bot]@users.noreply.github.com" },
   { keywords: ["lfm", "liquid"], email: "371090760+lfm-moe[bot]@users.noreply.github.com" },
+  { keywords: ["nemotron", "nvidia"], email: "370973269+nemotron-moe[bot]@users.noreply.github.com" },
   { keywords: ["llama"], email: "370981290+llama-moegirl[bot]@users.noreply.github.com" },
+  { keywords: ["beam", "reflection"], email: "372104223+beam-moe[bot]@users.noreply.github.com" },
   { keywords: ["inclusionai", "ling"], email: "371066699+ling-moegirl[bot]@users.noreply.github.com" },
   { keywords: ["longcat", "meituan"], email: "370968265+longcat-moe[bot]@users.noreply.github.com" },
   { keywords: ["mai", "iceman"], email: "372104722+mai-moe[bot]@users.noreply.github.com" },
@@ -94,7 +95,6 @@ export const DEFAULT_COAUTHOR_RULES: readonly CoauthorRule[] = [
     email: "370797822+mistral-moe[bot]@users.noreply.github.com",
   },
   { keywords: ["muse"], email: "370977881+muse-moe[bot]@users.noreply.github.com" },
-  { keywords: ["nemotron", "nvidia"], email: "370973269+nemotron-moe[bot]@users.noreply.github.com" },
   { keywords: ["north", "cohere", "command-a", "command-r", "aya"], email: "371093125+north-moe[bot]@users.noreply.github.com" },
   { keywords: ["ornith", "deepreinforce"], email: "371066982+ornith-moe[bot]@users.noreply.github.com" },
   { keywords: ["pangu", "openpangu"], email: "371085191+pangu-moe[bot]@users.noreply.github.com" },
@@ -136,15 +136,16 @@ export type CoauthorContext = {
   readonly subagent?: string
 }
 
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+}
+
 function compileCoauthorMatcher(keyword: string): (target: string) => boolean {
-  if (keyword.length <= 3 && /^[a-z0-9]+$/.test(keyword)) {
-    // 末尾是数字的短词（如 o1/o3/o4）后边界禁止紧跟数字，防止 o10 误命 o1；纯字母短词（如 hy）允许后接版本号（如 HY3）。
-    const trailing = /[0-9]$/.test(keyword) ? "(?=$|[^a-z0-9])" : "(?=$|[^a-z])"
-    const re = new RegExp(`(?:^|[^a-z0-9])${keyword}${trailing}`)
-    return (target) => re.test(target)
-  }
-  if (keyword.length === 4 && /^[a-z]+$/.test(keyword)) {
-    const re = new RegExp(`(?:^|[^a-z])${keyword}`)
+  if (/^[a-z0-9](?:[a-z0-9._-]*[a-z0-9])?$/.test(keyword)) {
+    // 末尾是数字的关键词（如 o1/o3/o4/glm4）后边界仅禁止紧跟数字，防止 o10/glm40 误判，同时允许 o3mini/o1pro；
+    // 末尾是字母的关键词（如 hy/step/seed/north/spark）后边界禁止紧跟字母，防止 stepwise/northern/sparkle 误判，同时允许 HY3/gpt4。
+    const trailing = /[0-9]$/.test(keyword) ? "(?=$|[^0-9])" : "(?=$|[^a-z])"
+    const re = new RegExp(`(?:^|[^a-z0-9])${escapeRegExp(keyword)}${trailing}`)
     return (target) => re.test(target)
   }
   return (target) => target.includes(keyword)
@@ -158,20 +159,28 @@ const COMPILED_DEFAULT_COAUTHOR_RULES = DEFAULT_COAUTHOR_RULES.map((rule) => ({
   email: rule.email.trim(),
 }))
 
-function matchCompiledRules(target: string): string | undefined {
+function matchCompiledRules(rawTarget: string, camelTarget: string): string | undefined {
+  const hasCamel = camelTarget !== rawTarget
   for (const rule of COMPILED_DEFAULT_COAUTHOR_RULES) {
     for (const match of rule.matchers) {
-      if (match(target)) return rule.email
+      if (match(rawTarget) || (hasCamel && match(camelTarget))) return rule.email
     }
   }
   return undefined
 }
 
-function matchCustomRules(rules: readonly CoauthorRule[], target: string): string | undefined {
+function matchCustomRules(
+  rules: readonly CoauthorRule[],
+  rawTarget: string,
+  camelTarget: string,
+): string | undefined {
+  const hasCamel = camelTarget !== rawTarget
   for (const rule of rules) {
     for (const raw of rule.keywords) {
       const normalized = raw.trim().toLowerCase()
-      if (normalized.length > 0 && compileCoauthorMatcher(normalized)(target)) return rule.email.trim()
+      if (normalized.length === 0) continue
+      const match = compileCoauthorMatcher(normalized)
+      if (match(rawTarget) || (hasCamel && match(camelTarget))) return rule.email.trim()
     }
   }
   return undefined
@@ -182,27 +191,35 @@ function matchCustomRules(rules: readonly CoauthorRule[], target: string): strin
  * 输出：首个命中规则的邮箱；没有命中则默认邮箱；空字符串表示不生成 trailer。
  * 预期：优先匹配去掉 org/ 前缀的模型基名，未命中时再回退匹配完整 modelID，避免 nvidia/qwen-2.5 被 nvidia 误判。
  */
+function splitCamelLower(value: string): string {
+  // 保留驼峰词边界（如 DeepSeek-R1 → deep-seek-r1），同时保留原始小写匹配完整词（deepseek）
+  return value.replace(/([a-z])([A-Z])/g, "$1-$2").toLowerCase()
+}
+
 export function resolveCoauthorEmail(
   rules: readonly CoauthorRule[],
   modelID: string,
   defaultEmail: string,
 ): string {
+  const baseRaw = modelBaseName(modelID)
   const fullTarget = modelID.toLowerCase()
-  const baseTarget = modelBaseName(modelID).toLowerCase()
+  const baseTarget = baseRaw.toLowerCase()
+  const fullCamel = splitCamelLower(modelID)
+  const baseCamel = splitCamelLower(baseRaw)
   const hasSlash = baseTarget !== fullTarget
   if (rules === DEFAULT_COAUTHOR_RULES) {
-    const baseHit = matchCompiledRules(baseTarget)
+    const baseHit = matchCompiledRules(baseTarget, baseCamel)
     if (baseHit !== undefined) return baseHit
     if (hasSlash) {
-      const fullHit = matchCompiledRules(fullTarget)
+      const fullHit = matchCompiledRules(fullTarget, fullCamel)
       if (fullHit !== undefined) return fullHit
     }
     return defaultEmail.trim()
   }
-  const baseHit = matchCustomRules(rules, baseTarget)
+  const baseHit = matchCustomRules(rules, baseTarget, baseCamel)
   if (baseHit !== undefined) return baseHit
   if (hasSlash) {
-    const fullHit = matchCustomRules(rules, fullTarget)
+    const fullHit = matchCustomRules(rules, fullTarget, fullCamel)
     if (fullHit !== undefined) return fullHit
   }
   return defaultEmail.trim()
@@ -213,8 +230,9 @@ export function resolveCoauthorEmail(
  * 预期：保留原始大小写；没有斜杠时原样返回。
  */
 function modelBaseName(modelID: string): string {
-  const slash = modelID.lastIndexOf("/")
-  return slash >= 0 ? modelID.slice(slash + 1) : modelID
+  const trimmed = modelID.replace(/\/+$/, "")
+  const slash = trimmed.lastIndexOf("/")
+  return slash >= 0 ? trimmed.slice(slash + 1) : trimmed
 }
 
 /**
@@ -264,13 +282,28 @@ export function renderCoauthorTemplate(template: string, context: CoauthorContex
   })
 }
 
+const COAUTHOR_CONTROL_RE = /[\p{Cc}\u2028\u2029]+/gu
+const ANGLE_EMAIL_RE = /<([^<>@\s]+@[^<>@\s]+)>/
+
+/** 清洗并校验共作者邮箱：剥离控制字符、解包 `Name <email>`，并要求包含有效 `@`。 */
+function sanitizeCoauthorEmail(email: string): string {
+  const stripped = email.replace(COAUTHOR_CONTROL_RE, "").trim()
+  const angleMatch = ANGLE_EMAIL_RE.exec(stripped)
+  const candidate = (angleMatch?.[1] ?? stripped).replace(/[<>\s]+/g, "")
+  return /^[^@\s]+@[^@\s]+$/.test(candidate) ? candidate : ""
+}
+
 /**
  * 输入：名字 + 邮箱。
- * 输出：标准 Co-authored-by trailer 行；名字或邮箱为空时返回 undefined。
+ * 输出：标准 Co-authored-by trailer 行；名字或邮箱为空/非法时返回 undefined。
  */
 export function formatCoauthorTrailer(name: string, email: string): string | undefined {
-  const sanitizedName = name.replace(/[\r\n\0<>]+/g, "").trim()
-  const sanitizedEmail = email.replace(/[\r\n\0<>\s]+/g, "").trim()
+  const sanitizedName = name
+    .replace(COAUTHOR_CONTROL_RE, " ")
+    .replace(/[<>]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+  const sanitizedEmail = sanitizeCoauthorEmail(email)
   if (sanitizedName.length === 0 || sanitizedEmail.length === 0) return undefined
   return `Co-authored-by: ${sanitizedName} <${sanitizedEmail}>`
 }
@@ -293,7 +326,7 @@ export function buildCoauthorTrailers(
     const name = renderCoauthorTemplate(template, context)
     const trailer = formatCoauthorTrailer(name, email)
     if (trailer === undefined) return
-    const key = trailer.toLowerCase()
+    const key = trailer.normalize("NFC").replace(/\s+/g, " ").toLowerCase()
     if (seen.has(key)) return
     seen.add(key)
     trailers.push(trailer)
@@ -322,7 +355,7 @@ export function normalizeCoauthorRules(value: unknown, fallback: readonly Coauth
     const rawKeywords = record["keywords"]
     const rawEmail = record["email"]
     if (!Array.isArray(rawKeywords) || typeof rawEmail !== "string") continue
-    const email = rawEmail.trim()
+    const email = sanitizeCoauthorEmail(rawEmail)
     if (email.length === 0) continue
     const keywords = dedupeTrimmedStrings(rawKeywords)
     if (keywords.length === 0) continue

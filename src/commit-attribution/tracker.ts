@@ -11,6 +11,7 @@ import {
   EMPTY_USAGE_LEDGER,
   addUsageLedgers,
   isEmptyUsage,
+  nonNegativeNumber,
   subtractUsageLedgers,
   totalTokenCount,
   type UsageLedger,
@@ -38,6 +39,7 @@ export type SubagentDispatch = {
   readonly agent: string
   readonly childSessionID?: string
   readonly modelOverride?: string
+  readonly inFlight?: boolean
 }
 
 /**
@@ -62,6 +64,20 @@ export type ModelUsageBucket = {
   readonly key: string
   readonly model?: SessionModel
   readonly ledger: UsageLedger
+  /** 其中原生 cost 为 0 的未计价步用量（供混合计费时按目录补算）。 */
+  readonly unpricedLedger?: UsageLedger
+}
+
+function sanitizeLedger(ledger: UsageLedger): UsageLedger {
+  return {
+    input: nonNegativeNumber(ledger.input),
+    output: nonNegativeNumber(ledger.output),
+    reasoning: nonNegativeNumber(ledger.reasoning),
+    cacheRead: nonNegativeNumber(ledger.cacheRead),
+    cacheWrite: nonNegativeNumber(ledger.cacheWrite),
+    costUsd: nonNegativeNumber(ledger.costUsd),
+    steps: nonNegativeNumber(ledger.steps),
+  }
 }
 
 /** 会话级追踪器：模型表、按模型分桶用量表与子代理待署名表全部按 sessionID 隔离。 */
@@ -130,7 +146,12 @@ export class AttributionTracker {
   /** 输入：父会话 ID + 子代理派发信息；输出：本次派发唯一 id。预期：按调用顺序追加。 */
   recordSubagent(
     parentSessionID: string,
-    input: { readonly agent: string; readonly childSessionID?: string; readonly modelOverride?: string },
+    input: {
+      readonly agent: string
+      readonly childSessionID?: string
+      readonly modelOverride?: string
+      readonly inFlight?: boolean
+    },
   ): number {
     const id = this.nextDispatchId
     this.nextDispatchId += 1
@@ -139,6 +160,7 @@ export class AttributionTracker {
       agent: input.agent,
       ...(input.childSessionID === undefined ? {} : { childSessionID: input.childSessionID }),
       ...(input.modelOverride === undefined ? {} : { modelOverride: input.modelOverride }),
+      ...(input.inFlight === undefined ? {} : { inFlight: input.inFlight }),
     }
     const list = this.subagents.get(parentSessionID)
     if (list === undefined) {
@@ -152,6 +174,22 @@ export class AttributionTracker {
     return id
   }
 
+  /** 输入：父会话 ID + 派发 id；输出：无。预期：标记该派发已结束在途状态（避免 pending Map 淘汰导致误判）。 */
+  markSubagentSettled(parentSessionID: string, dispatchID: number): void {
+    const list = this.subagents.get(parentSessionID)
+    if (list === undefined) return
+    const index = list.findIndex((entry) => entry.id === dispatchID)
+    if (index === -1) return
+    const entry = list[index]
+    if (entry?.inFlight !== true) return
+    list[index] = {
+      id: entry.id,
+      agent: entry.agent,
+      ...(entry.childSessionID === undefined ? {} : { childSessionID: entry.childSessionID }),
+      ...(entry.modelOverride === undefined ? {} : { modelOverride: entry.modelOverride }),
+    }
+  }
+
   /** 输入：父会话 ID + 派发 id + 子会话 ID；输出：无。预期：只补全对应派发项的子会话 ID。 */
   attachSubagentSession(parentSessionID: string, dispatchID: number, childSessionID: string): void {
     const list = this.subagents.get(parentSessionID)
@@ -160,7 +198,12 @@ export class AttributionTracker {
     if (index === -1) return
     const entry = list[index]
     if (entry === undefined) return
-    list[index] = { ...entry, childSessionID }
+    list[index] = {
+      id: entry.id,
+      agent: entry.agent,
+      childSessionID,
+      ...(entry.modelOverride === undefined ? {} : { modelOverride: entry.modelOverride }),
+    }
   }
 
   /** 输入：父会话 ID；输出：按派发顺序排列的子代理列表快照。 */
@@ -185,6 +228,9 @@ export class AttributionTracker {
     if (remaining.length === 0) this.subagents.delete(parentSessionID)
     else this.subagents.set(parentSessionID, remaining)
     this.flushDeferredChildren(removedChildIDs)
+    if (this.deferredForget.size > 0 && !this.hasAnyUnattachedPendingSubagent()) {
+      this.flushDeferredChildren([...this.deferredForget])
+    }
   }
 
   /**
@@ -198,12 +244,25 @@ export class AttributionTracker {
     const existing = sessionMap?.get(key)
     const nextLedger = addUsageLedgers(existing?.ledger ?? EMPTY_USAGE_LEDGER, delta)
     if (isEmptyUsage(nextLedger)) return
+    const deltaTokens =
+      nonNegativeNumber(delta.input) +
+      nonNegativeNumber(delta.output) +
+      nonNegativeNumber(delta.reasoning) +
+      nonNegativeNumber(delta.cacheRead) +
+      nonNegativeNumber(delta.cacheWrite)
+    const isUnpricedDelta = nonNegativeNumber(delta.costUsd) === 0 && deltaTokens > 0
+    const nextUnpriced = isUnpricedDelta
+      ? addUsageLedgers(existing?.unpricedLedger ?? EMPTY_USAGE_LEDGER, delta)
+      : existing?.unpricedLedger
     sessionMap ??= new Map<string, ModelUsageBucket>()
     setBounded(this.modelUsage, sessionID, sessionMap, MAX_TRACKED_SESSIONS)
+    // 刷新 LRU 顺序，避免高频活跃模型在 32 桶上限时被误淘汰
+    sessionMap.delete(key)
     sessionMap.set(key, {
       key,
       ...(effectiveModel === undefined ? {} : { model: effectiveModel }),
       ledger: nextLedger,
+      ...(nextUnpriced !== undefined && !isEmptyUsage(nextUnpriced) ? { unpricedLedger: nextUnpriced } : {}),
     })
     if (sessionMap.size > MAX_MODEL_HISTORY_PER_SESSION) {
       const oldestKey = sessionMap.keys().next().value
@@ -230,15 +289,32 @@ export class AttributionTracker {
 
   /**
    * 输入：会话 ID + 来自 `session.get` 的会话总用量快照。
-   * 输出：扣除先前已通过兜底基线提交过的部分后的净增量（若总用量回落/重置则自动复位基线）。
+   * 输出：扣除先前已通过兜底基线提交过的部分后的净增量（若总用量或单分项回落/重置则自动复位）。
    */
   computeFallbackUsage(sessionID: string, totalFromSession: UsageLedger): UsageLedger {
+    const total = sanitizeLedger(totalFromSession)
     const consumed = this.fallbackConsumed.get(sessionID)
-    if (consumed === undefined) return totalFromSession
-    if (totalTokenCount(totalFromSession) < totalTokenCount(consumed)) {
-      return totalFromSession
+    if (consumed === undefined) return total
+    // 刷新 LRU 访问顺序，防止活跃会话被闲置会话挤出基线表
+    this.fallbackConsumed.delete(sessionID)
+    this.fallbackConsumed.set(sessionID, consumed)
+    const base = sanitizeLedger(consumed)
+    if (
+      totalTokenCount(total) < totalTokenCount(base) ||
+      (totalTokenCount(total) === 0 && total.costUsd < base.costUsd)
+    ) {
+      return total
     }
-    const delta = subtractUsageLedgers(totalFromSession, consumed)
+    const costDiff = total.costUsd < base.costUsd ? total.costUsd : total.costUsd - base.costUsd
+    const delta: UsageLedger = {
+      input: total.input < base.input ? total.input : total.input - base.input,
+      output: total.output < base.output ? total.output : total.output - base.output,
+      reasoning: total.reasoning < base.reasoning ? total.reasoning : total.reasoning - base.reasoning,
+      cacheRead: total.cacheRead < base.cacheRead ? total.cacheRead : total.cacheRead - base.cacheRead,
+      cacheWrite: total.cacheWrite < base.cacheWrite ? total.cacheWrite : total.cacheWrite - base.cacheWrite,
+      costUsd: costDiff > 1e-12 ? costDiff : 0,
+      steps: total.steps < base.steps ? total.steps : total.steps - base.steps,
+    }
     if (delta.steps === 0 && totalTokenCount(delta) > 0) {
       return { ...delta, steps: 1 }
     }
@@ -256,26 +332,33 @@ export class AttributionTracker {
     fromFallback = false,
     fallbackSnapshot?: UsageLedger,
   ): void {
-    if (isEmptyUsage(consumed)) return
+    const cleanConsumed = sanitizeLedger(consumed)
+    if (isEmptyUsage(cleanConsumed)) return
     if (fromFallback) {
       const prev = this.fallbackConsumed.get(sessionID)
       let nextBase: UsageLedger
       if (fallbackSnapshot !== undefined) {
-        if (prev === undefined || totalTokenCount(fallbackSnapshot) < totalTokenCount(prev)) {
-          nextBase = fallbackSnapshot
+        const snap = sanitizeLedger(fallbackSnapshot)
+        if (
+          prev === undefined ||
+          totalTokenCount(snap) < totalTokenCount(prev) ||
+          (totalTokenCount(snap) === 0 && snap.costUsd < prev.costUsd)
+        ) {
+          nextBase = snap
         } else {
+          const cleanPrev = sanitizeLedger(prev)
           nextBase = {
-            input: Math.max(prev.input, fallbackSnapshot.input),
-            output: Math.max(prev.output, fallbackSnapshot.output),
-            reasoning: Math.max(prev.reasoning, fallbackSnapshot.reasoning),
-            cacheRead: Math.max(prev.cacheRead, fallbackSnapshot.cacheRead),
-            cacheWrite: Math.max(prev.cacheWrite, fallbackSnapshot.cacheWrite),
-            costUsd: Math.max(prev.costUsd, fallbackSnapshot.costUsd),
-            steps: Math.max(prev.steps, fallbackSnapshot.steps),
+            input: snap.input < cleanPrev.input ? snap.input : Math.max(cleanPrev.input, snap.input),
+            output: snap.output < cleanPrev.output ? snap.output : Math.max(cleanPrev.output, snap.output),
+            reasoning: snap.reasoning < cleanPrev.reasoning ? snap.reasoning : Math.max(cleanPrev.reasoning, snap.reasoning),
+            cacheRead: snap.cacheRead < cleanPrev.cacheRead ? snap.cacheRead : Math.max(cleanPrev.cacheRead, snap.cacheRead),
+            cacheWrite: snap.cacheWrite < cleanPrev.cacheWrite ? snap.cacheWrite : Math.max(cleanPrev.cacheWrite, snap.cacheWrite),
+            costUsd: snap.costUsd < cleanPrev.costUsd ? snap.costUsd : Math.max(cleanPrev.costUsd, snap.costUsd),
+            steps: snap.steps < cleanPrev.steps ? snap.steps : Math.max(cleanPrev.steps, snap.steps),
           }
         }
       } else {
-        nextBase = addUsageLedgers(prev ?? EMPTY_USAGE_LEDGER, consumed)
+        nextBase = addUsageLedgers(prev ?? EMPTY_USAGE_LEDGER, cleanConsumed)
       }
       setBounded(this.fallbackConsumed, sessionID, nextBase, MAX_TRACKED_SESSIONS)
       return
@@ -283,33 +366,64 @@ export class AttributionTracker {
     const sessionMap = this.modelUsage.get(sessionID)
     const bucket = sessionMap?.get(modelKey)
     if (sessionMap === undefined || bucket === undefined) return
-    const remaining = subtractUsageLedgers(bucket.ledger, consumed)
-    if (isEmptyUsage(remaining)) {
+    const remaining = subtractUsageLedgers(bucket.ledger, cleanConsumed)
+    const remainingUnpriced =
+      bucket.unpricedLedger === undefined
+        ? undefined
+        : subtractUsageLedgers(bucket.unpricedLedger, cleanConsumed)
+    if (isEmptyUsage(remaining) || (totalTokenCount(remaining) === 0 && remaining.costUsd === 0)) {
       sessionMap.delete(modelKey)
       if (sessionMap.size === 0) this.modelUsage.delete(sessionID)
     } else {
-      sessionMap.set(modelKey, { ...bucket, ledger: remaining })
+      const nextBucket: ModelUsageBucket = {
+        key: bucket.key,
+        ...(bucket.model !== undefined ? { model: bucket.model } : {}),
+        ledger: remaining,
+        ...(remainingUnpriced !== undefined && !isEmptyUsage(remainingUnpriced)
+          ? { unpricedLedger: remainingUnpriced }
+          : {}),
+      }
+      sessionMap.set(modelKey, nextBucket)
     }
   }
 
   /**
    * 输入：会话 ID；输出：无。
-   * 预期：会话删除时清理它自己的待署名表；若该会话作为子会话仍被某父会话的待提交派发引用，
-   *       则延迟释放其模型与用量账本直到父会话提交完成或父会话自身注销，避免子代理先注销导致漏归因。
+   * 预期：若该会话作为子会话仍被某父会话的待提交派发引用（或存在尚未绑定子会话 ID 的在途派发），
+   *       则延迟释放其自身与下级孙代子代理账本直到父会话提交完成或父会话自身注销，避免子代理先注销导致漏归因。
    */
   forget(sessionID: string): void {
+    if (this.isReferencedAsPendingChild(sessionID) || this.hasOtherUnattachedPendingSubagent(sessionID)) {
+      this.deferredForget.add(sessionID)
+      return
+    }
     const ownedChildIDs = (this.subagents.get(sessionID) ?? [])
       .map((entry) => entry.childSessionID)
       .filter((id): id is string => id !== undefined)
     this.subagents.delete(sessionID)
-
-    if (this.isReferencedAsPendingChild(sessionID)) {
-      this.deferredForget.add(sessionID)
-    } else {
-      this.deferredForget.delete(sessionID)
-      this.purgeSessionData(sessionID)
-    }
+    this.deferredForget.delete(sessionID)
+    this.purgeSessionData(sessionID)
     this.flushDeferredChildren(ownedChildIDs)
+    if (this.deferredForget.size > 0 && !this.hasAnyUnattachedPendingSubagent()) {
+      this.flushDeferredChildren([...this.deferredForget])
+    }
+  }
+
+  private hasAnyUnattachedPendingSubagent(): boolean {
+    for (const list of this.subagents.values()) {
+      if (list.some((entry) => entry.childSessionID === undefined && entry.inFlight === true)) return true
+    }
+    return false
+  }
+
+  private hasOtherUnattachedPendingSubagent(sessionID: string): boolean {
+    for (const [ownerID, list] of this.subagents) {
+      if (ownerID === sessionID) continue
+      if (list.some((entry) => entry.childSessionID === undefined && entry.inFlight === true)) {
+        return true
+      }
+    }
+    return false
   }
 
   private isReferencedAsPendingChild(childSessionID: string): boolean {
@@ -320,11 +434,21 @@ export class AttributionTracker {
   }
 
   private flushDeferredChildren(childSessionIDs: readonly string[]): void {
-    for (const childID of childSessionIDs) {
+    const queue = [...childSessionIDs]
+    const visited = new Set<string>()
+    while (queue.length > 0) {
+      const childID = queue.shift()
+      if (childID === undefined || visited.has(childID)) continue
+      visited.add(childID)
       if (!this.deferredForget.has(childID)) continue
       if (this.isReferencedAsPendingChild(childID)) continue
+      const grandChildren = (this.subagents.get(childID) ?? [])
+        .map((entry) => entry.childSessionID)
+        .filter((id): id is string => id !== undefined)
+      this.subagents.delete(childID)
       this.deferredForget.delete(childID)
       this.purgeSessionData(childID)
+      for (const gc of grandChildren) queue.push(gc)
     }
   }
 

@@ -31,6 +31,21 @@ export type ExchangeRateResolution = {
 export type ExchangeRateFetcher = (targetCurrency: string) => Promise<number | undefined>
 
 const rateCache = new Map<string, CachedRate>()
+const inFlightFetches = new Map<string, Promise<number | undefined>>()
+const zeroDecimalCache = new Map<string, boolean>()
+
+function isZeroDecimalCurrency(code: string): boolean {
+  const cached = zeroDecimalCache.get(code)
+  if (cached !== undefined) return cached
+  let result: boolean
+  try {
+    result = new Intl.NumberFormat("en-US", { style: "currency", currency: code }).resolvedOptions().maximumFractionDigits === 0
+  } catch {
+    result = false
+  }
+  zeroDecimalCache.set(code, result)
+  return result
+}
 
 /**
  * 输入：原始币种字符串 + 可选默认值。
@@ -45,6 +60,7 @@ export function normalizeCurrencyCode(value: unknown, fallback: string = DEFAULT
 /** 清空内存汇率缓存（供单元测试隔离使用）。 */
 export function clearExchangeRateCache(): void {
   rateCache.clear()
+  inFlightFetches.clear()
 }
 
 /**
@@ -86,20 +102,29 @@ export async function resolveExchangeRate(
   const now = options?.now ?? (() => Date.now())
   const currentTime = now()
   const cached = rateCache.get(code)
-  if (cached !== undefined && currentTime - cached.fetchedAt < RATE_CACHE_TTL_MS) {
+  const age = cached === undefined ? Number.POSITIVE_INFINITY : currentTime - cached.fetchedAt
+  if (cached !== undefined && age >= 0 && age < RATE_CACHE_TTL_MS) {
     return { currency: code, rate: cached.rate, fallbackToUsd: false }
   }
 
   const fetcher = options?.fetchRate ?? fetchLiveUsdRate
-  let liveRate: number | undefined
-  try {
-    liveRate = await fetcher(code)
-  } catch {
-    liveRate = undefined
+  let pending = inFlightFetches.get(code)
+  if (pending === undefined) {
+    pending = (async () => {
+      try {
+        return await fetcher(code)
+      } catch {
+        return undefined
+      } finally {
+        inFlightFetches.delete(code)
+      }
+    })()
+    inFlightFetches.set(code, pending)
   }
+  const liveRate = await pending
 
   if (typeof liveRate === "number" && Number.isFinite(liveRate) && liveRate > 0) {
-    rateCache.set(code, { rate: liveRate, fetchedAt: currentTime })
+    rateCache.set(code, { rate: liveRate, fetchedAt: now() })
     return { currency: code, rate: liveRate, fallbackToUsd: false }
   }
 
@@ -119,9 +144,14 @@ export function formatCurrencyAmount(amount: number, currency: string, locale?: 
   const safeAmount = Number.isFinite(amount) && amount > 0 ? amount : 0
   const code = normalizeCurrencyCode(currency)
   const abs = Math.abs(safeAmount)
+  const zeroDecimal = isZeroDecimalCurrency(code)
 
-  let minimumFractionDigits = 2
-  let maximumFractionDigits = 2
+  if (abs > 0 && abs < 0.00005) {
+    return `<${formatCurrencyAmount(0.0001, code, locale)}`
+  }
+
+  let minimumFractionDigits = zeroDecimal ? 0 : 2
+  let maximumFractionDigits = zeroDecimal ? 0 : 2
   if (abs > 0 && abs < 0.01) {
     minimumFractionDigits = 4
     maximumFractionDigits = 4

@@ -63,51 +63,66 @@ export type ActorUsageSummary = UsageLedger & {
    * 未显式传入时，默认仅 `costUsd > 0` 视为已知价格。
    */
   readonly costKnown?: boolean
+  /** 合并多个模型桶时若混入未知单价桶则为 true，展示花费追加 `+` 后缀表明仅为已知部分下界。 */
+  readonly costPartial?: boolean
 }
 
-const VALID_TRAILER_KEY_RE = /^([A-Za-z0-9-]+):\s+(.+)$/
+const VALID_TRAILER_KEY_RE = /^([A-Za-z0-9][A-Za-z0-9-]*):\s+(.+)$/
 const USAGE_TEMPLATE_RE = /\{\{|\}\}|\{([A-Za-z_][A-Za-z0-9_]*)\}/g
+// 清洗控制字符以及 Unicode 行/段分隔符
+const CONTROL_CHARS_RE = /[\p{Cc}\u2028\u2029]+/gu
 
 /** 输入：任意值；输出：非负有限数，非法值返回 0。 */
-function nonNegativeNumber(value: unknown): number {
+export function nonNegativeNumber(value: unknown): number {
   return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0
+}
+
+/** 净化单行 trailer 文本：替换控制字符/换行为空格并折叠多余空白。 */
+function sanitizeTrailerText(raw: string): string {
+  return raw.replace(CONTROL_CHARS_RE, " ").replace(/[ \t]{2,}/g, " ").trim()
 }
 
 /** 计算一份用量的真实总 token 数（input + output + reasoning + cacheRead + cacheWrite）。 */
 export function totalTokenCount(usage: TokenUsageCounts): number {
-  return usage.input + usage.output + usage.reasoning + usage.cacheRead + usage.cacheWrite
+  return (
+    nonNegativeNumber(usage.input) +
+    nonNegativeNumber(usage.output) +
+    nonNegativeNumber(usage.reasoning) +
+    nonNegativeNumber(usage.cacheRead) +
+    nonNegativeNumber(usage.cacheWrite)
+  )
 }
 
 /** 判断账本是否全空（无任何 token、花费或步数）。 */
 export function isEmptyUsage(usage: UsageLedger): boolean {
-  return totalTokenCount(usage) === 0 && usage.costUsd === 0 && usage.steps === 0
+  return totalTokenCount(usage) === 0 && nonNegativeNumber(usage.costUsd) === 0 && nonNegativeNumber(usage.steps) === 0
 }
 
 /** 合并两份用量账本（纯加法）。 */
 export function addUsageLedgers(left: UsageLedger, right: Partial<UsageLedger>): UsageLedger {
   return {
-    input: left.input + nonNegativeNumber(right.input),
-    output: left.output + nonNegativeNumber(right.output),
-    reasoning: left.reasoning + nonNegativeNumber(right.reasoning),
-    cacheRead: left.cacheRead + nonNegativeNumber(right.cacheRead),
-    cacheWrite: left.cacheWrite + nonNegativeNumber(right.cacheWrite),
-    costUsd: left.costUsd + nonNegativeNumber(right.costUsd),
-    steps: left.steps + nonNegativeNumber(right.steps),
+    input: nonNegativeNumber(left.input) + nonNegativeNumber(right.input),
+    output: nonNegativeNumber(left.output) + nonNegativeNumber(right.output),
+    reasoning: nonNegativeNumber(left.reasoning) + nonNegativeNumber(right.reasoning),
+    cacheRead: nonNegativeNumber(left.cacheRead) + nonNegativeNumber(right.cacheRead),
+    cacheWrite: nonNegativeNumber(left.cacheWrite) + nonNegativeNumber(right.cacheWrite),
+    costUsd: nonNegativeNumber(left.costUsd) + nonNegativeNumber(right.costUsd),
+    steps: nonNegativeNumber(left.steps) + nonNegativeNumber(right.steps),
   }
 }
 
 /** 从当前账本扣除已提交快照（防下溢，不丢失提交期间并发新增的用量）。 */
 export function subtractUsageLedgers(current: UsageLedger, consumed: UsageLedger): UsageLedger {
-  const costDiff = current.costUsd - consumed.costUsd
+  const costDiff = nonNegativeNumber(current.costUsd) - nonNegativeNumber(consumed.costUsd)
   return {
-    input: Math.max(0, current.input - consumed.input),
-    output: Math.max(0, current.output - consumed.output),
-    reasoning: Math.max(0, current.reasoning - consumed.reasoning),
-    cacheRead: Math.max(0, current.cacheRead - consumed.cacheRead),
-    cacheWrite: Math.max(0, current.cacheWrite - consumed.cacheWrite),
+    input: Math.max(0, nonNegativeNumber(current.input) - nonNegativeNumber(consumed.input)),
+    output: Math.max(0, nonNegativeNumber(current.output) - nonNegativeNumber(consumed.output)),
+    reasoning: Math.max(0, nonNegativeNumber(current.reasoning) - nonNegativeNumber(consumed.reasoning)),
+    cacheRead: Math.max(0, nonNegativeNumber(current.cacheRead) - nonNegativeNumber(consumed.cacheRead)),
+    cacheWrite: Math.max(0, nonNegativeNumber(current.cacheWrite) - nonNegativeNumber(consumed.cacheWrite)),
     // 消除浮点极小残差（如 1e-16）
     costUsd: costDiff > 1e-12 ? costDiff : 0,
-    steps: Math.max(0, current.steps - consumed.steps),
+    steps: Math.max(0, nonNegativeNumber(current.steps) - nonNegativeNumber(consumed.steps)),
   }
 }
 
@@ -156,30 +171,34 @@ function buildTemplateVariables(
   entry: ActorUsageSummary,
   exchange: ExchangeRateResolution,
   locale: string | undefined,
+  flags?: { readonly showTokens?: boolean; readonly showCost?: boolean },
 ): Readonly<Record<string, string>> {
+  const showTokens = flags?.showTokens ?? true
+  const showCost = flags?.showCost ?? true
   const total = totalTokenCount(entry)
-  const totalOutput = entry.output + entry.reasoning
-  const totalCache = entry.cacheRead + entry.cacheWrite
-  const convertedCost = entry.costUsd * exchange.rate
-  const costKnown = entry.costKnown ?? entry.costUsd > 0
+  const totalOutput = nonNegativeNumber(entry.output) + nonNegativeNumber(entry.reasoning)
+  const totalCache = nonNegativeNumber(entry.cacheRead) + nonNegativeNumber(entry.cacheWrite)
+  const convertedCost = nonNegativeNumber(entry.costUsd) * exchange.rate
+  const costKnown = showCost && (entry.costKnown ?? entry.costUsd > 0)
   const numberLocale = locale?.toLowerCase().startsWith("zh") ? "zh-CN" : "en-US"
 
+  const costSuffix = entry.costPartial === true ? "+" : ""
   return {
     actor: entry.actor,
     model: entry.model,
     role: entry.role,
-    total_tokens: formatTokens(total),
-    total_tokens_raw: String(Math.trunc(total)),
-    input_tokens: formatTokens(entry.input),
-    output_tokens: formatTokens(totalOutput),
-    reasoning_tokens: formatTokens(entry.reasoning),
-    cache_read_tokens: formatTokens(entry.cacheRead),
-    cache_write_tokens: formatTokens(entry.cacheWrite),
-    cache_tokens: formatTokens(totalCache),
-    cost: costKnown ? formatCurrencyAmount(convertedCost, exchange.currency, numberLocale) : "",
-    cost_usd: costKnown ? formatCurrencyAmount(entry.costUsd, "USD", "en-US") : "",
+    total_tokens: showTokens ? formatTokens(total) : "",
+    total_tokens_raw: showTokens ? String(Math.trunc(total)) : "",
+    input_tokens: showTokens ? formatTokens(nonNegativeNumber(entry.input)) : "",
+    output_tokens: showTokens ? formatTokens(totalOutput) : "",
+    reasoning_tokens: showTokens ? formatTokens(nonNegativeNumber(entry.reasoning)) : "",
+    cache_read_tokens: showTokens ? formatTokens(nonNegativeNumber(entry.cacheRead)) : "",
+    cache_write_tokens: showTokens ? formatTokens(nonNegativeNumber(entry.cacheWrite)) : "",
+    cache_tokens: showTokens ? formatTokens(totalCache) : "",
+    cost: costKnown ? `${formatCurrencyAmount(convertedCost, exchange.currency, numberLocale)}${costSuffix}` : "",
+    cost_usd: costKnown ? `${formatCurrencyAmount(nonNegativeNumber(entry.costUsd), "USD", "en-US")}${costSuffix}` : "",
     currency: exchange.currency,
-    steps: String(entry.steps),
+    steps: String(nonNegativeNumber(entry.steps)),
   }
 }
 
@@ -193,9 +212,10 @@ export function renderUsageTemplate(
   entry: ActorUsageSummary,
   exchange: ExchangeRateResolution,
   locale?: string,
+  flags?: { readonly showTokens?: boolean; readonly showCost?: boolean },
 ): string {
   if (!template.includes("{") && !template.includes("}")) return template
-  const vars = buildTemplateVariables(entry, exchange, locale)
+  const vars = buildTemplateVariables(entry, exchange, locale, flags)
   return template.replace(USAGE_TEMPLATE_RE, (match, token: string | undefined) => {
     if (match === "{{") return "{"
     if (match === "}}") return "}"
@@ -207,10 +227,10 @@ export function renderUsageTemplate(
 /**
  * 输入：原始文本 + 默认 ASCII trailer key。
  * 输出：净化后的合法 Git trailer 行（`Key: Value`）；空值返回 undefined。
- * 预期：若文本本身已以合法 ASCII key (`[A-Za-z0-9-]+: `) 开头则保留用户 key，否则补默认 key。
+ * 预期：若文本本身已以合法 ASCII key (`[A-Za-z0-9][A-Za-z0-9-]*: `) 开头则保留用户 key，否则补默认 key。
  */
 export function formatUsageTrailerLine(raw: string, defaultKey: string): string | undefined {
-  const sanitized = raw.replace(/[\r\n\0]+/g, " ").trim()
+  const sanitized = sanitizeTrailerText(raw)
   if (sanitized.length === 0) return undefined
   const match = VALID_TRAILER_KEY_RE.exec(sanitized)
   if (match !== null) {
@@ -251,29 +271,29 @@ export function buildUsageTrailer(args: {
         ? "AI-Tokens"
         : "AI-Cost"
 
-  const customTemplate = settings.usageTemplate.trim()
+  const customTemplate = sanitizeTrailerText(settings.usageTemplate)
   if (customTemplate.length > 0) {
+    const templateFlags = { showTokens: showTokensPart, showCost: showCostPart }
     const rawKeyMatch = VALID_TRAILER_KEY_RE.exec(customTemplate)
     if (rawKeyMatch !== null) {
       const explicitKey = rawKeyMatch[1]?.trim() ?? ""
       const valueTemplate = rawKeyMatch[2]?.trim() ?? ""
       if (explicitKey.length > 0 && valueTemplate.length > 0) {
-        const renderedVal = renderUsageTemplate(valueTemplate, entry, exchange, locale)
-          .replace(/[\r\n\0]+/g, " ")
-          .trim()
+        const renderedVal = sanitizeTrailerText(
+          renderUsageTemplate(valueTemplate, entry, exchange, locale, templateFlags),
+        )
         return renderedVal.length === 0 ? undefined : `${explicitKey}: ${renderedVal}`
       }
     }
-    const rendered = renderUsageTemplate(customTemplate, entry, exchange, locale)
-      .replace(/[\r\n\0]+/g, " ")
-      .trim()
+    const rendered = sanitizeTrailerText(renderUsageTemplate(customTemplate, entry, exchange, locale, templateFlags))
     return rendered.length === 0 ? undefined : `${defaultKey}: ${rendered}`
   }
 
   const messages = resolveMessages(locale)
   const numberLocale = (locale ?? "").toLowerCase().startsWith("zh") ? "zh-CN" : "en-US"
   const convertedCost = entry.costUsd * exchange.rate
-  const formattedCost = formatCurrencyAmount(convertedCost, exchange.currency, numberLocale)
+  const baseFormattedCost = formatCurrencyAmount(convertedCost, exchange.currency, numberLocale)
+  const formattedCost = entry.costPartial === true ? `${baseFormattedCost}+` : baseFormattedCost
 
   const body = messages.commitUsage.format({
     actor: entry.actor,
@@ -289,7 +309,7 @@ export function buildUsageTrailer(args: {
     cost: formattedCost,
   })
 
-  const sanitizedBody = body.replace(/[\r\n\0]+/g, " ").trim()
+  const sanitizedBody = sanitizeTrailerText(body)
   return sanitizedBody.length === 0 ? undefined : `${defaultKey}: ${sanitizedBody}`
 }
 

@@ -288,8 +288,8 @@ describe("SettingsPanel 单窗设置中心 E2E", () => {
       expect(baichuanLine).not.toContain("@")
       expect(baichuanLine).toContain("›")
 
-      const claudeLine = lines.find((line) => line.includes("3. claude")) ?? ""
-      expect(claudeLine).toContain("3. claude")
+      const claudeLine = lines.find((line) => line.includes("2. claude")) ?? ""
+      expect(claudeLine).toContain("2. claude")
       expect(claudeLine).not.toContain("@")
       expect(claudeLine).toContain("›")
     } finally {

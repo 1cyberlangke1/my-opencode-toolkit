@@ -63,9 +63,27 @@ export function scanCommand(command: string, options?: ScanOptions): ScanResult 
       index += 1
       continue
     }
-    if (code === 92 && command.charCodeAt(index + 1) === 10) {
-      index += 2
-      continue
+    if (!isPowerShell && code === 92) {
+      const next = command.charCodeAt(index + 1)
+      if (next === 10) {
+        index += 2
+        continue
+      }
+      if (next === 13 && command.charCodeAt(index + 2) === 10) {
+        index += 3
+        continue
+      }
+    }
+    if (isPowerShell && code === 96) {
+      const next = command.charCodeAt(index + 1)
+      if (next === 10) {
+        index += 2
+        continue
+      }
+      if (next === 13 && command.charCodeAt(index + 2) === 10) {
+        index += 3
+        continue
+      }
     }
     if (code === 10) {
       pushStatement()
@@ -108,6 +126,17 @@ export function scanCommand(command: string, options?: ScanOptions): ScanResult 
       if (heredoc === undefined) return { ok: false, statements }
       pendingHeredocs.push({ delimiter: heredoc.delimiter, stripTabs: heredoc.stripTabs })
       index = heredoc.end
+      continue
+    }
+    if (code === 62 || code === 60) {
+      const start = index
+      const next = command.charCodeAt(index + 1)
+      index +=
+        (code === 62 && (next === 62 || next === 38 || next === 124)) ||
+        (code === 60 && (next === 38 || next === 62))
+          ? 2
+          : 1
+      current.push({ value: command.slice(start, index), start, end: index })
       continue
     }
 
@@ -212,14 +241,35 @@ function readWord(command: string, start: number, isPowerShell: boolean): { valu
 
   while (index < length) {
     const code = command.charCodeAt(index)
-    if (code === 38 && index > start) {
-      const prev = command.charCodeAt(index - 1)
-      if (prev === 62 || prev === 60) {
-        index += 1
-        continue
+    if (isWordBreak(code) || code === 60 || code === 62) break
+
+    if (!isPowerShell && code === 36 && command.charCodeAt(index + 1) === 39) {
+      // POSIX ANSI-C quoting: $'...'
+      let cursor = index + 2
+      let inner = ""
+      let innerSeg = cursor
+      let closed = false
+      while (cursor < length) {
+        const c = command.charCodeAt(cursor)
+        if (c === 92) {
+          if (cursor + 1 >= length) return undefined
+          inner = flushSpan(command, inner, innerSeg, cursor, command.charAt(cursor + 1))
+          cursor += 2
+          innerSeg = cursor
+          continue
+        }
+        if (c === 39) {
+          inner = flushSpan(command, inner, innerSeg, cursor, "")
+          cursor += 1
+          closed = true
+          break
+        }
+        cursor += 1
       }
+      if (!closed) return undefined
+      advance(inner, cursor)
+      continue
     }
-    if (isWordBreak(code)) break
 
     if (code === 39) {
       if (isPowerShell) {
@@ -265,6 +315,15 @@ function readWord(command: string, start: number, isPowerShell: boolean): { valu
     }
     if (isPowerShell && code === 96) {
       if (index + 1 >= length) return undefined
+      const next = command.charCodeAt(index + 1)
+      if (next === 10) {
+        advance("", index + 2)
+        continue
+      }
+      if (next === 13 && command.charCodeAt(index + 2) === 10) {
+        advance("", index + 3)
+        continue
+      }
       advance(command.charAt(index + 1), index + 2)
       continue
     }
@@ -275,14 +334,10 @@ function readWord(command: string, start: number, isPowerShell: boolean): { valu
       continue
     }
     if (code === 40) {
-      const end = skipBalanced(command, index, 40, 41)
+      const end = skipBalanced(command, index, 40, 41, isPowerShell)
       if (end === -1) return undefined
       advance(command.slice(index, end), end)
       continue
-    }
-    if (code === 60 && command.charCodeAt(index + 1) === 60) {
-      if (command.charCodeAt(index + 2) === 60) break
-      return undefined
     }
     index += 1
   }
@@ -294,16 +349,16 @@ function readWord(command: string, start: number, isPowerShell: boolean): { valu
 
 /** 输入：命令、当前字符码与偏移；输出：展开结束位置、无展开返回原 index、未闭合返回 -1。 */
 function trySkipExpansion(command: string, code: number, index: number, isPowerShell: boolean): number {
-  if (code === 36) return skipDollarExpansion(command, index)
+  if (code === 36) return skipDollarExpansion(command, index, isPowerShell)
   if (!isPowerShell && code === 96) return skipBacktick(command, index)
   return index
 }
 
 /** 输入：`$()` 或 `${}` 的 `$` 位置；输出：闭合后位置、无展开时返回原 index、未闭合时 -1。 */
-function skipDollarExpansion(command: string, index: number): number {
+function skipDollarExpansion(command: string, index: number, isPowerShell: boolean): number {
   const nextCode = command.charCodeAt(index + 1)
-  if (nextCode === 40) return skipBalanced(command, index + 1, 40, 41)
-  if (nextCode === 123) return skipBalanced(command, index + 1, 123, 125)
+  if (nextCode === 40) return skipBalanced(command, index + 1, 40, 41, isPowerShell)
+  if (nextCode === 123) return skipBalanced(command, index + 1, 123, 125, isPowerShell)
   return index
 }
 
@@ -353,7 +408,13 @@ function readDoubleQuoted(
 }
 
 /** 输入：开括号位置 + 括号字符码；输出：匹配闭括号之后的位置，未闭合时 -1。 */
-function skipBalanced(command: string, openIndex: number, openCode: number, closeCode: number): number {
+function skipBalanced(
+  command: string,
+  openIndex: number,
+  openCode: number,
+  closeCode: number,
+  isPowerShell: boolean,
+): number {
   const length = command.length
   let depth = 0
   let index = openIndex
@@ -361,7 +422,44 @@ function skipBalanced(command: string, openIndex: number, openCode: number, clos
     (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95
   while (index < length) {
     const code = command.charCodeAt(index)
+    if (!isPowerShell && code === 36 && command.charCodeAt(index + 1) === 39) {
+      index += 2
+      let closed = false
+      while (index < length) {
+        const inner = command.charCodeAt(index)
+        if (inner === 92) {
+          index += 2
+          continue
+        }
+        if (inner === 39) {
+          closed = true
+          index += 1
+          break
+        }
+        index += 1
+      }
+      if (!closed) return -1
+      continue
+    }
     if (code === 39) {
+      if (isPowerShell) {
+        index += 1
+        let closed = false
+        while (index < length) {
+          if (command.charCodeAt(index) === 39) {
+            if (command.charCodeAt(index + 1) === 39) {
+              index += 2
+              continue
+            }
+            closed = true
+            index += 1
+            break
+          }
+          index += 1
+        }
+        if (!closed) return -1
+        continue
+      }
       const end = command.indexOf("'", index + 1)
       if (end === -1) return -1
       index = end + 1
@@ -372,7 +470,11 @@ function skipBalanced(command: string, openIndex: number, openCode: number, clos
       let terminated = false
       while (index < length) {
         const inner = command.charCodeAt(index)
-        if (inner === 92) {
+        if (!isPowerShell && inner === 92) {
+          index += 2
+          continue
+        }
+        if (isPowerShell && inner === 96) {
           index += 2
           continue
         }
@@ -386,7 +488,11 @@ function skipBalanced(command: string, openIndex: number, openCode: number, clos
       if (!terminated) return -1
       continue
     }
-    if (code === 92) {
+    if (!isPowerShell && code === 92) {
+      index += 2
+      continue
+    }
+    if (isPowerShell && code === 96) {
       index += 2
       continue
     }

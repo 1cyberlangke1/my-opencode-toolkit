@@ -68,29 +68,42 @@ const TIER_QUALIFIER_WORDS = new Set([
   "thinking",
 ])
 const VERSION_TOKEN_RE = /^(?:v|r)?(\d+(?:\.\d+)*)$/
+const PARAM_SIZE_TOKEN_RE = /^\d+(?:\.\d+)?b$/
 
 function nonNegativeFinite(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined
 }
 
-function parseSingleTier(raw: unknown): ModelPricingTier | undefined {
+type ParsedTier = ModelPricingTier & {
+  readonly hasCacheRead: boolean
+  readonly hasCacheWrite: boolean
+}
+
+function parseSingleTier(raw: unknown): ParsedTier | undefined {
   const rec = asRecord(raw)
   if (rec === undefined) return undefined
   const input = nonNegativeFinite(rec["input"])
   const output = nonNegativeFinite(rec["output"])
   if (input === undefined || output === undefined) return undefined
   const cache = asRecord(rec["cache"])
-  const cacheRead = nonNegativeFinite(cache?.["read"]) ?? nonNegativeFinite(rec["cache_read"]) ?? 0
-  const cacheWrite = nonNegativeFinite(cache?.["write"]) ?? nonNegativeFinite(rec["cache_write"]) ?? 0
+  const rawCacheRead = nonNegativeFinite(cache?.["read"]) ?? nonNegativeFinite(rec["cache_read"])
+  const rawCacheWrite = nonNegativeFinite(cache?.["write"]) ?? nonNegativeFinite(rec["cache_write"])
   const tierRec = asRecord(rec["tier"])
+  const hasExplicitContextSize =
+    tierRec?.["type"] === "context" || Object.hasOwn(rec, "contextSize")
   const contextSize =
     tierRec?.["type"] === "context" ? nonNegativeFinite(tierRec["size"]) : nonNegativeFinite(rec["contextSize"])
+  if (hasExplicitContextSize && (contextSize === undefined || contextSize <= 0)) {
+    return undefined
+  }
   return {
     ...(contextSize !== undefined && contextSize > 0 ? { contextSize } : {}),
     input,
     output,
-    cacheRead,
-    cacheWrite,
+    cacheRead: rawCacheRead ?? 0,
+    cacheWrite: rawCacheWrite ?? 0,
+    hasCacheRead: rawCacheRead !== undefined,
+    hasCacheWrite: rawCacheWrite !== undefined,
   }
 }
 
@@ -100,15 +113,32 @@ function parseSingleTier(raw: unknown): ModelPricingTier | undefined {
  */
 export function parseModelPricingTiers(rawCost: unknown): readonly ModelPricingTier[] {
   if (Array.isArray(rawCost)) {
-    const tiers: ModelPricingTier[] = []
+    const parsed: ParsedTier[] = []
     for (const item of rawCost) {
-      const parsed = parseSingleTier(item)
-      if (parsed !== undefined) tiers.push(parsed)
+      const tier = parseSingleTier(item)
+      if (tier !== undefined) parsed.push(tier)
     }
-    return tiers
+    const base = parsed.find((t) => t.contextSize === undefined)
+    return parsed.map((t) => ({
+      ...(t.contextSize === undefined ? {} : { contextSize: t.contextSize }),
+      input: t.input,
+      output: t.output,
+      cacheRead: !t.hasCacheRead && t.contextSize !== undefined && base !== undefined ? base.cacheRead : t.cacheRead,
+      cacheWrite:
+        !t.hasCacheWrite && t.contextSize !== undefined && base !== undefined ? base.cacheWrite : t.cacheWrite,
+    }))
   }
   const single = parseSingleTier(rawCost)
-  return single === undefined ? [] : [single]
+  if (single === undefined) return []
+  return [
+    {
+      ...(single.contextSize === undefined ? {} : { contextSize: single.contextSize }),
+      input: single.input,
+      output: single.output,
+      cacheRead: single.cacheRead,
+      cacheWrite: single.cacheWrite,
+    },
+  ]
 }
 
 /**
@@ -147,9 +177,10 @@ type NormalizedModelParts = {
   readonly core: string
   readonly words: readonly string[]
   readonly versions: readonly string[]
+  readonly sizes: readonly string[]
 }
 
-/** 将模型名拆分为语义词（words）与归一化代际版本号（versions），自动过滤日期号与预览后缀。 */
+/** 将模型名拆分为语义词（words）、参数规模词（sizes）与归一化代际版本号（versions），自动过滤日期号与预览后缀。 */
 function normalizeModelParts(raw: string): NormalizedModelParts {
   const tail = stripOrgPrefix(raw).toLowerCase()
   const rawTokens = tail
@@ -159,8 +190,14 @@ function normalizeModelParts(raw: string): NormalizedModelParts {
 
   const words: string[] = []
   const versions: string[] = []
+  const sizes: string[] = []
   for (const token of rawTokens) {
     if (DATE_TOKEN_RE.test(token) || IGNORED_DESCRIPTOR_TOKENS.has(token)) continue
+    if (PARAM_SIZE_TOKEN_RE.test(token)) {
+      sizes.push(token)
+      words.push(token)
+      continue
+    }
     const versionMatch = VERSION_TOKEN_RE.exec(token)
     if (versionMatch !== null) {
       const num = versionMatch[1]
@@ -182,7 +219,7 @@ function normalizeModelParts(raw: string): NormalizedModelParts {
   }
 
   const core = [...words, ...versions].join("-")
-  return { core, words, versions }
+  return { core, words, versions, sizes }
 }
 
 function stringArraysEqual(a: readonly string[], b: readonly string[]): boolean {
@@ -209,6 +246,11 @@ export function scoreModelPricingMatch(queryRaw: string, candidateRaw: string): 
   const q = normalizeModelParts(qTail)
   const c = normalizeModelParts(cTail)
   if (q.words.length === 0 || c.words.length === 0) return 0
+
+  // 0. 参数规模词护栏（如 7b vs 72b, 8b vs 70b）：任一侧含参数规模时必须完全一致
+  if ((q.sizes.length > 0 || c.sizes.length > 0) && !stringArraysEqual(q.sizes, c.sizes)) {
+    return 0
+  }
 
   // 1. 双方都有版本号：必须完全一致，防止跨代误匹配价格
   if (q.versions.length > 0 && c.versions.length > 0) {
@@ -281,27 +323,33 @@ export function matchModelPricing(
     return { tiers: [FREE_PRICING_TIER], matchedBy: "free-tag", matchedModelID: modelID }
   }
 
-  // 3. 跨 provider 精确 id / tail 命中（优先非 :free 付费条目）
-  let exactPaid: PricedModelEntry | undefined
-  let exactFree: PricedModelEntry | undefined
-  for (const entry of catalog) {
-    const idLower = entry.id.toLowerCase()
-    const tailLower = stripOrgPrefix(entry.id).toLowerCase()
-    if (idLower !== queryLower && tailLower !== queryTailLower) continue
-    if (isExplicitlyFreeModel(entry.id)) {
-      exactFree ??= entry
-    } else if (!isZeroPricingTiers(entry.tiers)) {
-      exactPaid = entry
-      break
-    } else {
-      exactFree ??= entry
+  // 3. 跨 provider 精确匹配：先完整 id 命中，再回落 tail 命中（均优先非 :free 付费条目）
+  const pickExact = (matcher: (entry: PricedModelEntry) => boolean): PricedModelEntry | undefined => {
+    let exactPaid: PricedModelEntry | undefined
+    let exactFree: PricedModelEntry | undefined
+    for (const entry of catalog) {
+      if (!matcher(entry)) continue
+      if (isExplicitlyFreeModel(entry.id)) {
+        exactFree ??= entry
+      } else if (!isZeroPricingTiers(entry.tiers)) {
+        exactPaid = entry
+        break
+      } else {
+        exactFree ??= entry
+      }
     }
+    if (exactPaid !== undefined) return exactPaid
+    if (exactFree !== undefined && !isExplicitlyFreeModel(exactFree.id)) return exactFree
+    return undefined
   }
-  if (exactPaid !== undefined) {
-    return { tiers: exactPaid.tiers, matchedBy: "exact", matchedModelID: exactPaid.id }
+
+  const fullExact = pickExact((entry) => entry.id.toLowerCase() === queryLower)
+  if (fullExact !== undefined) {
+    return { tiers: fullExact.tiers, matchedBy: "exact", matchedModelID: fullExact.id }
   }
-  if (exactFree !== undefined && !isExplicitlyFreeModel(exactFree.id)) {
-    return { tiers: exactFree.tiers, matchedBy: "exact", matchedModelID: exactFree.id }
+  const tailExact = pickExact((entry) => stripOrgPrefix(entry.id).toLowerCase() === queryTailLower)
+  if (tailExact !== undefined) {
+    return { tiers: tailExact.tiers, matchedBy: "exact", matchedModelID: tailExact.id }
   }
 
   // 4. 模糊匹配（跳过显式 :free 目录条目，优先匹配非免费价格条目）
@@ -338,11 +386,25 @@ export function calculateCostFromPricing(
   tiers: readonly ModelPricingTier[],
 ): number {
   if (tiers.length === 0) return 0
+  const input = nonNegativeFinite(usage.input) ?? 0
+  const output = nonNegativeFinite(usage.output) ?? 0
+  const reasoning = nonNegativeFinite(usage.reasoning) ?? 0
+  const cacheRead = nonNegativeFinite(usage.cacheRead) ?? 0
+  const cacheWrite = nonNegativeFinite(usage.cacheWrite) ?? 0
   const steps = typeof usage.steps === "number" && Number.isFinite(usage.steps) && usage.steps > 1 ? usage.steps : 1
-  const contextTokens = (usage.input + usage.cacheRead + usage.cacheWrite) / steps
-  const tiered = tiers
-    .filter((t) => t.contextSize !== undefined)
-    .sort((a, b) => (a.contextSize ?? 0) - (b.contextSize ?? 0))
+  const contextTokens = (input + cacheRead + cacheWrite) / steps
+
+  // 对重复 contextSize 档位按首次出现去重，保证纯阶梯与基础+阶梯两分支规则一致
+  const seenContextSizes = new Set<number>()
+  const tiered: ModelPricingTier[] = []
+  for (const tier of tiers) {
+    if (tier.contextSize === undefined) continue
+    if (seenContextSizes.has(tier.contextSize)) continue
+    seenContextSizes.add(tier.contextSize)
+    tiered.push(tier)
+  }
+  tiered.sort((a, b) => (a.contextSize ?? 0) - (b.contextSize ?? 0))
+
   const untiered = tiers.find((t) => t.contextSize === undefined)
   let selected: ModelPricingTier | undefined
   if (untiered !== undefined && tiered.length > 0) {
@@ -358,10 +420,10 @@ export function calculateCostFromPricing(
   if (selected === undefined) return 0
 
   const usd =
-    (usage.input * selected.input +
-      (usage.output + usage.reasoning) * selected.output +
-      usage.cacheRead * selected.cacheRead +
-      usage.cacheWrite * selected.cacheWrite) /
+    (input * selected.input +
+      (output + reasoning) * selected.output +
+      cacheRead * selected.cacheRead +
+      cacheWrite * selected.cacheWrite) /
     1_000_000
   return Number.isFinite(usd) && usd > 0 ? usd : 0
 }

@@ -162,13 +162,6 @@ export default Plugin.define({
     sessionPrunerRunNow = () => sessionPruner.runNow()
     sessionPrunerNextRunAt = () => sessionPruner.nextRunAt()
 
-    // 提交共作者署名：自动识别当前模型与派出的子代理，在 OpenCode 执行 git commit 时注入 trailer。
-    const commitAttribution = await createCommitAttribution({
-      ctx,
-      readSettings: async () => commitAttributionSettingsFor(await loadSettings(ctx)),
-      readLang: async () => (await loadSettings(ctx)).lang,
-    })
-
     // 子代理模型白名单守卫：默认关闭；开启后在 prompt 边界按需追加尾部策略声明，并在 execute.before 硬校验 subagent 模型。
     const subagentModelGuard = createSubagentModelGuard({
       ctx,
@@ -183,7 +176,7 @@ export default Plugin.define({
     })
 
     // 系统通知可能跑十几秒（PowerShell 探测）；必须在后台发，不能阻塞工具执行与事件分发。
-    // 子代理模型守卫必须 await：抛错会由 SDK 包装为 Tool.Error 拒绝本次 subagent 调用。
+    // 子代理模型守卫必须 await 且早于 commitAttribution 注册：抛错拒绝非法 subagent 时不留幽灵派发记录。
     const toolBefore = await ctx.tool.hook("execute.before", async (input) => {
       void notifier
         .handleToolBefore({ tool: input.tool, sessionID: input.sessionID })
@@ -193,6 +186,13 @@ export default Plugin.define({
         sessionID: input.sessionID,
         input: input.input,
       })
+    })
+
+    // 提交共作者署名：自动识别当前模型与派出的子代理，在 OpenCode 执行 git commit 时注入 trailer。
+    const commitAttribution = await createCommitAttribution({
+      ctx,
+      readSettings: async () => commitAttributionSettingsFor(await loadSettings(ctx)),
+      readLang: async () => (await loadSettings(ctx)).lang,
     })
     const deletedSessions = new BoundedSet<string>(1_024)
     const toolAfter = await ctx.tool.hook("execute.after", async (input) => {
@@ -316,6 +316,7 @@ export default Plugin.define({
           return
         }
         if (event.type === "session.archived") {
+          commitAttribution.forget(sessionID)
           subagentCache.invalidateAll()
           const rawParent = readEventData(event)?.["parentID"]
           const parentID =
@@ -363,6 +364,7 @@ export default Plugin.define({
           childModelNotified.delete(sessionID)
           roles.forget(sessionID)
           subagentModelGuard.forget(sessionID)
+          commitAttribution.forget(sessionID)
           timePulse.forget(sessionID)
           traceRecorder.forget(sessionID)
           forgetSessionOwnership(ctx, sessionID)

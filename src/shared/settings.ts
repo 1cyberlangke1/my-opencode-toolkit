@@ -276,8 +276,8 @@ export function normalizeSettings(raw: unknown): Settings {
         commitAttribution["includeSwitchedModels"],
         d.commitAttribution.includeSwitchedModels,
       ),
-      mainTemplate: readNonEmptyString(commitAttribution["mainTemplate"], d.commitAttribution.mainTemplate),
-      subagentTemplate: readNonEmptyString(commitAttribution["subagentTemplate"], d.commitAttribution.subagentTemplate),
+      mainTemplate: readCoauthorTemplate(commitAttribution["mainTemplate"], d.commitAttribution.mainTemplate),
+      subagentTemplate: readCoauthorTemplate(commitAttribution["subagentTemplate"], d.commitAttribution.subagentTemplate),
       showTokenUsage: readBoolean(commitAttribution["showTokenUsage"], d.commitAttribution.showTokenUsage),
       showCost: readBoolean(commitAttribution["showCost"], d.commitAttribution.showCost),
       costCurrency: readCurrencyCode(commitAttribution["costCurrency"], d.commitAttribution.costCurrency),
@@ -384,14 +384,14 @@ function readString(value: unknown, fallback: string): string {
 }
 
 /**
- * 输入：任意值 + 默认字符串。
- * 输出：去除首尾空白后的非空字符串；非字符串或空白回退默认值。
- * 预期：模板等不允许为空的字段使用；空字符串不视为合法覆盖。
+ * 输入：任意值 + 默认 co-author 模板字符串。
+ * 输出：去除首尾空白后的合法模板；非字符串、纯空白或清洗控制字符/`<>`后为空则回退默认值。
  */
-function readNonEmptyString(value: unknown, fallback: string): string {
+function readCoauthorTemplate(value: unknown, fallback: string): string {
   if (typeof value !== "string") return fallback
   const trimmed = value.trim()
-  return trimmed.length > 0 ? trimmed : fallback
+  const sanitized = trimmed.replace(/[\p{Cc}\u2028\u2029<>]+/gu, " ").trim()
+  return sanitized.length > 0 ? trimmed : fallback
 }
 
 /**
