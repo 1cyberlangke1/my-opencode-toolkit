@@ -168,6 +168,27 @@ describe("filterVisibleQuotaPlans", () => {
     expect(visible.map((p) => p.id)).toEqual(["anthropic-oauth"])
   })
 
+  it("plan-only 模式：仅运行中子代理（outcome === undefined）计入活跃模型，已结束子代理不再触发配额显示", () => {
+    const runningSubagent = filterVisibleQuotaPlans({
+      plans: [goPlan, claudePlan],
+      settings: { displayMode: "plan-only", disabledPlans: [] },
+      activeModel: { providerID: "magpie", modelID: "workbuddy-ai/deepseek-v4.1-flash" },
+      subagents: [{ providerID: "opencode-go", modelID: "kimi-k3" }],
+    })
+    expect(runningSubagent.map((p) => p.id)).toEqual(["opencode-go"])
+
+    const finishedSubagent = filterVisibleQuotaPlans({
+      plans: [goPlan, claudePlan],
+      settings: { displayMode: "plan-only", disabledPlans: [] },
+      activeModel: { providerID: "magpie", modelID: "workbuddy-ai/deepseek-v4.1-flash" },
+      subagents: [
+        { providerID: "opencode-go", modelID: "kimi-k3", outcome: "succeeded" },
+        { providerID: "anthropic", modelID: "claude-sonnet-4", outcome: "failed" },
+      ],
+    })
+    expect(finishedSubagent).toEqual([])
+  })
+
   it("plan-only 模式：主会话未用套餐模型，但有存活子代理调用套餐模型时显示；子代理全部清理后立即隐藏", () => {
     const withSubagent = filterVisibleQuotaPlans({
       plans: [goPlan, claudePlan],

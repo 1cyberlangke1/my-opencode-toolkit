@@ -219,12 +219,12 @@ export function mergeQuotaPlans(
 }
 
 /**
- * 输入：当前会话模型 + 存活子代理列表（已排除被删除/归档的子代理）。
- * 输出：去重后的活跃模型引用集合。
+ * 输入：当前会话模型 + 子代理列表（已排除被删除/归档的子代理）。
+ * 输出：去重后的活跃模型引用集合（仅包含主会话与运行中子代理，已结束子代理不计入）。
  */
 export function collectActiveModelRefs(
   activeModel: ActiveModelRef | undefined,
-  subagents: readonly { readonly providerID?: string; readonly modelID?: string }[],
+  subagents: readonly { readonly providerID?: string; readonly modelID?: string; readonly outcome?: string }[],
 ): readonly ActiveModelRef[] {
   const seen = new Set<string>()
   const refs: ActiveModelRef[] = []
@@ -240,6 +240,7 @@ export function collectActiveModelRefs(
 
   if (activeModel !== undefined) push(activeModel.providerID, activeModel.modelID)
   for (const subagent of subagents) {
+    if (subagent.outcome !== undefined) continue
     push(subagent.providerID, subagent.modelID)
   }
   return refs
@@ -277,13 +278,13 @@ export function planMatchesActiveModels(
  *   - `off`：始终返回空；
  *   - `disabledPlans` 中的套餐一律过滤；
  *   - `always`：返回所有未禁用的已登录套餐；
- *   - `plan-only`（默认）：仅返回主会话或存活子代理命中该套餐模型的项；子代理全部清理后自动消失。
+ *   - `plan-only`（默认）：仅返回主会话或运行中子代理命中该套餐模型的项；子代理结束后立即隐藏。
  */
 export function filterVisibleQuotaPlans(input: {
   readonly plans: readonly QuotaPlanSnapshot[]
   readonly settings: QuotaSettings
   readonly activeModel?: ActiveModelRef
-  readonly subagents: readonly { readonly providerID?: string; readonly modelID?: string }[]
+  readonly subagents: readonly { readonly providerID?: string; readonly modelID?: string; readonly outcome?: string }[]
 }): readonly QuotaPlanSnapshot[] {
   if (input.settings.displayMode === "off") return []
   const disabled = new Set(input.settings.disabledPlans.map((id) => id.trim().toLowerCase()))
