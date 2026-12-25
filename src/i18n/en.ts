@@ -80,6 +80,7 @@ export const en: Messages = {
     subagentModelGuardEffortPartial: (selected, total) => `effort:${String(selected)}/${String(total)}`,
     subagentModelGuardEffortNone: (total) => `effort:0/${String(total)}`,
     subagentModelGuardPruneBtn: (count) => `Prune unavailable (${String(count)})`,
+    subagentModelGuardAutoPruned: (count) => `Auto-removed ${String(count)} unavailable models`,
     subagentModelGuardSavedWhileOff: "Allowlist saved; enable Subagent model allowlist above to enforce",
     time: "Time awareness",
     timeMode: "Trigger mode",

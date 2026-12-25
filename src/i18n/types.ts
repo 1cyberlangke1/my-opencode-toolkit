@@ -86,6 +86,7 @@ export type Messages = {
     readonly subagentModelGuardEffortPartial: (selected: number, total: number) => string
     readonly subagentModelGuardEffortNone: (total: number) => string
     readonly subagentModelGuardPruneBtn: (count: number) => string
+    readonly subagentModelGuardAutoPruned: (count: number) => string
     readonly subagentModelGuardSavedWhileOff: string
     /** 时间感知子菜单。 */
     readonly time: string

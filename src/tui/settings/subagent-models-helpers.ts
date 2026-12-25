@@ -9,6 +9,7 @@
  *   - 反选支持普通模型与带思考强度模型（含部分选中时的变体反选）。
  */
 
+import { buildAvailableBaseSet, pruneAllowedModelsByBaseSet } from "../../shared/model-availability.ts"
 import type { AvailableModelInfo } from "../../shared/rpc.ts"
 
 export type SubagentModelPickerItem = {
@@ -90,6 +91,22 @@ export function getModelSelectionState(
   if (matched.length === 0) return { status: "none", selectedVariants: [] }
   if (matched.length === variants.length) return { status: "all", selectedVariants: matched }
   return { status: "partial", selectedVariants: matched }
+}
+
+/**
+ * 输入：已保存白名单与当前可用模型信息列表。
+ * 输出：保留仍可用条目后的 effective 与被剔除的 pruned 列表。
+ * 预期：与子代理模型守卫运行时共用同一套基础引用匹配；可用列表为空时原样返回，避免误删。
+ */
+export function pruneUnavailableSelectedModels(
+  selected: readonly string[],
+  availableModels: readonly AvailableModelInfo[],
+): {
+  readonly effective: readonly string[]
+  readonly pruned: readonly string[]
+} {
+  const baseSet = buildAvailableBaseSet(availableModels.map((model) => `${model.providerID}/${model.id}`))
+  return pruneAllowedModelsByBaseSet(selected, baseSet)
 }
 
 /**

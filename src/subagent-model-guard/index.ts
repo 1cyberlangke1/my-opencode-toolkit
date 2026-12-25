@@ -1,5 +1,6 @@
 import type { Plugin } from "@opencode/plugin"
 
+import { buildAvailableBaseSet, pruneAllowedModelsByBaseSet } from "../shared/model-availability.ts"
 import { setBounded } from "../shared/bounded.ts"
 import { asRecord, firstNonEmptyString, formatModelRef } from "../shared/json.ts"
 import { ownsSession } from "../shared/session.ts"
@@ -70,39 +71,6 @@ export function isModelAllowed(candidate: string, allowedModels: readonly string
     if (!allowed.includes("#") && allowed === base) return true
   }
   return false
-}
-
-function toAvailableBaseSet(refs: readonly string[] | undefined): ReadonlySet<string> | undefined {
-  if (refs === undefined || refs.length === 0) return undefined
-  const set = new Set<string>()
-  for (const ref of refs) {
-    const base = stripModelVariant(ref.trim()).toLowerCase()
-    if (base.length > 0) set.add(base)
-  }
-  return set.size > 0 ? set : undefined
-}
-
-function pruneWithBaseSet(
-  allowedModels: readonly string[],
-  availableBaseSet: ReadonlySet<string> | undefined,
-): {
-  readonly effective: readonly string[]
-  readonly pruned: readonly string[]
-} {
-  if (availableBaseSet === undefined || availableBaseSet.size === 0) {
-    return { effective: [...allowedModels], pruned: [] }
-  }
-  const effective: string[] = []
-  const pruned: string[] = []
-  for (const entry of allowedModels) {
-    const base = stripModelVariant(entry.trim()).toLowerCase()
-    if (base.length > 0 && availableBaseSet.has(base)) {
-      effective.push(entry)
-    } else {
-      pruned.push(entry)
-    }
-  }
-  return { effective, pruned }
 }
 
 /**
@@ -365,7 +333,7 @@ export function createSubagentModelGuard(deps: {
       return availableCache.baseSet
     }
     const epoch = cacheEpoch
-    const baseSet = toAvailableBaseSet(await getAvailableModelRefs())
+    const baseSet = buildAvailableBaseSet(await getAvailableModelRefs())
     if (baseSet !== undefined && epoch === cacheEpoch) {
       lastKnownBaseSet = baseSet
       if (ttlMs > 0) {
@@ -382,7 +350,7 @@ export function createSubagentModelGuard(deps: {
       return { effective: [...settings.allowedModels], pruned: [] }
     }
     const baseSet = await getAvailableBaseSet()
-    return pruneWithBaseSet(settings.allowedModels, baseSet)
+    return pruneAllowedModelsByBaseSet(settings.allowedModels, baseSet)
   }
 
   const sendNotice = async (

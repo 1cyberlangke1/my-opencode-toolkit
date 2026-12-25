@@ -80,6 +80,7 @@ export const zh: Messages = {
     subagentModelGuardEffortPartial: (selected, total) => `思考:${String(selected)}/${String(total)}`,
     subagentModelGuardEffortNone: (total) => `思考:0/${String(total)}`,
     subagentModelGuardPruneBtn: (count) => `清理不可用 (${String(count)})`,
+    subagentModelGuardAutoPruned: (count) => `已自动移除 ${String(count)} 个不可用模型`,
     subagentModelGuardSavedWhileOff: "白名单已保存；打开「子代理模型白名单」开关后生效",
     time: "时间感知",
     timeMode: "触发模式",

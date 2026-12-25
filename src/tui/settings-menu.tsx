@@ -29,6 +29,7 @@ import {
   type UnifiedSelectOption,
 } from "./settings/sub-dialogs.tsx"
 import { showSubagentModelsDialog } from "./settings/subagent-models-dialog.tsx"
+import { pruneUnavailableSelectedModels } from "./settings/subagent-models-helpers.ts"
 import { buildSettingsTabs, parseRuleKeywords } from "./settings/tabs.ts"
 import { SettingsPanel } from "./settings/ui-kit.tsx"
 import { createUpdateMenu, type UpdateDeps } from "./update-menu.tsx"
@@ -250,10 +251,27 @@ export function createSettingsMenu(deps: SettingsMenuDeps): {
         toast(text.menu.subagentModelGuardLoadFailed)
       }
       if (isPanelClosed()) return
+      const current = settings()
+      const guard = current.subagentModelGuard
+      let selected = guard.allowedModels
+      // 开启「自动移除不可用模型」时，打开选择器前先清理并持久化已保存的不可用条目，避免还要手动点「清理不可用」。
+      // 可用模型列表为空（读取失败或提供商未就绪）时 pruneUnavailableSelectedModels 原样返回，不会误删。
+      if (guard.pruneUnavailableModels) {
+        const { effective, pruned } = pruneUnavailableSelectedModels(guard.allowedModels, availableModels)
+        if (pruned.length > 0) {
+          selected = effective
+          await update({
+            ...current,
+            subagentModelGuard: { ...guard, allowedModels: [...effective] },
+          })
+          toast(text.menu.subagentModelGuardAutoPruned(pruned.length), "success")
+        }
+      }
+      if (isPanelClosed()) return
       const next = await showSubagentModelsDialog(context, {
         copy: text,
         availableModels,
-        selected: settings().subagentModelGuard.allowedModels,
+        selected,
       })
       if (next !== undefined) {
         const current = settings()

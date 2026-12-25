@@ -15,6 +15,7 @@ import {
   toggleModelVariant,
   toggleSelectedModel,
 } from "../src/tui/settings/subagent-models-dialog.tsx"
+import { pruneUnavailableSelectedModels } from "../src/tui/settings/subagent-models-helpers.ts"
 import { buildSettingsTabs } from "../src/tui/settings/tabs.ts"
 import { displayWidth } from "../src/tui/settings/ui-kit.tsx"
 
@@ -126,6 +127,26 @@ describe("subagent-models-dialog helpers & settings tab wiring", () => {
       { ref: "legacy/old-model", detail: "当前不可用", unavailable: true },
       { ref: "google/gemini-2.5-flash", detail: "" },
     ])
+  })
+
+  test("prunes unavailable saved models while keeping available variants and skipping empty lists", () => {
+    const models = [
+      { providerID: "openai", id: "gpt-5.4", name: "GPT-5.4" },
+      { providerID: "google", id: "gemini-2.5-flash", name: "Gemini Flash" },
+    ]
+    const result = pruneUnavailableSelectedModels(
+      ["openai/gpt-5.4#high", "OpenAI/GPT-5.4-Mini", "legacy/old-model", "  "],
+      models,
+    )
+    expect(result).toEqual({
+      effective: ["openai/gpt-5.4#high"],
+      pruned: ["OpenAI/GPT-5.4-Mini", "legacy/old-model", "  "],
+    })
+    // 可用模型列表为空时原样返回，避免提供商未就绪时误删整个白名单
+    expect(pruneUnavailableSelectedModels(["legacy/old-model"], [])).toEqual({
+      effective: ["legacy/old-model"],
+      pruned: [],
+    })
   })
 
   test("toggles individual and filtered model selections case-insensitively", () => {
