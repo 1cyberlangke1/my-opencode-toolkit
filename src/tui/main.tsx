@@ -29,11 +29,10 @@ export type { SidebarSection }
 
 /** 输入：TUI 上下文；输出：插件配置层路径（全局在前，项目远→近）。 */
 async function configFileLayers(context: Context): Promise<string[]> {
-  const directory = context.location?.directory
+  const opts = rpcOptions(context)
+  const directory = opts.location?.directory
   try {
-    const entries = await context.client.config.get(
-      directory === undefined ? undefined : { location: { directory } },
-    )
+    const entries = await context.client.config.get(opts.location === undefined ? undefined : opts)
     const project = entries
       .filter((entry) => entry.type === "directory")
       .map((entry) => entry.path)
@@ -254,12 +253,21 @@ export default Plugin.define({
           slash: { name: RULES_SLASH_NAME },
           palette: true,
           run() {
+            const activeRulesOptions = (): ReturnType<typeof rpcOptions> => {
+              try {
+                const route = context.ui.router.current()
+                if (route.type === "session") return rpcOptions(context, route.sessionID)
+              } catch {
+                // 最小化测试 mock 可能未提供 ui.router；安全回退窗口 location。
+              }
+              return callOptions()
+            }
             void openRulesDialog({
               context,
               copy,
               locale: () => ((localeOf(settings().lang) ?? detectLocale()).toLowerCase().startsWith("zh") ? "zh" : "en"),
-              loadRules: () => rpc.rulesList({}, callOptions()),
-              saveRule: (path, content) => rpc.ruleSave({ path, content }, callOptions()),
+              loadRules: () => rpc.rulesList({}, activeRulesOptions()),
+              saveRule: (path, content) => rpc.ruleSave({ path, content }, activeRulesOptions()),
               openExternal: (path) =>
                 rpc.ruleOpenExternal(
                   {
@@ -268,7 +276,7 @@ export default Plugin.define({
                       ? { editorCommand: settings().editor.command }
                       : {}),
                   },
-                  callOptions(),
+                  activeRulesOptions(),
                 ),
             })
           },

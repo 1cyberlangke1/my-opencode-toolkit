@@ -3,6 +3,7 @@ import type { Plugin } from "@opencode/plugin"
 import { buildAvailableBaseSet, pruneAllowedModelsByBaseSet } from "../shared/model-availability.ts"
 import { setBounded } from "../shared/bounded.ts"
 import { asRecord, firstNonEmptyString, formatModelRef } from "../shared/json.ts"
+import { runSerial } from "../shared/serial.ts"
 import { ownsSession } from "../shared/session.ts"
 import type { SessionRoles } from "../shared/session-role.ts"
 import type { SubagentModelGuardSettings } from "../shared/settings.ts"
@@ -14,8 +15,8 @@ const DEFAULT_AVAILABLE_MODELS_TTL_MS = 10_000
 
 /** 子代理模型守卫句柄。 */
 export type SubagentModelGuardHandle = {
-  /** 在主会话 prompt 边界按需追加一条允许模型声明（仅首次或白名单变更时追加，不改写前缀缓存）。 */
-  readonly triggerPrompt: (sessionID: string) => Promise<void>
+  /** 在主会话 prompt 或压缩结束边界按需追加一条允许模型声明（仅首次或白名单变更时追加，不改写前缀缓存）。 */
+  readonly triggerPrompt: (sessionID: string, options?: { readonly reset?: boolean }) => Promise<void>
   /** 在 `execute.before` 钩子中拦截违规的 `subagent` 模型调用，抛错并附带白名单列表。 */
   readonly handleToolBefore: (event: {
     readonly tool: string
@@ -322,6 +323,7 @@ export function createSubagentModelGuard(deps: {
   const ttlMs = deps.availableModelsTtlMs ?? DEFAULT_AVAILABLE_MODELS_TTL_MS
   const lastNotified = new Map<string, SessionPolicyState>()
   const hydratedSessions = new Set<string>()
+  const promptChains = new Map<string, Promise<unknown>>()
   let availableCache: AvailableModelsCacheEntry | undefined
   let lastKnownBaseSet: ReadonlySet<string> | undefined
   let cacheEpoch = 0
@@ -386,49 +388,54 @@ export function createSubagentModelGuard(deps: {
     return restored
   }
 
-  const triggerPrompt = async (sessionID: string): Promise<void> => {
-    const settings = await readSettings()
-    const isGuardActive = settings.enabled && settings.allowedModels.length > 0
+  const triggerPrompt = (sessionID: string, options?: { readonly reset?: boolean }): Promise<void> =>
+    runSerial(promptChains, sessionID, async () => {
+      if (options?.reset === true) {
+        lastNotified.delete(sessionID)
+        hydratedSessions.add(sessionID)
+      }
+      const settings = await readSettings()
+      const isGuardActive = settings.enabled && settings.allowedModels.length > 0
 
-    if (!isGuardActive && !lastNotified.has(sessionID) && hydratedSessions.has(sessionID)) return
-    if (await roles.isSubagent(sessionID)) return
-    if (!(await ownsSession(ctx, sessionID))) return
+      if (!isGuardActive && !lastNotified.has(sessionID) && hydratedSessions.has(sessionID)) return
+      if (await roles.isSubagent(sessionID)) return
+      if (!(await ownsSession(ctx, sessionID))) return
 
-    const previous = await ensureHydrated(sessionID)
+      const previous = await ensureHydrated(sessionID)
 
-    if (!isGuardActive) {
-      if (previous === undefined) return
+      if (!isGuardActive) {
+        if (previous === undefined) return
+        if (
+          await sendNotice(sessionID, formatPolicyDisabledNotice(previous.allowedModels), {
+            subagentModelGuardDisabled: true,
+          })
+        ) {
+          lastNotified.delete(sessionID)
+        }
+        return
+      }
+
+      const { effective, pruned } = await resolveEffective(settings)
+      const hash = hashAllowedModels(effective)
+      if (previous?.hash === hash) return
+
+      const isUpdate = previous !== undefined
+      const diff = isUpdate ? diffModelLists(previous.allowedModels, effective) : { added: [], removed: [] }
+      const text = formatAllowedModelsNotice(effective, isUpdate, {
+        added: diff.added,
+        removed: diff.removed,
+        removedUnavailable: pruned,
+      })
+
       if (
-        await sendNotice(sessionID, formatPolicyDisabledNotice(previous.allowedModels), {
-          subagentModelGuardDisabled: true,
+        await sendNotice(sessionID, text, {
+          subagentModelGuardHash: hash,
+          subagentModelGuardAllowed: [...effective],
         })
       ) {
-        lastNotified.delete(sessionID)
+        setBounded(lastNotified, sessionID, { allowedModels: effective, hash }, MAX_TRACKED_SESSIONS)
       }
-      return
-    }
-
-    const { effective, pruned } = await resolveEffective(settings)
-    const hash = hashAllowedModels(effective)
-    if (previous?.hash === hash) return
-
-    const isUpdate = previous !== undefined
-    const diff = isUpdate ? diffModelLists(previous.allowedModels, effective) : { added: [], removed: [] }
-    const text = formatAllowedModelsNotice(effective, isUpdate, {
-      added: diff.added,
-      removed: diff.removed,
-      removedUnavailable: pruned,
     })
-
-    if (
-      await sendNotice(sessionID, text, {
-        subagentModelGuardHash: hash,
-        subagentModelGuardAllowed: [...effective],
-      })
-    ) {
-      setBounded(lastNotified, sessionID, { allowedModels: effective, hash }, MAX_TRACKED_SESSIONS)
-    }
-  }
 
   const handleToolBefore = async (event: {
     readonly tool: string
@@ -495,6 +502,7 @@ export function createSubagentModelGuard(deps: {
       lastKnownBaseSet = undefined
       lastNotified.clear()
       hydratedSessions.clear()
+      promptChains.clear()
     },
   }
 }

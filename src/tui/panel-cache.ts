@@ -32,13 +32,15 @@ function toRpcLocation(
 }
 
 /**
- * 输入：TUI 上下文 + 可选会话 ID。
+ * 输入：TUI 上下文 + 零或多个候选会话 ID（按优先级从前到后查找）。
  * 输出：RPC 路由选项。
  * 预期：传了 sessionID 且本地会话元数据已知其 `location` 时，优先路由到会话所属 location（含 workspaceID），
- *       避免跨目录打开会话（如 `opencode -s <id>`）或切会话时误发到旧目录实例；未知时回退 `context.location`。
+ *       避免跨目录打开会话（如 `opencode -s <id>`）或切会话时误发到旧目录实例；
+ *       子代理自身未缓存时可顺延回退到父会话；都未知时回退 `context.location`。
  */
-export function panelRpcOptions(context: Context, sessionID?: string): RpcCallOptions {
-  if (sessionID !== undefined && sessionID.length > 0) {
+export function panelRpcOptions(context: Context, ...sessionIDs: readonly (string | undefined)[]): RpcCallOptions {
+  for (const sessionID of sessionIDs) {
+    if (sessionID === undefined || sessionID.length === 0) continue
     try {
       const session = (
         context.data as {

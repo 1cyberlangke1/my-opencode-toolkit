@@ -252,7 +252,8 @@ export async function registerToolkitRpc(args: ToolkitRpcArgs) {
     },
     subagentGet: async (input) => {
       const sessionID = readString(input, "sessionID")
-      if (sessionID.length === 0 || !(await ownsSession(ctx, sessionID))) return emptySubagentDetail()
+      // 只读拉取子代理详情（仅读 ctx.session.context，不写盘）：允许跨目录/非归属实例查看，避免展开返回全零。
+      if (sessionID.length === 0) return emptySubagentDetail()
       return buildSubagentDetail(ctx, sessionID)
     },
     providersGet: async () => providerService.getProviders(),

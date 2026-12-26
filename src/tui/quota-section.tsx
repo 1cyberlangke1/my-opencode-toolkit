@@ -39,12 +39,12 @@ export function readNativeUsagePlans(context: Context, now: number): readonly Qu
     const usage = (context.data as {
       readonly location?: {
         readonly usage?: {
-          readonly limits?: (location?: { readonly directory: string }) => NativeUsageLimitsLike | null | undefined
+          readonly limits?: (location?: { readonly directory: string; readonly workspaceID?: string }) => NativeUsageLimitsLike | null | undefined
         }
       }
     }).location?.usage
     if (usage?.limits === undefined) return []
-    const loc = context.location?.directory === undefined ? undefined : { directory: context.location.directory }
+    const loc = panelRpcOptions(context).location
     const raw = usage.limits(loc)
     return normalizeUsageLimitsToPlans(raw, now)
   } catch {
@@ -61,12 +61,12 @@ function triggerNativeUsageSync(context: Context): void {
     const usage = (context.data as {
       readonly location?: {
         readonly usage?: {
-          readonly sync?: (location?: { readonly directory: string }) => Promise<unknown>
+          readonly sync?: (location?: { readonly directory: string; readonly workspaceID?: string }) => Promise<unknown>
         }
       }
     }).location?.usage
     if (usage?.sync === undefined) return
-    const loc = context.location?.directory === undefined ? undefined : { directory: context.location.directory }
+    const loc = panelRpcOptions(context).location
     void usage.sync(loc).catch(() => undefined)
   } catch {
     // 宿主不支持或 mock 缺失时忽略

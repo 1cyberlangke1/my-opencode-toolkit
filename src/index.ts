@@ -298,8 +298,12 @@ export default Plugin.define({
           return
         }
         if (event.type === "session.compaction.ended") {
-          // 长会话压缩后历史里的尾部白名单声明可能被摘要合并，重置追踪状态让下一轮 prompt 自动补发且不改写前缀缓存。
-          subagentModelGuard.forget(sessionID)
+          const compactionStatus = readEventData(event)?.["status"]
+          if (compactionStatus === undefined || compactionStatus === "completed") {
+            // 长会话压缩后历史里的尾部白名单声明可能被摘要合并：
+            // 在压缩结束时直接重置并按 resume:false 补发策略声明，无需等用户再发新消息。
+            await subagentModelGuard.triggerPrompt(sessionID, { reset: true }).catch(() => undefined)
+          }
           await stats.recordCompaction(sessionID)
           panelEmitter.emit(sessionID)
           return

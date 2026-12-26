@@ -29,7 +29,7 @@ import { truncateDisplayWidth } from "../shared/display-width.ts"
 import { formatTokens } from "../shared/format.ts"
 import type { PanelData } from "../shared/rpc.ts"
 import type { Settings } from "../shared/settings.ts"
-import { useOrCreateTuiRuntime, type TuiRuntime } from "./panel-cache.ts"
+import { panelRpcOptions, useOrCreateTuiRuntime, type TuiRuntime } from "./panel-cache.ts"
 
 type Theme = Context["theme"]
 type BillingCopy = Messages["billing"]
@@ -158,7 +158,7 @@ function useBillingGuard(props: BillingGuardProps): {
             }
           }
         }
-      ).location?.model?.list?.(props.context.location)
+      ).location?.model?.list?.(panelRpcOptions(props.context, props.sessionID).location ?? props.context.location)
       const matched = models?.find((item) => item.providerID === current.providerID && item.id === current.modelID)
       if (typeof matched?.name === "string" && matched.name.length > 0) name = matched.name
     } catch {
