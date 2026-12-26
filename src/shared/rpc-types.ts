@@ -135,7 +135,7 @@ export type AvailableModelInfo = {
 
 /** RPC 调用选项：`location` 决定请求路由到哪个 location 实例。 */
 export type RpcCallOptions = {
-  readonly location?: { readonly directory: string }
+  readonly location?: { readonly directory: string; readonly workspaceID?: string }
 }
 
 /** TUI 侧对 ToolkitRpc 的类型化视图。 */

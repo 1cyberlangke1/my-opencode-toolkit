@@ -20,7 +20,9 @@ import { ownsSession } from "./shared/session.ts"
 import { MS_PER_DAY } from "./shared/timer.ts"
 import type { TraceRecorder } from "./trace/index.ts"
 import type { StatsTracker } from "./stats-tracker.ts"
+import { loadStats } from "./stats-store.ts"
 import {
+  buildStats,
   buildSubagentDetail,
   emptyStats,
   emptySubagentDetail,
@@ -201,13 +203,20 @@ export async function registerToolkitRpc(args: ToolkitRpcArgs) {
     panelGet: async (input) => {
       const sessionID = readString(input, "sessionID")
 
-      // RPC 可能被任意实例接收；不属于本实例的会话读不到数据，直接返回空面板。
+      // RPC 可能被任意实例接收；不属于本实例的会话不读写本实例内存/调度状态，
+      // 但 storage 跨实例共享：只读回查持久化统计（或只读从历史重建且不落盘），
+      // 避免多会话/跨目录查看时底栏误显示 0。
       if (sessionID.length > 0 && !(await ownsSession(ctx, sessionID))) {
+        const [storedStats, subagents] = await Promise.all([
+          loadStats(ctx.storage, sessionID).catch(() => null),
+          subagentCache.list(sessionID),
+        ])
+        const statsValue = storedStats ?? (await buildStats(ctx, sessionID)) ?? emptyStats()
         return {
           loops: [],
           jobs: [],
-          stats: { ...emptySubagentDetail(), subagents: 0, lastTool: null },
-          subagents: [],
+          stats: panelStats(statsValue, subagents.length),
+          subagents,
         }
       }
 

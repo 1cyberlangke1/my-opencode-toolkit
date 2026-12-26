@@ -241,7 +241,7 @@ export default Plugin.define({
               loadTrace: async () => {
                 const route = context.ui.router.current()
                 if (route.type !== "session") return undefined
-                return rpc.contextTraceGet({ sessionID: route.sessionID }, callOptions())
+                return rpc.contextTraceGet({ sessionID: route.sessionID }, rpcOptions(context, route.sessionID))
               },
             })
           },

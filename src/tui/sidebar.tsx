@@ -150,7 +150,7 @@ export function Sidebar(props: {
     if (!wasOpen && shouldFetchSubagentDetail(existingDetail)) {
       setDetails((current) => ({ ...current, [subagent.id]: "loading" }))
       void rpc
-        .subagentGet({ sessionID: subagent.id }, rpcOptions(props.context))
+        .subagentGet({ sessionID: subagent.id }, rpcOptions(props.context, subagent.id))
         .then((detail) => {
           if (!disposed) setDetails((current) => ({ ...current, [subagent.id]: detail }))
         })

@@ -570,7 +570,8 @@ describe("panelGet 统计首次重建", () => {
       })
 
       const panel = await harness.panelGet({ sessionID })
-      expect(panel.stats.steps).toBe(0)
+      // 非归属实例允许只读回查共享 storage 的持久化统计，避免多会话/跨目录查看时底栏误显示 0。
+      expect(panel.stats.steps).toBe(1)
 
       await harness.toolAfter({ tool: "read", sessionID })
       await harness.push({

@@ -23,13 +23,28 @@ export type SessionIdentity = {
   readonly workspaceID?: string | undefined
 }
 
+/** 输入：目录字符串；输出：归一化后的目录路径（统一斜杠、去尾斜杠、Windows 盘符大小写归一）。 */
+function normalizeLocationDirectory(directory: string): string {
+  const slashed = directory.replaceAll("\\", "/")
+  const trimmed =
+    slashed.length > 1 && !/^[a-zA-Z]:\/$/.test(slashed) ? slashed.replace(/\/+$/, "") : slashed
+  if (/^[a-zA-Z]:(?:\/|$)/.test(trimmed)) {
+    return `${trimmed.slice(0, 1).toLowerCase()}${trimmed.slice(1)}`
+  }
+  return trimmed
+}
+
 /**
  * 输入：两个 location。
  * 输出：是否严格同一 location。
  * 预期：目录和 workspaceID 都要一致；两者都缺省 workspaceID 才算相同。
+ *       兼容 Windows 路径分隔符（`/` vs `\\`）、尾斜杠与盘符大小写差异。
  */
 export function sameLocation(a: SessionIdentity, b: SessionIdentity): boolean {
-  return a.directory === b.directory && a.workspaceID === b.workspaceID
+  return (
+    normalizeLocationDirectory(a.directory) === normalizeLocationDirectory(b.directory) &&
+    a.workspaceID === b.workspaceID
+  )
 }
 
 /** 输入：任意异常；输出：是否是结构化的会话不存在。预期：不靠错误文案匹配。 */

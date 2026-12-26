@@ -3,7 +3,7 @@ import { createSignal, onCleanup, type Accessor } from "solid-js"
 
 import { resolveMessages } from "../i18n/index.ts"
 import { readEventData, readEventSessionID } from "../shared/events.ts"
-import { toolkitRpc, type PanelData, type ToolkitRpcClient } from "../shared/rpc.ts"
+import { toolkitRpc, type PanelData, type RpcCallOptions, type ToolkitRpcClient } from "../shared/rpc.ts"
 import { unrefTimer } from "../shared/timer.ts"
 
 /** 面板请求合并窗口：同一会话的重复刷新只发一次 RPC。 */
@@ -15,11 +15,46 @@ export const PANEL_CACHE_MAX_ENTRIES = 32
 /** 事件到刷新之间的合并窗口；连续 step 事件只刷新一次。 */
 const REFRESH_DEBOUNCE_MS = 50
 
-/** 输入：TUI 上下文；输出：RPC 路由选项。 */
-export function panelRpcOptions(context: Context): { readonly location?: { readonly directory: string } } {
-  return context.location?.directory === undefined
-    ? {}
-    : { location: { directory: context.location.directory } }
+/** 输入：原始 location 对象；输出：标准化后的 RPC location 选项。 */
+function toRpcLocation(
+  raw: unknown,
+): { readonly directory: string; readonly workspaceID?: string } | undefined {
+  if (typeof raw !== "object" || raw === null) return undefined
+  const record = raw as { readonly directory?: unknown; readonly workspaceID?: unknown }
+  if (typeof record.directory !== "string" || record.directory.length === 0) return undefined
+  const workspaceID =
+    typeof record.workspaceID === "string" && record.workspaceID.length > 0
+      ? record.workspaceID
+      : undefined
+  return workspaceID === undefined
+    ? { directory: record.directory }
+    : { directory: record.directory, workspaceID }
+}
+
+/**
+ * 输入：TUI 上下文 + 可选会话 ID。
+ * 输出：RPC 路由选项。
+ * 预期：传了 sessionID 且本地会话元数据已知其 `location` 时，优先路由到会话所属 location（含 workspaceID），
+ *       避免跨目录打开会话（如 `opencode -s <id>`）或切会话时误发到旧目录实例；未知时回退 `context.location`。
+ */
+export function panelRpcOptions(context: Context, sessionID?: string): RpcCallOptions {
+  if (sessionID !== undefined && sessionID.length > 0) {
+    try {
+      const session = (
+        context.data as {
+          readonly session?: {
+            readonly get?: (id: string) => { readonly location?: unknown } | undefined
+          }
+        } | undefined
+      )?.session?.get?.(sessionID)
+      const sessionLocation = toRpcLocation(session?.location)
+      if (sessionLocation !== undefined) return { location: sessionLocation }
+    } catch {
+      // 测试替身或未初始化数据层可能缺少 data.session.get；安全回退到 context.location。
+    }
+  }
+  const fallback = toRpcLocation(context.location)
+  return fallback === undefined ? {} : { location: fallback }
 }
 
 /** 输入：类型化 RPC 客户端；输出：带短缓存的面板读取函数（支持 force 强制绕过缓存）。 */
@@ -30,7 +65,8 @@ export function createPanelReader(
 
   return (context, sessionID, options) => {
     // 四个分区加底栏都会刷新；同一个 tick 内的请求必须合并，否则一次事件打五份 panelGet。
-    const key = `${context.location?.directory ?? ""}\n${sessionID}`
+    const rpcOpts = panelRpcOptions(context, sessionID)
+    const key = `${rpcOpts.location?.directory ?? ""}\n${rpcOpts.location?.workspaceID ?? ""}\n${sessionID}`
     const now = Date.now()
     // 顺手清掉过期条目，避免长时间运行后 Map 只增不减。
     for (const [cachedKey, cached] of cache) {
@@ -41,7 +77,7 @@ export function createPanelReader(
       if (hit !== undefined && now - hit.at < PANEL_CACHE_MS) return hit.value
     }
 
-    const value = rpc.panelGet({ sessionID }, panelRpcOptions(context))
+    const value = rpc.panelGet({ sessionID }, rpcOpts)
     cache.delete(key)
     cache.set(key, { at: now, value })
     while (cache.size > PANEL_CACHE_MAX_ENTRIES) {
@@ -131,7 +167,7 @@ export function createTuiRuntime(input: {
     input.readPanel ??
     ((context: Context, sessionID: string) => {
       if (rpc === undefined) return Promise.reject(new Error(resolveMessages(undefined).panel.rpcUnavailable))
-      return rpc.panelGet({ sessionID }, panelRpcOptions(context))
+      return rpc.panelGet({ sessionID }, panelRpcOptions(context, sessionID))
     })
   const [panel, setPanel] = createSignal<PanelData | null>(null)
   const [now, setNow] = createSignal(Date.now())
